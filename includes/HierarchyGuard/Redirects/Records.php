@@ -12,6 +12,7 @@ namespace HierarchyGuard\Redirects;
 use HierarchyGuard\Ledger;
 use HierarchyGuard\Paths;
 use HierarchyGuard\Post_Types;
+use HierarchyGuard\Recent_Records;
 use HierarchyGuard\Root_List;
 use HierarchyGuard\Settings;
 use HierarchyGuard\Subtree;
@@ -522,7 +523,7 @@ final class Records {
 	private function window( array $types ): array {
 		global $wpdb;
 
-		$recent = $this->ledger->recent( $types );
+		$recent = Recent_Records::newest( $types );
 		if ( [] === $recent['ids'] ) {
 			return [ [], $recent['more'] ];
 		}

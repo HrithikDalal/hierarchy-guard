@@ -9,7 +9,7 @@ declare( strict_types=1 );
 
 namespace HierarchyGuard\Admin;
 
-use HierarchyGuard\Ledger;
+use HierarchyGuard\Recent_Records;
 use HierarchyGuard\Redirects\Providers;
 use HierarchyGuard\Redirects\Records;
 use HierarchyGuard\Settings;
@@ -234,7 +234,7 @@ final class Settings_Page {
 		$table = new Redirects_Table( $this->records );
 		$table->prepare_items();
 
-		if ( Ledger::building() ) {
+		if ( Recent_Records::building() ) {
 			$building = __( 'The list of recorded redirects is still being built.', 'hierarchy-guard' );
 			/* translators: "it" is the list of recorded redirects. */
 			$older = __( 'Older redirects will appear when it’s finished.', 'hierarchy-guard' );

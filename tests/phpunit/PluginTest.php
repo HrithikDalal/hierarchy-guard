@@ -13,6 +13,7 @@ use HierarchyGuard\Batch\Queue;
 use HierarchyGuard\Ledger;
 use HierarchyGuard\Meta_Guard;
 use HierarchyGuard\Plugin;
+use HierarchyGuard\Recent_Records;
 use HierarchyGuard\Redirects\Server;
 use HierarchyGuard\Subtree;
 use HierarchyGuard\Trash\Operations;
@@ -32,13 +33,13 @@ final class PluginTest extends WP_UnitTestCase {
 
 	public function test_a_site_is_set_up_once_per_version_and_a_fresh_one_schedules_nothing(): void {
 		delete_option( Plugin::VERSION_OPTION );
-		wp_clear_scheduled_hook( Ledger::REBUILD_HOOK );
+		wp_clear_scheduled_hook( Recent_Records::REBUILD_HOOK );
 		wp_clear_scheduled_hook( Queue::WATCHDOG );
 
 		Plugin::maybe_upgrade();
 
 		$this->assertSame( HIERARCHY_GUARD_VERSION, get_option( Plugin::VERSION_OPTION ) );
-		$this->assertFalse( wp_next_scheduled( Ledger::REBUILD_HOOK ), 'No entry, so no rebuild.' );
+		$this->assertFalse( wp_next_scheduled( Recent_Records::REBUILD_HOOK ), 'No entry, so no rebuild.' );
 		$this->assertFalse( wp_next_scheduled( Queue::WATCHDOG ), 'No job, so no watchdog.' );
 		$queries = get_num_queries();
 		Plugin::maybe_upgrade();
@@ -63,12 +64,12 @@ final class PluginTest extends WP_UnitTestCase {
 	public function test_an_update_schedules_the_rebuild_a_site_with_entries_needs(): void {
 		$page = self::factory()->post->create( [ 'post_type' => 'page' ] );
 		Meta_Guard::writing( static fn() => add_post_meta( $page, Ledger::key( 'page', 'old' ), 'old', true ) );
-		wp_clear_scheduled_hook( Ledger::REBUILD_HOOK );
+		wp_clear_scheduled_hook( Recent_Records::REBUILD_HOOK );
 		update_option( Plugin::VERSION_OPTION, '0.0.1', true );
 
 		Plugin::maybe_upgrade();
 
-		$this->assertNotFalse( wp_next_scheduled( Ledger::REBUILD_HOOK ) );
+		$this->assertNotFalse( wp_next_scheduled( Recent_Records::REBUILD_HOOK ) );
 		$this->assertSame( HIERARCHY_GUARD_VERSION, get_option( Plugin::VERSION_OPTION ) );
 	}
 

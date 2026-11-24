@@ -14,6 +14,7 @@ use HierarchyGuard\Admin\Redirects_Table;
 use HierarchyGuard\Admin\Settings_Page;
 use HierarchyGuard\Ledger;
 use HierarchyGuard\Post_Types;
+use HierarchyGuard\Recent_Records;
 use HierarchyGuard\Redirects\Providers;
 use HierarchyGuard\Redirects\Records;
 use HierarchyGuard\Root_List;
@@ -50,8 +51,8 @@ final class RedirectsTabTest extends WP_UnitTestCase {
 		delete_option( Settings::OPTION );
 		delete_option( Root_List::OPTION );
 		delete_option( Root_List::TARGETS );
-		delete_option( Ledger::RECENT );
-		delete_option( Ledger::RECENT_STATE );
+		delete_option( Recent_Records::OPTION );
+		delete_option( Recent_Records::STATE );
 		delete_transient( 'settings_errors' );
 		Post_Types::reset();
 		$this->set_permalink_structure( '/%postname%/' );
@@ -658,14 +659,14 @@ final class RedirectsTabTest extends WP_UnitTestCase {
 	}
 
 	public function test_while_the_list_is_first_built_an_empty_table_says_so(): void {
-		update_option( Ledger::RECENT_STATE, 'building' );
+		update_option( Recent_Records::STATE, 'building' );
 
 		$html = $this->rendered();
 
 		$this->assertStringContainsString( '<td class="colspanchange" colspan="5">No redirects are listed yet.</td>', $html, 'The notice above says why; the cell does not repeat it.' );
 		$this->assertStringNotContainsString( 'No redirects have been recorded yet.', $html, 'Records may exist that the list does not hold yet.' );
 
-		update_option( Ledger::RECENT_STATE, 'done:page' );
+		update_option( Recent_Records::STATE, 'done:page' );
 		$this->assertStringContainsString( 'No redirects have been recorded yet.', $this->rendered() );
 	}
 
@@ -694,10 +695,10 @@ final class RedirectsTabTest extends WP_UnitTestCase {
 		$this->recorded( $this->ids['about'], 'old-about' );
 		$this->assertStringNotContainsString( 'still being built', $this->rendered() );
 
-		update_option( Ledger::RECENT_STATE, 'building' );
+		update_option( Recent_Records::STATE, 'building' );
 		$this->assertStringContainsString( '<div class="notice notice-info inline"><p>The list of recorded redirects is still being built. Older redirects will appear when it’s finished.</p></div>', $this->rendered() );
 
-		update_option( Ledger::RECENT_STATE, 'done' );
+		update_option( Recent_Records::STATE, 'done' );
 		$this->assertStringNotContainsString( 'still being built', $this->rendered() );
 	}
 }
