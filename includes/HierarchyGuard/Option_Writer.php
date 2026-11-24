@@ -21,8 +21,9 @@ if ( ! defined( 'ABSPATH' ) ) {
  * only if the row still holds that value: when another request wrote it
  * meanwhile, the row is read again and the change applied again to what it
  * wrote. So no request's write is lost, or undone by a later write from an
- * older copy. For options that are not autoloaded only: the write clears
- * the option's own cache entry, not the autoloaded options' one.
+ * older copy. A database error stops the write at once. Once written, the
+ * cache holds the new value, as update_option() leaves it, so a request
+ * that read the row before the write can't cache the old one after it.
  */
 final class Option_Writer {
 
@@ -36,22 +37,22 @@ final class Option_Writer {
 	 * Applies a change to an array option and stores the result. An empty
 	 * array removes the option's row.
 	 *
-	 * @param string   $option Option name, of an option that is not autoloaded.
+	 * @param string   $option Option name.
 	 * @param callable $change Takes the array as stored, [] for none, and returns the array to store. It can be called more than once, each time with a fresh read, so it only computes.
 	 * @return array<mixed> What is stored now.
-	 * @throws RuntimeException When other requests changed the row before every try.
+	 * @throws RuntimeException On a database error, or when other requests changed the row before every try.
 	 */
 	public static function apply( string $option, callable $change ): array {
 		for ( $try = 0; $try < self::TRIES; $try++ ) {
-			$raw = self::read( $option );
-			$old = null === $raw ? [] : maybe_unserialize( $raw );
+			$row = self::read( $option );
+			$old = null === $row ? [] : maybe_unserialize( $row['option_value'] );
 			$old = is_array( $old ) ? $old : [];
 			$new = $change( $old );
 			if ( $new === $old ) {
 				return $old;
 			}
-			if ( self::swap( $option, $raw, $new ) ) {
-				self::forget_cached( $option );
+			if ( self::swap( $option, $row, $new ) ) {
+				self::cache( $option, null !== $row && in_array( $row['autoload'], wp_autoload_values_to_autoload(), true ), $new );
 				return $new;
 			}
 		}
@@ -62,54 +63,93 @@ final class Option_Writer {
 	 * The option's row as the database holds it, past this request's cache.
 	 *
 	 * @param string $option Option name.
-	 * @return string|null Null when there is no row.
+	 * @return array{option_value:string,autoload:string}|null Null when there is no row.
 	 */
-	private static function read( string $option ): ?string {
+	private static function read( string $option ): ?array {
 		global $wpdb;
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- One read of one option row on its primary key, right before it is written.
-		$raw = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s LIMIT 1", $option ) );
-		return null === $raw ? null : (string) $raw;
+		$row = $wpdb->get_row( $wpdb->prepare( "SELECT option_value, autoload FROM {$wpdb->options} WHERE option_name = %s LIMIT 1", $option ), ARRAY_A );
+		self::stop_on_error( $option );
+		return is_array( $row ) ? array_map( 'strval', $row ) : null;
 	}
 
 	/**
 	 * Writes the row if it still holds what was read, byte for byte: adds it
 	 * when there was none, removes it for an empty array.
 	 *
-	 * @param string       $option Option name.
-	 * @param string|null  $raw    The row as read, null for none.
-	 * @param array<mixed> $value  The array to store.
-	 * @return bool Whether the row was written.
+	 * @param string                                          $option Option name.
+	 * @param array{option_value:string,autoload:string}|null $row    The row as read, null for none.
+	 * @param array<mixed>                                    $value  The array to store.
+	 * @return bool Whether the row was written; false when another request changed it first.
 	 */
-	private static function swap( string $option, ?string $raw, array $value ): bool {
+	private static function swap( string $option, ?array $row, array $value ): bool {
 		global $wpdb;
 
-		if ( null === $raw ) {
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Adds the row unless another request added it first; its cache entry is cleared after.
+		if ( null === $row ) {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Adds the row unless another request added it first; the cache is set after.
 			$done = $wpdb->query( $wpdb->prepare( "INSERT INTO {$wpdb->options} ( option_name, option_value, autoload ) VALUES ( %s, %s, 'off' ) ON DUPLICATE KEY UPDATE option_name = option_name", $option, maybe_serialize( $value ) ) );
 		} elseif ( [] === $value ) {
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Removes the row only as it was read; its cache entry is cleared after.
-			$done = $wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = BINARY %s", $option, $raw ) );
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Removes the row only as it was read; the cache is set after.
+			$done = $wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = BINARY %s", $option, $row['option_value'] ) );
 		} else {
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Writes the row only as it was read; its cache entry is cleared after.
-			$done = $wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND option_value = BINARY %s", maybe_serialize( $value ), $option, $raw ) );
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Writes the row only as it was read; the cache is set after.
+			$done = $wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND option_value = BINARY %s", maybe_serialize( $value ), $option, $row['option_value'] ) );
+		}
+		if ( false === $done ) {
+			self::stop_on_error( $option, true );
 		}
 		return 1 === $done;
 	}
 
 	/**
-	 * Clears what this request, and a persistent object cache, hold of the
-	 * option, so the next get_option() reads the row: its own entry, and its
-	 * name in the list of options known to have no row.
+	 * Stops the write when the last query failed, with the database's error.
 	 *
 	 * @param string $option Option name.
+	 * @param bool   $failed Whether the query reported a failure.
+	 * @throws RuntimeException When it failed.
 	 */
-	private static function forget_cached( string $option ): void {
-		wp_cache_delete( $option, 'options' );
-		$missing = wp_cache_get( 'notoptions', 'options' );
-		if ( is_array( $missing ) && isset( $missing[ $option ] ) ) {
-			unset( $missing[ $option ] );
-			wp_cache_set( 'notoptions', $missing, 'options' );
+	private static function stop_on_error( string $option, bool $failed = false ): void {
+		global $wpdb;
+
+		if ( $failed || '' !== (string) $wpdb->last_error ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Developer-facing; the background run passes it to wp_trigger_error(), which escapes it.
+			throw new RuntimeException( $option . ' could not be written: ' . (string) $wpdb->last_error );
 		}
+	}
+
+	/**
+	 * Leaves the new value in the cache as update_option() and
+	 * delete_option() leave it: in the autoloaded options or the option's own
+	 * entry, and in the list of options known to have no row once it has
+	 * none. A request that read the row before the write then can't cache
+	 * the old value after it: its wp_cache_add() finds the entry taken, or
+	 * get_option() finds the option listed as having no row.
+	 *
+	 * @param string       $option     Option name.
+	 * @param bool         $autoloaded Whether the row is autoloaded.
+	 * @param array<mixed> $value      What is stored now; [] when the row is gone.
+	 */
+	private static function cache( string $option, bool $autoloaded, array $value ): void {
+		$all = $autoloaded ? wp_load_alloptions( true ) : null;
+		if ( is_array( $all ) ) {
+			unset( $all[ $option ] );
+			if ( [] !== $value ) {
+				$all[ $option ] = maybe_serialize( $value );
+			}
+			wp_cache_set( 'alloptions', $all, 'options' );
+		} elseif ( [] !== $value ) {
+			wp_cache_set( $option, maybe_serialize( $value ), 'options' );
+		} else {
+			wp_cache_delete( $option, 'options' );
+		}
+
+		$missing = wp_cache_get( 'notoptions', 'options' );
+		$missing = is_array( $missing ) ? $missing : [];
+		unset( $missing[ $option ] );
+		if ( [] === $value ) {
+			$missing[ $option ] = true;
+		}
+		wp_cache_set( 'notoptions', $missing, 'options' );
 	}
 }

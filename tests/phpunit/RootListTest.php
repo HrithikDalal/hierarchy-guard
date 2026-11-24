@@ -10,6 +10,7 @@ declare( strict_types=1 );
 namespace HierarchyGuard\Tests;
 
 use HierarchyGuard\Ledger;
+use HierarchyGuard\Option_Writer;
 use HierarchyGuard\Post_Types;
 use HierarchyGuard\Root_List;
 use HierarchyGuard\Settings;
@@ -17,8 +18,12 @@ use WP_UnitTestCase;
 
 /**
  * @covers \HierarchyGuard\Ledger
+ * @covers \HierarchyGuard\Root_List
+ * @covers \HierarchyGuard\Option_Writer
  */
 final class RootListTest extends WP_UnitTestCase {
+
+	private const AUTOLOADED = 'hierarchy_guard_test_autoloaded';
 
 	private Ledger $ledger;
 
@@ -34,6 +39,7 @@ final class RootListTest extends WP_UnitTestCase {
 
 	public function tear_down(): void {
 		remove_all_filters( 'query' );
+		delete_option( self::AUTOLOADED );
 		$this->set_permalink_structure( '' );
 		parent::tear_down();
 	}
@@ -196,6 +202,77 @@ final class RootListTest extends WP_UnitTestCase {
 		$this->assertNull( $this->ledger->target( 'page', 'one', 0 ) );
 	}
 
+	public function test_a_reader_that_read_the_row_before_a_write_cannot_cache_the_old_row_after_it(): void {
+		$this->ledger->record_root( 'page', 'one' );
+		wp_cache_delete( Root_List::OPTION, 'options' );
+		// Another request misses the cache and reads the row...
+		$late = $this->raw( Root_List::OPTION );
+
+		// ...this request writes...
+		$this->ledger->record_root( 'page', 'two' );
+		// ...and the other request's get_option() caches what it read, as core's wp_cache_add() does.
+		wp_cache_add( Root_List::OPTION, $late, 'options' );
+
+		$this->assertSame( [ 'page' => [ 'one', 'two' ] ], get_option( Root_List::OPTION ) );
+		$this->assertSame( 0, $this->ledger->find( 'page', 'two' ) );
+	}
+
+	public function test_a_reader_that_read_the_row_before_it_was_removed_cannot_cache_it_after(): void {
+		$this->ledger->record_root( 'page', 'one' );
+		$this->ledger->set_target( 'page', 'one', 0, '', 302 );
+		wp_cache_delete( Root_List::TARGETS, 'options' );
+		$late = $this->raw( Root_List::TARGETS );
+
+		$this->ledger->set_target( 'page', 'one', 0, '', 0 );
+		wp_cache_add( Root_List::TARGETS, $late, 'options' );
+
+		$this->assertFalse( get_option( Root_List::TARGETS ) );
+		$this->assertNull( $this->ledger->target( 'page', 'one', 0 ) );
+	}
+
+	public function test_an_autoloaded_option_is_read_back_from_the_autoloaded_options(): void {
+		add_option( self::AUTOLOADED, [ 'a' ], '', true );
+		wp_load_alloptions();
+
+		Option_Writer::apply( self::AUTOLOADED, static fn( array $all ): array => array_merge( $all, [ 'b' ] ) );
+		$this->assertSame( [ 'a', 'b' ], get_option( self::AUTOLOADED ) );
+		$this->assertSame( 'on', $this->autoload( self::AUTOLOADED ), 'Still autoloaded.' );
+
+		Option_Writer::apply( self::AUTOLOADED, static fn(): array => [] );
+		$this->assertFalse( get_option( self::AUTOLOADED ) );
+	}
+
+	public function test_a_database_error_stops_the_write_at_once_with_its_message(): void {
+		global $wpdb;
+
+		$this->ledger->record_root( 'page', 'one' );
+		$tries = 0;
+		add_filter(
+			'query',
+			static function ( string $sql ) use ( &$tries, $wpdb ): string {
+				if ( 1 === preg_match( '/^\s*UPDATE\b/i', $sql ) && str_contains( $sql, Root_List::OPTION ) ) {
+					++$tries;
+					return str_replace( "UPDATE {$wpdb->options} ", "UPDATE {$wpdb->options}_missing ", $sql );
+				}
+				return $sql;
+			}
+		);
+		$errors = $wpdb->suppress_errors( true );
+
+		$thrown = '';
+		try {
+			$this->ledger->record_root( 'page', 'two' );
+		} catch ( \RuntimeException $e ) {
+			$thrown = $e->getMessage();
+		}
+		$wpdb->suppress_errors( $errors );
+
+		$this->assertSame( 1, $tries, 'Not tried again: no other request changed the row.' );
+		$this->assertStringStartsWith( "hierarchy_guard_root_paths could not be written: Table '", $thrown );
+		$this->assertStringEndsWith( "options_missing' doesn't exist", $thrown );
+		$this->assertSame( [ 'page' => [ 'one' ] ], $this->stored( Root_List::OPTION ) );
+	}
+
 	public function test_each_site_of_a_network_keeps_its_own_root_list(): void {
 		if ( ! is_multisite() ) {
 			$this->markTestSkipped( 'Multisite only: run with npm run test:php:multisite.' );
@@ -238,6 +315,18 @@ final class RootListTest extends WP_UnitTestCase {
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Reads what the write left.
 		$raw = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $option ) );
 		return null === $raw ? null : maybe_unserialize( $raw );
+	}
+
+	/**
+	 * An option's row as the database holds it, serialized.
+	 *
+	 * @param string $option Option name.
+	 * @return string|null
+	 */
+	private function raw( string $option ): ?string {
+		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Another request's read.
+		return $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $option ) );
 	}
 
 	/**
