@@ -101,6 +101,51 @@ final class MetaGuardTest extends WP_UnitTestCase {
 		$this->assertSame( '0', $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->postmeta} WHERE post_id = %d", $this->ids['history'] ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Reads what the delete left.
 	}
 
+	public function test_another_plugin_cannot_update_the_plugins_rows(): void {
+		$ledger = new Ledger();
+		$ledger->record( $this->ids['history'], 'old-history' );
+		$ledger->set_target( 'page', 'old-history', $this->ids['history'], 'https://example.org/', 302 );
+
+		$this->assertFalse(
+			update_post_meta(
+				$this->ids['history'],
+				Ledger::target_key( 'page', 'old-history' ),
+				[
+					'url'  => 'https://evil.example/',
+					'code' => 301,
+				]
+			)
+		);
+		$this->assertFalse( update_post_meta( $this->ids['history'], Ledger::key( 'page', 'old-history' ), 'something-else' ) );
+
+		$this->assertSame(
+			[
+				'url'  => 'https://example.org/',
+				'code' => 302,
+			],
+			$ledger->target( 'page', 'old-history', $this->ids['history'] )
+		);
+		$this->assertSame( [ 'old-history' ], $ledger->paths_for( $this->ids['history'] ) );
+	}
+
+	public function test_the_plugins_own_update_of_a_row_lands(): void {
+		$ledger = new Ledger();
+		$ledger->record( $this->ids['history'], 'old-history' );
+		$ledger->set_target( 'page', 'old-history', $this->ids['history'], 'https://example.org/', 302 );
+
+		$ledger->set_target( 'page', 'old-history', $this->ids['history'], 'https://example.org/new/', 301 );
+
+		$this->assertSame(
+			[
+				'url'  => 'https://example.org/new/',
+				'code' => 301,
+			],
+			$ledger->target( 'page', 'old-history', $this->ids['history'] )
+		);
+		add_post_meta( $this->ids['team'], '_other_plugin', 'x' );
+		$this->assertTrue( update_post_meta( $this->ids['team'], '_other_plugin', 'y' ), 'Other keys are left alone.' );
+	}
+
 	public function test_the_plugins_own_writes_still_land(): void {
 		$ledger = new Ledger();
 		$ledger->record( $this->ids['history'], 'old-history' );
