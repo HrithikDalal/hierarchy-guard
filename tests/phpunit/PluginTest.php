@@ -211,10 +211,25 @@ final class PluginTest extends WP_UnitTestCase {
 			if ( 'php' !== $file->getExtension() ) {
 				continue;
 			}
-			$tokens = token_get_all( (string) file_get_contents( $file->getPathname() ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- A local source file.
-			foreach ( $tokens as $token ) {
-				if ( is_array( $token ) && T_STRING === $token[0] && in_array( strtolower( $token[1] ), [ 'md5', 'hash', 'sha1', 'crc32' ], true ) ) {
-					$calls[] = $file->getFilename() . ':' . strtolower( $token[1] );
+			$tokens = array_values(
+				array_filter(
+					token_get_all( (string) file_get_contents( $file->getPathname() ) ), // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- A local source file.
+					static fn( $token ): bool => ! is_array( $token ) || ! in_array( $token[0], [ T_WHITESPACE, T_COMMENT, T_DOC_COMMENT ], true )
+				)
+			);
+			$method = '';
+			foreach ( $tokens as $i => $token ) {
+				if ( ! is_array( $token ) || T_STRING !== $token[0] ) {
+					continue;
+				}
+				$before = is_array( $tokens[ $i - 1 ] ) ? $tokens[ $i - 1 ][1] : $tokens[ $i - 1 ];
+				if ( 'function' === $before ) {
+					// Calls below are counted under the method they sit in.
+					$method = $file->getBasename( '.php' ) . '::' . $token[1];
+					continue;
+				}
+				if ( '(' === $tokens[ $i + 1 ] && in_array( strtolower( $token[1] ), [ 'md5', 'hash', 'sha1', 'crc32' ], true ) ) {
+					$calls[] = $method . ' calls ' . strtolower( $token[1] );
 				}
 			}
 		}
@@ -223,13 +238,17 @@ final class PluginTest extends WP_UnitTestCase {
 
 		$this->assertSame(
 			[
-				'Ledger.php:hash'  => 5,
-				'Ledger.php:md5'   => 1,
-				'Pairs.php:md5'    => 1,
-				'Records.php:hash' => 2,
+				'Ledger::hash calls md5'        => 1,
+				'Ledger::holders calls hash'    => 1,
+				'Ledger::key calls hash'        => 1,
+				'Ledger::target calls hash'     => 1,
+				'Ledger::target_key calls hash' => 1,
+				'Pairs::cached calls md5'       => 1,
+				'Records::find calls hash'      => 1,
+				'Records::id calls hash'        => 1,
 			],
 			$counted,
-			'Ledger::hash() is the one md5 of a type and path: declared once, read by the two keys, the two cache keys and the record IDs and their check. The pairs\' cache key hashes the permalink structure.'
+			'Ledger::hash() is the one md5 of a type and path, read by the two keys, the two cache keys, and the record IDs and their check. The one other md5, the pairs\' cache key, hashes the permalink structure.'
 		);
 	}
 
