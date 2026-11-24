@@ -13,6 +13,7 @@ use HierarchyGuard\Admin\Redirect_Edit;
 use HierarchyGuard\Admin\Settings_Page;
 use HierarchyGuard\Ledger;
 use HierarchyGuard\Post_Types;
+use HierarchyGuard\Recent_Records;
 use HierarchyGuard\Redirects\Providers;
 use HierarchyGuard\Redirects\Records;
 use HierarchyGuard\Root_List;
@@ -48,7 +49,7 @@ final class RedirectEditTest extends WP_UnitTestCase {
 		delete_option( Settings::OPTION );
 		delete_option( Root_List::OPTION );
 		delete_option( Root_List::TARGETS );
-		delete_option( Ledger::RECENT );
+		delete_option( Recent_Records::OPTION );
 		delete_transient( 'settings_errors' );
 		Post_Types::reset();
 		$this->set_permalink_structure( '/%postname%/' );

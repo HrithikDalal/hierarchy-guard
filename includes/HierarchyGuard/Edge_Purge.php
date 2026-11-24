@@ -1,0 +1,60 @@
+<?php
+/**
+ * Purges old URLs from WordPress VIP's edge cache.
+ *
+ * @package HierarchyGuard
+ */
+
+declare( strict_types=1 );
+
+namespace HierarchyGuard;
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+/**
+ * Asks WordPress VIP's edge to forget an old URL whose redirect changed.
+ * VIP's edge keeps a 301 for 30 minutes and a 302 for a minute whatever the
+ * response's headers say, and a purge clears that exact URL only: URLs
+ * under it keep a cached redirect until it expires. Entries a page's
+ * permanent deletion takes with it are not purged: the edge keeps their
+ * redirect to a URL that is gone until it expires. Off VIP it does nothing.
+ */
+final class Edge_Purge {
+
+	/**
+	 * Most old URLs one request asks VIP's edge to purge. VIP purges at most
+	 * 100 a request and drops the rest, its own purges included.
+	 */
+	private const LIMIT = 50;
+
+	/**
+	 * Old URLs this request asked VIP's edge to purge: the limit is VIP's,
+	 * per request, so the count lives as long as the request.
+	 *
+	 * @var array<string,true>
+	 */
+	private static array $purged = [];
+
+	/**
+	 * Purges the old URL of a path, once a request, up to LIMIT URLs.
+	 *
+	 * @param string $post_type Post type name.
+	 * @param string $path      Normalized path.
+	 */
+	public static function old_url( string $post_type, string $path ): void {
+		// VIP's current name, else the one it deprecated.
+		$purge = function_exists( 'wpvip_purge_edge_cache_for_url' ) ? 'wpvip_purge_edge_cache_for_url' : 'wpcom_vip_purge_edge_cache_for_url';
+		if ( '' === $path || ! function_exists( $purge ) || count( self::$purged ) >= self::LIMIT ) {
+			return;
+		}
+		$prefix = Redirects\Server::prefix( $post_type );
+		$url    = home_url( user_trailingslashit( '' !== $prefix ? $prefix . '/' . $path : $path ) );
+		if ( isset( self::$purged[ $url ] ) ) {
+			return;
+		}
+		self::$purged[ $url ] = true;
+		$purge( $url );
+	}
+}

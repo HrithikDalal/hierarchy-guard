@@ -9,9 +9,9 @@ declare( strict_types=1 );
 
 namespace HierarchyGuard\Admin;
 
-use HierarchyGuard\Ledger;
 use HierarchyGuard\Paths;
 use HierarchyGuard\Post_Types;
+use HierarchyGuard\Recent_Records;
 use HierarchyGuard\Redirects\Records;
 use HierarchyGuard\Subtree;
 use WP_List_Table;
@@ -257,7 +257,7 @@ final class Redirects_Table extends WP_List_Table {
 			esc_html_e( 'No redirects match your search.', 'hierarchy-guard' );
 			return;
 		}
-		if ( Ledger::building() ) {
+		if ( Recent_Records::building() ) {
 			// Records may exist that the list does not hold yet; the notice above says so.
 			esc_html_e( 'No redirects are listed yet.', 'hierarchy-guard' );
 			return;

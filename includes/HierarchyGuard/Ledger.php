@@ -16,19 +16,20 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 /**
- * Stores the paths a post (or its moved children) used to live at.
+ * Stores the paths a post (or its moved children) used to live at, and
+ * looks them up.
  *
  * One repeatable-by-key post meta row per old path, with the post type and
  * path hashed into the key so a lookup is a single index seek. Paths whose
  * children became top level are kept in the root list instead (Root_List).
+ * Each write purges the old URL from VIP's edge (Edge_Purge), tells the
+ * newest-records list of an entry recorded (Recent_Records), and
+ * invalidates the cached lookups, once per batch while its writes are held.
  */
 final class Ledger {
 
 	public const KEY_PREFIX    = Meta_Guard::PREFIX . 'path_';
 	public const TARGET_PREFIX = Meta_Guard::PREFIX . 'target_';
-	public const RECENT        = 'hierarchy_guard_recent_records';
-	public const RECENT_STATE  = 'hierarchy_guard_recent_state';
-	public const REBUILD_HOOK  = 'hierarchy_guard_rebuild_recent';
 	public const CACHE_GROUP   = 'hierarchy_guard';
 
 	/**
@@ -40,55 +41,19 @@ final class Ledger {
 	private const CACHE_TTL = 12 * HOUR_IN_SECONDS;
 
 	/**
-	 * Most old URLs one request asks VIP's edge to purge. VIP purges at most
-	 * 100 a request and drops the rest, its own purges included.
-	 */
-	private const PURGE_LIMIT = 50;
-
-	/**
-	 * Old URLs this request asked VIP's edge to purge.
-	 *
-	 * @var array<string,true>
-	 */
-	private static array $purged = [];
-
-	/**
-	 * Nesting depth of deferred() calls.
+	 * Nesting depth of deferred() calls, each closed by its own finally.
 	 *
 	 * @var int
 	 */
 	private static int $defer_depth = 0;
 
 	/**
-	 * Whether a write happened inside deferred().
+	 * Whether a write happened while the ledger's writes were held, so the
+	 * cached lookups are invalidated once they no longer are.
 	 *
 	 * @var bool
 	 */
 	private static bool $bump_pending = false;
-
-	/**
-	 * Entries recorded inside deferred(), meta IDs by post type, oldest first.
-	 *
-	 * @var array<string,int[]>
-	 */
-	private static array $recent_pending = [];
-
-	/**
-	 * Posts being deleted for good, from before_delete_post to delete_post:
-	 * the meta IDs of their entries, which leave the newest-records list
-	 * together when the delete is done.
-	 *
-	 * @var array<int,int[]>
-	 */
-	private static array $deleting = [];
-
-	/**
-	 * Entries deleted inside deferred() or a delete, meta IDs: they leave the
-	 * newest-records list in its one write at the end.
-	 *
-	 * @var int[]
-	 */
-	private static array $recent_gone = [];
 
 	/**
 	 * The hash of a (post type, path) pair that its entry's key, its
@@ -172,10 +137,10 @@ final class Ledger {
 
 		$meta_id = Meta_Guard::writing( static fn() => add_post_meta( $post_id, $key, $old_path, true ) );
 		if ( is_int( $meta_id ) ) {
-			self::remember( (string) $post->post_type, [ $meta_id ] );
+			Recent_Records::add( (string) $post->post_type, [ $meta_id ] );
 		}
-		self::purge( (string) $post->post_type, $old_path );
-		$this->bump();
+		Edge_Purge::old_url( (string) $post->post_type, $old_path );
+		self::bump();
 
 		return true;
 	}
@@ -200,10 +165,10 @@ final class Ledger {
 
 		// The oldest entry past the cap, one per new entry, no longer redirects.
 		foreach ( $evicted as $gone ) {
-			self::purge( $post_type, (string) $gone );
+			Edge_Purge::old_url( $post_type, (string) $gone );
 		}
-		self::purge( $post_type, $old_path );
-		$this->bump();
+		Edge_Purge::old_url( $post_type, $old_path );
+		self::bump();
 
 		return true;
 	}
@@ -257,8 +222,8 @@ final class Ledger {
 			$dropped = Meta_Guard::writing( static fn() => delete_post_meta( $id, $key ) ) || $dropped;
 		}
 		if ( $dropped ) {
-			self::purge( $type, $path );
-			$this->bump();
+			Edge_Purge::old_url( $type, $path );
+			self::bump();
 		}
 
 		if ( Root_List::holds( $type, $path ) ) {
@@ -289,8 +254,8 @@ final class Ledger {
 
 		$this->drop_target( $post_id, (string) $post->post_type, $old_path );
 		Meta_Guard::writing( static fn() => delete_post_meta( $post_id, $key ) );
-		self::purge( (string) $post->post_type, $old_path );
-		$this->bump();
+		Edge_Purge::old_url( (string) $post->post_type, $old_path );
+		self::bump();
 
 		return true;
 	}
@@ -308,8 +273,8 @@ final class Ledger {
 			return false;
 		}
 
-		self::purge( $post_type, $old_path );
-		$this->bump();
+		Edge_Purge::old_url( $post_type, $old_path );
+		self::bump();
 
 		return true;
 	}
@@ -330,8 +295,10 @@ final class Ledger {
 	}
 
 	/**
-	 * Runs a callback with cache invalidation held back, then invalidates once.
-	 * Batches write many entries; each would otherwise drop every cached lookup.
+	 * Runs a callback with the ledger's writes held, then writes once: the
+	 * newest-records list once, and one invalidation of the cached lookups.
+	 * Batches write many entries; each would otherwise drop every cached
+	 * lookup and write the list.
 	 *
 	 * @param callable $callback Work that writes to the ledger.
 	 * @return mixed The callback's return value.
@@ -347,19 +314,25 @@ final class Ledger {
 	}
 
 	/**
-	 * Once no deferral is open: writes the newest-records list once, with
-	 * the entries recorded and without those deleted meanwhile, and
-	 * invalidates cached lookups if anything was written.
+	 * Whether the ledger's writes are held: inside deferred(), or while a
+	 * post's delete is open (Recent_Records::begin_delete()).
+	 *
+	 * @return bool
 	 */
-	private static function settle(): void {
-		if ( self::$defer_depth > 0 ) {
+	public static function held(): bool {
+		return self::$defer_depth > 0 || Recent_Records::deleting();
+	}
+
+	/**
+	 * Once nothing holds the ledger's writes: writes the newest-records list
+	 * once, with the entries recorded and without those deleted meanwhile,
+	 * and invalidates cached lookups if anything was written.
+	 */
+	public static function settle(): void {
+		if ( self::held() ) {
 			return;
 		}
-		$pending              = self::$recent_pending;
-		$gone                 = self::$recent_gone;
-		self::$recent_pending = [];
-		self::$recent_gone    = [];
-		self::write_recent( $pending, $gone );
+		Recent_Records::flush();
 		if ( self::$bump_pending ) {
 			self::$bump_pending = false;
 			wp_cache_set_last_changed( self::CACHE_GROUP );
@@ -370,8 +343,8 @@ final class Ledger {
 	 * Drops every cached lookup, as a ledger write does: for a change to a
 	 * post that holds entries, which find() would otherwise keep answering for.
 	 */
-	public function invalidate(): void {
-		$this->bump();
+	public static function invalidate(): void {
+		self::bump();
 	}
 
 	/**
@@ -424,8 +397,8 @@ final class Ledger {
 		$this->drop_target( $post_id, (string) $post->post_type, $path );
 		Meta_Guard::writing( static fn() => delete_post_meta( $post_id, $key ) );
 		// The edge may still send this URL to where the page was; it leads to the page itself now.
-		self::purge( (string) $post->post_type, $path );
-		$this->bump();
+		Edge_Purge::old_url( (string) $post->post_type, $path );
+		self::bump();
 
 		return 1;
 	}
@@ -674,8 +647,8 @@ final class Ledger {
 			Root_List::set_target( $post_type, $path, $target );
 		}
 
-		self::purge( $post_type, $path );
-		$this->bump();
+		Edge_Purge::old_url( $post_type, $path );
+		self::bump();
 	}
 
 	/**
@@ -729,89 +702,6 @@ final class Ledger {
 	}
 
 	/**
-	 * The newest post entries of the given types, newest first: the meta IDs
-	 * the RECENT option keeps per type as entries are recorded, at most
-	 * Subtree::count_cap() in all. `more` says older entries exist that the
-	 * list no longer holds; when deletes take a full list below the cap,
-	 * the rebuild reads the older entries back in and reads `more` afresh.
-	 * One option read; an entry deleted since may still be named, and a
-	 * reader skips it.
-	 *
-	 * @param string[] $types Post type names.
-	 * @return array{ids:int[],more:bool}
-	 */
-	public function recent( array $types ): array {
-		$all  = get_option( self::RECENT, [] );
-		$all  = is_array( $all ) ? $all : [];
-		$ids  = [];
-		$more = false;
-		foreach ( $types as $type ) {
-			$list = is_array( $all[ $type ] ?? null ) ? $all[ $type ] : [];
-			$ids  = array_merge( $ids, array_map( 'intval', (array) ( $list['ids'] ?? [] ) ) );
-			$more = $more || ! empty( $list['more'] );
-		}
-		rsort( $ids );
-		$cap = Subtree::count_cap();
-		return [
-			'ids'  => array_slice( $ids, 0, $cap ),
-			'more' => $more || count( $ids ) > $cap,
-		];
-	}
-
-	/**
-	 * Makes sure the daily rebuild of the newest-records list is scheduled
-	 * once the ledger holds an entry, on activation and after an update: one
-	 * single event, which schedules the next one a day later when it runs, so
-	 * on a site where the plugin is no longer active nothing schedules it
-	 * again. A site with no entry schedules nothing; its first entry
-	 * schedules the run (remember()). Until a first build has completed, the
-	 * list reads as being built and the rebuild runs on the next cron run. A
-	 * type supported later is built by the next daily run, with no notice.
-	 * It never runs in a web request.
-	 */
-	public static function schedule_rebuild(): void {
-		$state = (string) get_option( self::RECENT_STATE );
-		if ( str_starts_with( $state, 'done' ) ) {
-			if ( false === wp_next_scheduled( self::REBUILD_HOOK ) && self::has_any_entry() ) {
-				wp_schedule_single_event( time() + DAY_IN_SECONDS, self::REBUILD_HOOK );
-			}
-			return;
-		}
-		if ( ! self::has_any_entry() ) {
-			return;
-		}
-		if ( 'building' !== $state ) {
-			update_option( self::RECENT_STATE, 'building', true );
-		}
-		self::rebuild_soon();
-	}
-
-	/**
-	 * Brings the rebuild forward to the next cron run, the one event moved
-	 * rather than another added, unless it is due within a minute already:
-	 * when deletes leave a full list short, and for entries an import adds,
-	 * which reach the list only through the rebuild.
-	 */
-	public static function rebuild_soon(): void {
-		$next = wp_next_scheduled( self::REBUILD_HOOK );
-		if ( false !== $next && $next <= time() + MINUTE_IN_SECONDS ) {
-			return;
-		}
-		wp_clear_scheduled_hook( self::REBUILD_HOOK );
-		wp_schedule_single_event( time(), self::REBUILD_HOOK );
-	}
-
-	/**
-	 * Schedules the next daily run, from the rebuild itself and when an entry
-	 * is recorded, unless one is scheduled already.
-	 */
-	private static function schedule_next(): void {
-		if ( false === wp_next_scheduled( self::REBUILD_HOOK ) ) {
-			wp_schedule_single_event( time() + DAY_IN_SECONDS, self::REBUILD_HOOK );
-		}
-	}
-
-	/**
 	 * Whether the ledger holds any record, of any post type: a root-list
 	 * entry, else a post's entry. Cached until the ledger changes.
 	 *
@@ -834,337 +724,11 @@ final class Ledger {
 	 *
 	 * @return bool
 	 */
-	private static function has_any_entry(): bool {
+	public static function has_any_entry(): bool {
 		global $wpdb;
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Range on the meta_key index, LIMIT 1; on activation, after an update, and cached by has_any_record().
 		return null !== $wpdb->get_var( $wpdb->prepare( "SELECT 1 FROM {$wpdb->postmeta} WHERE meta_key LIKE %s LIMIT 1", $wpdb->esc_like( self::KEY_PREFIX ) . '%' ) );
-	}
-
-	/**
-	 * The state that says the list is built, for the types it was built for.
-	 *
-	 * @param string[] $types Post type names.
-	 * @return string
-	 */
-	private static function done_state( array $types ): string {
-		$types = array_map( 'strval', $types );
-		sort( $types );
-		return 'done:' . implode( ',', $types );
-	}
-
-	/**
-	 * Clears the daily rebuild on deactivation; a first build not finished
-	 * is started again on the next activation.
-	 */
-	public static function unschedule_rebuild(): void {
-		wp_clear_scheduled_hook( self::REBUILD_HOOK );
-		if ( 'building' === get_option( self::RECENT_STATE ) ) {
-			delete_option( self::RECENT_STATE );
-		}
-	}
-
-	/**
-	 * Whether the newest-records list is still being built for the first
-	 * time: no first build has completed, whatever types it covered.
-	 *
-	 * @return bool
-	 */
-	public static function building(): bool {
-		return 'building' === get_option( self::RECENT_STATE );
-	}
-
-	/**
-	 * The rebuild, on its daily WP-Cron event: each supported type's list
-	 * is read again from the database, the newest Subtree::count_cap()
-	 * entries in one query per type ordered by meta ID, LIMIT the cap plus
-	 * one, which also tells whether older entries exist. So an entry a lost
-	 * update dropped comes back, and one whose row was deleted without its
-	 * hook goes, within a day; meanwhile a search for a full old URL finds
-	 * any record. Entries recorded while the queries ran are kept, and a
-	 * write another request made while the rebuild wrote is merged with it.
-	 * Running it again changes nothing. It first schedules the next daily
-	 * run. The first build marks the list as built, for those types; when
-	 * a query fails, that type's list is left as it was and the list is
-	 * not marked built. When no supported type has an entry left, nothing is
-	 * scheduled after it: the next entry recorded schedules the run again.
-	 */
-	public static function rebuild_recent(): void {
-		global $wpdb;
-
-		self::schedule_next();
-
-		$cap    = Subtree::count_cap();
-		$types  = Post_Types::supported();
-		$found  = [];
-		$failed = false;
-		foreach ( $types as $type ) {
-			// The meta_key range reads the ledger's rows only, then sorts them; left alone, the planner walks
-			// postmeta's primary key backwards from the newest row, through every newer row of other meta.
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- From WP-Cron only: the newest entries of one type, LIMIT the cap plus one.
-			$ids = $wpdb->get_col( $wpdb->prepare( "SELECT pm.meta_id FROM {$wpdb->postmeta} pm FORCE INDEX ( meta_key ) STRAIGHT_JOIN {$wpdb->posts} p ON p.ID = pm.post_id WHERE pm.meta_key LIKE %s AND p.post_type = %s ORDER BY pm.meta_id DESC LIMIT %d", $wpdb->esc_like( self::KEY_PREFIX ) . '%', $type, $cap + 1 ) );
-			if ( '' !== (string) $wpdb->last_error ) {
-				$failed = true;
-				continue;
-			}
-			$found[ $type ] = array_map( 'intval', (array) $ids );
-		}
-
-		$all  = self::fresh_recent();
-		$kept = [];
-		foreach ( $types as $type ) {
-			$list = is_array( $all[ $type ] ?? null ) ? $all[ $type ] : null;
-			if ( ! isset( $found[ $type ] ) ) {
-				// Its query failed: left as it was.
-				if ( null !== $list ) {
-					$kept[ $type ] = $list;
-				}
-				continue;
-			}
-			$ids = $found[ $type ];
-			// Entries recorded after the query read the newest one, while their rows exist.
-			$top   = [] !== $ids ? max( $ids ) : 0;
-			$newer = self::existing( array_filter( array_map( 'intval', (array) ( $list['ids'] ?? [] ) ), static fn( int $id ): bool => $id > $top ) );
-			$ids   = array_values( array_unique( array_merge( $newer, $ids ) ) );
-			rsort( $ids );
-
-			$kept[ $type ] = [
-				'ids'  => array_slice( $ids, 0, $cap ),
-				'more' => count( $ids ) > $cap,
-			];
-		}
-		update_option( self::RECENT, $kept, false );
-		self::merge_back( $kept, array_keys( $found ), $cap );
-		if ( ! $failed ) {
-			update_option( self::RECENT_STATE, self::done_state( $types ), true );
-		}
-		if ( ! $failed && [] === array_filter( $kept, static fn( array $by_type ): bool => [] !== $by_type['ids'] ) ) {
-			wp_clear_scheduled_hook( self::REBUILD_HOOK );
-		}
-	}
-
-	/**
-	 * After the rebuild wrote the list: when another request read the list
-	 * before that write and wrote it after, the rebuilt entries are merged
-	 * back into what it wrote, and the list written once more. Entries both
-	 * lists hold stay; any other is kept while its row exists, in one
-	 * primary-key lookup; newest first, at most the cap. Whether older
-	 * entries exist is the rebuild's own reading, or the merged list
-	 * overflowing the cap: the other request's may be stale.
-	 *
-	 * @param array<string,array{ids:int[],more:bool}> $built What the rebuild wrote.
-	 * @param string[]                                 $types The types it read.
-	 * @param int                                      $cap   Most entries per type.
-	 */
-	private static function merge_back( array $built, array $types, int $cap ): void {
-		$exists = false;
-		$now    = self::fresh_recent( $exists );
-		if ( $now === $built ) {
-			return;
-		}
-		$fresh = $now;
-		foreach ( $types as $type ) {
-			$mine   = array_map( 'intval', (array) ( $built[ $type ]['ids'] ?? [] ) );
-			$theirs = array_map( 'intval', (array) ( $now[ $type ]['ids'] ?? [] ) );
-			$both   = array_values( array_intersect( $mine, $theirs ) );
-			$ids    = array_values( array_unique( array_merge( $both, self::existing( array_diff( array_merge( $mine, $theirs ), $both ) ) ) ) );
-			rsort( $ids );
-
-			$now[ $type ] = [
-				'ids'  => array_slice( $ids, 0, $cap ),
-				// The other request's `more` may be stale: the rebuild's own reading decides.
-				'more' => ! empty( $built[ $type ]['more'] ) || count( $ids ) > $cap,
-			];
-		}
-		// The cache still holds what the rebuild wrote; with the row as it is now, update_option() writes even a list equal to that.
-		if ( $exists ) {
-			wp_cache_set( self::RECENT, $fresh, 'options' );
-		} else {
-			// Another request deleted the row: update_option() adds it again once the cache no longer says it is there.
-			wp_cache_delete( self::RECENT, 'options' );
-		}
-		update_option( self::RECENT, $now, false );
-	}
-
-	/**
-	 * The meta IDs whose rows exist: one prepared query on the primary key,
-	 * none for no IDs. From WP-Cron only; it can take up to twice the cap,
-	 * from the merge-back.
-	 *
-	 * @param int[] $ids Meta IDs, up to twice Subtree::count_cap().
-	 * @return int[]
-	 */
-	private static function existing( array $ids ): array {
-		global $wpdb;
-
-		$ids = array_values( array_unique( array_map( 'intval', $ids ) ) );
-		if ( [] === $ids ) {
-			return [];
-		}
-		$in = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- $in holds only %d, one per ID; primary-key lookups, from WP-Cron only.
-		return array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( "SELECT meta_id FROM {$wpdb->postmeta} WHERE meta_id IN ( {$in} )", $ids ) ) );
-	}
-
-	/**
-	 * Takes entries out of the newest-records list when their rows are
-	 * deleted, by forget(), prune() or claim(): hooked on deleted_post_meta.
-	 * Other keys cost a prefix check. The rows of a post being deleted for
-	 * good leave the list all at once, when the delete is done
-	 * (begin_delete(), end_delete()).
-	 *
-	 * @param int[]  $meta_ids  Meta IDs deleted.
-	 * @param int    $object_id Post ID.
-	 * @param string $meta_key  Meta key.
-	 */
-	public static function on_deleted_meta( $meta_ids, $object_id, $meta_key ): void {
-		if ( ! str_starts_with( (string) $meta_key, self::KEY_PREFIX ) || isset( self::$deleting[ (int) $object_id ] ) ) {
-			return;
-		}
-		self::drop_recent( array_map( 'intval', (array) $meta_ids ) );
-	}
-
-	/**
-	 * Starts deleting a supported post for good, first on
-	 * before_delete_post, which runs before core deletes the post's meta one
-	 * row at a time: reads the post's entry IDs in one query and opens a
-	 * deferral, so the paths other handlers move off the post meanwhile, to
-	 * its parent or the root list, and its own entries leaving, reach the
-	 * newest-records list in one write when end_delete() closes it.
-	 * on_deleted_meta() passes over the post's rows until then.
-	 *
-	 * @param int          $post_id Post ID.
-	 * @param WP_Post|null $post    The post.
-	 */
-	public static function begin_delete( $post_id, $post = null ): void {
-		global $wpdb;
-
-		$post_id = (int) $post_id;
-		if ( ! $post instanceof WP_Post || ! Post_Types::is_supported( (string) $post->post_type ) || isset( self::$deleting[ $post_id ] ) ) {
-			return;
-		}
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Range on the post_id index, once per post deleted for good.
-		$ids = (array) $wpdb->get_col( $wpdb->prepare( "SELECT meta_id FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key LIKE %s", $post_id, $wpdb->esc_like( self::KEY_PREFIX ) . '%' ) );
-
-		self::$deleting[ $post_id ] = array_map( 'intval', $ids );
-		++self::$defer_depth;
-	}
-
-	/**
-	 * Ends what begin_delete() began, last on delete_post, which core fires
-	 * once the post's meta is gone and before the post's row is: the
-	 * post's entries leave the list, and the list is written once. When it
-	 * held any, cached lookups that may name the post are dropped too.
-	 *
-	 * @param int $post_id Post ID.
-	 */
-	public static function end_delete( $post_id ): void {
-		$post_id = (int) $post_id;
-		if ( ! isset( self::$deleting[ $post_id ] ) ) {
-			return;
-		}
-		$gone = self::$deleting[ $post_id ];
-		unset( self::$deleting[ $post_id ] );
-		self::drop_recent( $gone );
-		if ( [] !== $gone ) {
-			self::$bump_pending = true;
-		}
-		--self::$defer_depth;
-		self::settle();
-	}
-
-	/**
-	 * Takes deleted entries out of the newest-records list: from what
-	 * deferred() holds; then, inside a deferral or a delete, at its one
-	 * write at the end, and otherwise now, when the list names any.
-	 *
-	 * @param int[] $meta_ids Meta IDs of the entries deleted.
-	 */
-	private static function drop_recent( array $meta_ids ): void {
-		if ( [] === $meta_ids ) {
-			return;
-		}
-		$gone = array_flip( $meta_ids );
-
-		// Entries recorded inside deferred() wait in memory: a row deleted in the same batch never reaches the list.
-		foreach ( self::$recent_pending as $type => $ids ) {
-			self::$recent_pending[ $type ] = array_values( array_filter( $ids, static fn( int $id ): bool => ! isset( $gone[ $id ] ) ) );
-			if ( [] === self::$recent_pending[ $type ] ) {
-				unset( self::$recent_pending[ $type ] );
-			}
-		}
-		if ( self::$defer_depth > 0 ) {
-			self::$recent_gone = array_merge( self::$recent_gone, $meta_ids );
-			return;
-		}
-		self::write_recent( [], $meta_ids );
-	}
-
-	/**
-	 * Writes the newest-records list once: entries just recorded go first
-	 * on their type's list, at most Subtree::count_cap() kept, and deleted
-	 * ones leave it. With only deletes, nothing is read past the cache or
-	 * written unless the list names one. A full list that deletes leave
-	 * short has the rebuild brought forward, quietly: the tab says nothing
-	 * for it.
-	 *
-	 * @param array<string,int[]> $pending Meta IDs recorded, by post type, oldest first.
-	 * @param int[]               $gone    Meta IDs deleted.
-	 */
-	private static function write_recent( array $pending, array $gone ): void {
-		$gone = array_flip( array_map( 'intval', $gone ) );
-		if ( [] === $pending && ( [] === $gone || ! self::names_any( $gone ) ) ) {
-			return;
-		}
-
-		$all       = self::fresh_recent();
-		$cap       = Subtree::count_cap();
-		$supported = Post_Types::supported();
-		$changed   = false;
-		$short     = false;
-		foreach ( $pending as $type => $meta_ids ) {
-			$list = is_array( $all[ $type ] ?? null ) ? $all[ $type ] : [];
-			$ids  = array_values( array_unique( array_merge( array_map( 'intval', $meta_ids ), array_map( 'intval', (array) ( $list['ids'] ?? [] ) ) ) ) );
-			// Newest first, so the cap's slice keeps the newest entries whatever order the list was in.
-			rsort( $ids );
-			$all[ $type ] = [
-				'ids'  => array_slice( $ids, 0, $cap ),
-				'more' => ! empty( $list['more'] ) || count( $ids ) > $cap,
-			];
-			$changed      = true;
-		}
-		foreach ( [] !== $gone ? $all : [] as $type => $list ) {
-			$had  = array_map( 'intval', (array) ( $list['ids'] ?? [] ) );
-			$left = array_values( array_filter( $had, static fn( int $id ): bool => ! isset( $gone[ $id ] ) ) );
-			if ( count( $left ) !== count( $had ) ) {
-				$all[ $type ]['ids'] = $left;
-				$changed             = true;
-				$short               = $short || ( ! empty( $list['more'] ) && count( $left ) < $cap && in_array( (string) $type, $supported, true ) );
-			}
-		}
-		if ( $changed ) {
-			update_option( self::RECENT, $all, false );
-		}
-		if ( $short ) {
-			self::rebuild_soon();
-		}
-	}
-
-	/**
-	 * Whether the newest-records list, as this request caches it, names any
-	 * of these meta IDs: most deletes name none, for one cached read.
-	 *
-	 * @param array<int,mixed> $gone Meta IDs, as keys.
-	 * @return bool
-	 */
-	private static function names_any( array $gone ): bool {
-		$listed = get_option( self::RECENT, [] );
-		foreach ( is_array( $listed ) ? $listed : [] as $list ) {
-			if ( [] !== array_intersect_key( array_flip( array_map( 'intval', (array) ( $list['ids'] ?? [] ) ) ), $gone ) ) {
-				return true;
-			}
-		}
-		return false;
 	}
 
 	/**
@@ -1199,42 +763,6 @@ final class Ledger {
 	}
 
 	/**
-	 * Puts entries just recorded at the front of their type's newest-records
-	 * list, keeping at most Subtree::count_cap(); inside deferred() they wait
-	 * and are written once at its end. The option is not autoloaded.
-	 *
-	 * @param string $post_type Post type name.
-	 * @param int[]  $meta_ids  Meta IDs, oldest first.
-	 */
-	private static function remember( string $post_type, array $meta_ids ): void {
-		self::schedule_next();
-		if ( self::$defer_depth > 0 ) {
-			self::$recent_pending[ $post_type ] = array_merge( self::$recent_pending[ $post_type ] ?? [], $meta_ids );
-			return;
-		}
-		self::write_recent( [ $post_type => $meta_ids ], [] );
-	}
-
-	/**
-	 * The newest-records list as the database holds it now, past this
-	 * request's cache, read once right before a write, so an entry another
-	 * request wrote meanwhile is kept. Two writes at the very same moment
-	 * can still lose one; the daily rebuild puts it back.
-	 *
-	 * @param bool|null $exists Set to whether the option's row exists.
-	 * @return array<string,array{ids:int[],more:bool}>
-	 */
-	private static function fresh_recent( ?bool &$exists = null ): array {
-		global $wpdb;
-
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- One read of one option row, right before it is written.
-		$row    = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", self::RECENT ) );
-		$exists = null !== $row;
-		$all    = maybe_unserialize( (string) $row );
-		return is_array( $all ) ? $all : [];
-	}
-
-	/**
 	 * Removes the override beside a post's record that is going. From
 	 * forget() and prune() the post's meta is in the cache by then, as
 	 * metadata_exists() read it, so a record without one costs no query;
@@ -1253,37 +781,11 @@ final class Ledger {
 	}
 
 	/**
-	 * Asks WordPress VIP's edge to forget an old URL whose redirect changed,
-	 * once a request, up to PURGE_LIMIT URLs. VIP's edge keeps a 301 for 30
-	 * minutes and a 302 for a minute whatever the response's headers say, and
-	 * a purge clears that exact URL only: URLs under it keep a cached
-	 * redirect until it expires. Entries a page's permanent deletion takes
-	 * with it are not purged: the edge keeps their redirect to a URL that is
-	 * gone until it expires.
-	 *
-	 * @param string $post_type Post type name.
-	 * @param string $path      Normalized path.
+	 * Invalidates every cached lookup, or notes that it is due once the
+	 * ledger's writes are no longer held.
 	 */
-	private static function purge( string $post_type, string $path ): void {
-		// VIP's current name, else the one it deprecated.
-		$purge = function_exists( 'wpvip_purge_edge_cache_for_url' ) ? 'wpvip_purge_edge_cache_for_url' : 'wpcom_vip_purge_edge_cache_for_url';
-		if ( '' === $path || ! function_exists( $purge ) || count( self::$purged ) >= self::PURGE_LIMIT ) {
-			return;
-		}
-		$prefix = Redirects\Server::prefix( $post_type );
-		$url    = home_url( user_trailingslashit( '' !== $prefix ? $prefix . '/' . $path : $path ) );
-		if ( isset( self::$purged[ $url ] ) ) {
-			return;
-		}
-		self::$purged[ $url ] = true;
-		$purge( $url );
-	}
-
-	/**
-	 * Invalidates every cached lookup, or notes that it is due inside deferred().
-	 */
-	private function bump(): void {
-		if ( self::$defer_depth > 0 ) {
+	private static function bump(): void {
+		if ( self::held() ) {
 			self::$bump_pending = true;
 			return;
 		}

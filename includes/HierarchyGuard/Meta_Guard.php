@@ -112,7 +112,7 @@ final class Meta_Guard {
 	public function note_import( string $key, bool $importing ): void {
 		if ( $importing && 0 === self::$writing && str_starts_with( $key, Ledger::KEY_PREFIX ) ) {
 			wp_cache_set_last_changed( Ledger::CACHE_GROUP );
-			Ledger::rebuild_soon();
+			Recent_Records::rebuild_soon();
 		}
 	}
 

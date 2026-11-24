@@ -12,6 +12,7 @@ namespace HierarchyGuard\Tests;
 use HierarchyGuard\Ledger;
 use HierarchyGuard\Meta_Guard;
 use HierarchyGuard\Post_Types;
+use HierarchyGuard\Recent_Records;
 use HierarchyGuard\Redirects\Records;
 use HierarchyGuard\Redirects\Resolver;
 use HierarchyGuard\Redirects\Server;
@@ -44,7 +45,7 @@ final class RecordsTest extends WP_UnitTestCase {
 		delete_option( Settings::OPTION );
 		delete_option( Root_List::OPTION );
 		delete_option( Root_List::TARGETS );
-		delete_option( Ledger::RECENT );
+		delete_option( Recent_Records::OPTION );
 		Post_Types::reset();
 		$this->set_permalink_structure( '/%postname%/' );
 		// Trashing a holder in these tests leaves its subpages alone.
@@ -275,7 +276,7 @@ final class RecordsTest extends WP_UnitTestCase {
 	private function queries_to_list( int $entries ): int {
 		global $wpdb;
 		$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->postmeta} WHERE meta_key LIKE %s", $wpdb->esc_like( Ledger::KEY_PREFIX ) . '%' ) );
-		delete_option( Ledger::RECENT );
+		delete_option( Recent_Records::OPTION );
 		for ( $i = 1; $i <= $entries; $i++ ) {
 			$this->ledger->record( $this->ids['about'], 'many-' . $i );
 		}

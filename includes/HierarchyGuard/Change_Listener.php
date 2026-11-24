@@ -350,7 +350,7 @@ final class Change_Listener {
 	 */
 	private function drop_lookups( int $post_id, string $post_type ): void {
 		if ( Post_Types::is_supported( $post_type ) && Ledger::has_entries( $post_id ) ) {
-			$this->ledger->invalidate();
+			Ledger::invalidate();
 		}
 	}
 

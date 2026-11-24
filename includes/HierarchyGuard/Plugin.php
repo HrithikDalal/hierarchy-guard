@@ -99,7 +99,7 @@ final class Plugin {
 	 */
 	public static function setup(): void {
 		Batch\Processor::activate();
-		Ledger::schedule_rebuild();
+		Recent_Records::schedule_rebuild();
 		Compat\Yoast::resume();
 		update_option( self::VERSION_OPTION, HIERARCHY_GUARD_VERSION, true );
 		if ( is_multisite() ) {
@@ -150,11 +150,13 @@ final class Plugin {
 		add_action( 'switch_blog', [ Post_Types::class, 'reset' ] );
 
 		// The newest-records list drops an entry whenever its row goes, however it goes: a post deleted for good writes it once, its entries and the paths moved off it together.
-		add_action( 'deleted_post_meta', [ Ledger::class, 'on_deleted_meta' ], 10, 3 );
-		add_action( 'before_delete_post', [ Ledger::class, 'begin_delete' ], PHP_INT_MIN, 2 );
-		add_action( 'delete_post', [ Ledger::class, 'end_delete' ], PHP_INT_MAX );
+		add_action( 'deleted_post_meta', [ Recent_Records::class, 'on_deleted_meta' ], 10, 3 );
+		add_action( 'before_delete_post', [ Recent_Records::class, 'begin_delete' ], PHP_INT_MIN, 2 );
+		add_action( 'delete_post', [ Recent_Records::class, 'end_delete' ], PHP_INT_MAX );
+		// A delete another plugin broke off before delete_post still writes what it held.
+		add_action( 'shutdown', [ Recent_Records::class, 'close_stale' ] );
 		// The newest-records list is rebuilt daily from WP-Cron, once the ledger holds an entry.
-		add_action( Ledger::REBUILD_HOOK, [ Ledger::class, 'rebuild_recent' ] );
+		add_action( Recent_Records::REBUILD_HOOK, [ Recent_Records::class, 'rebuild' ] );
 		add_action( 'admin_init', [ self::class, 'maybe_upgrade' ] );
 
 		$ledger    = $this->keep( new Ledger() );
