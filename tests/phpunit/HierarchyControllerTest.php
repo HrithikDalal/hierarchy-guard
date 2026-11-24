@@ -1002,6 +1002,176 @@ final class HierarchyControllerTest extends WP_UnitTestCase {
 		$this->assertFalse( has_filter( 'protected_title_format' ) );
 	}
 
+	/**
+	 * Query values the panel and the Tree view never send, each refused
+	 * before the route reads the page.
+	 *
+	 * @return array<string,array{0:array<string,mixed>,1:string}>
+	 */
+	public static function crafted_hierarchy_queries(): array {
+		return [
+			'page zero'             => [ [ 'children_page' => '0' ], 'children_page' ],
+			'page negative'         => [ [ 'children_page' => '-1' ], 'children_page' ],
+			'page not a number'     => [ [ 'children_page' => 'abc' ], 'children_page' ],
+			'page a fraction'       => [ [ 'children_page' => '1.5' ], 'children_page' ],
+			'page empty'            => [ [ 'children_page' => '' ], 'children_page' ],
+			'page an array'         => [ [ 'children_page' => [ '2' ] ], 'children_page' ],
+			'page slashed'          => [ [ 'children_page' => "2\\'" ], 'children_page' ],
+			'per page zero'         => [ [ 'children_per_page' => '0' ], 'children_per_page' ],
+			'per page past the max' => [ [ 'children_per_page' => '51' ], 'children_per_page' ],
+			'tree unknown'          => [ [ 'tree' => 'yes' ], 'tree' ],
+			'tree empty'            => [ [ 'tree' => '' ], 'tree' ],
+			'tree an array'         => [ [ 'tree' => [ '1' ] ], 'tree' ],
+			'tree slashed'          => [ [ 'tree' => "1\\'" ], 'tree' ],
+		];
+	}
+
+	/**
+	 * @dataProvider crafted_hierarchy_queries
+	 *
+	 * @param array<string,mixed> $query The query.
+	 * @param string              $param The parameter refused.
+	 */
+	public function test_a_hierarchy_query_the_screens_never_send_is_refused( array $query, string $param ): void {
+		$response = $this->get( '/posts/' . $this->ids['about'] . '/hierarchy', $query );
+
+		$this->assertSame( 400, $response->get_status() );
+		$this->assertSame( 'rest_invalid_param', $response->get_data()['code'] );
+		$this->assertSame( [ $param ], array_keys( $response->get_data()['data']['params'] ) );
+	}
+
+	/**
+	 * Query values read as the value they spell.
+	 *
+	 * @return array<string,array{0:array<string,mixed>,1:bool,2:array<int,string>}>
+	 */
+	public static function hierarchy_queries_read_as_spelled(): array {
+		return [
+			'none'                 => [ [], false, [ 'History', 'Team' ] ],
+			'tree on'              => [ [ 'tree' => '1' ], true, [ 'History', 'Team' ] ],
+			'tree in capitals'     => [ [ 'tree' => 'TRUE' ], true, [ 'History', 'Team' ] ],
+			'tree off'             => [ [ 'tree' => 'false' ], false, [ 'History', 'Team' ] ],
+			'per page at the max'  => [ [ 'children_per_page' => '50' ], false, [ 'History', 'Team' ] ],
+			'one per page'         => [ [ 'children_per_page' => '1' ], false, [ 'History' ] ],
+			'a page past the last' => [
+				[
+					'children_page' => '2',
+					'tree'          => '1',
+				],
+				true,
+				[],
+			],
+		];
+	}
+
+	/**
+	 * @dataProvider hierarchy_queries_read_as_spelled
+	 *
+	 * @param array<string,mixed> $query  The query.
+	 * @param bool                $tree   Whether the Tree view's answer comes back.
+	 * @param array<int,string>   $titles The subpages' titles.
+	 */
+	public function test_a_hierarchy_query_is_read_as_the_value_it_spells( array $query, bool $tree, array $titles ): void {
+		$response = $this->get( '/posts/' . $this->ids['about'] . '/hierarchy', $query );
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( $titles, array_column( $response->get_data()['children'], 'title' ) );
+		$this->assertSame( ! $tree, array_key_exists( 'ancestors', $response->get_data() ), 'Only the panel’s answer names the ancestors; the Tree view’s has the subpages alone.' );
+	}
+
+	public function test_a_hierarchy_path_the_screens_never_send_is_refused(): void {
+		$this->assertSame( 404, $this->get( '/posts/abc/hierarchy' )->get_status(), 'No route matches.' );
+		$this->assertSame( 'rest_no_route', $this->get( '/posts/abc/hierarchy' )->get_data()['code'] );
+		$this->assertSame( 404, $this->get( '/posts/-' . $this->ids['about'] . '/hierarchy' )->get_status() );
+		$this->assertSame( 400, $this->get( '/posts/0/hierarchy' )->get_status() );
+		$this->assertSame( 'rest_invalid_param', $this->get( '/posts/0/hierarchy' )->get_data()['code'] );
+		$this->assertSame( 200, $this->get( '/posts/00' . $this->ids['about'] . '/hierarchy' )->get_status(), 'Leading zeros read as the same ID.' );
+	}
+
+	/**
+	 * IDs the list screens never send, each refused.
+	 *
+	 * @return array<string,array{0:mixed}>
+	 */
+	public static function crafted_preview_ids(): array {
+		return [
+			'zero'          => [ [ '0' ] ],
+			'negative'      => [ [ '-5' ] ],
+			'not a number'  => [ [ 'abc' ] ],
+			'a fraction'    => [ [ '1.5' ] ],
+			'nested'        => [ [ [ '5' ] ] ],
+			'slashed'       => [ [ "5\\'" ] ],
+			'one past 1000' => [ range( 1, 1001 ) ],
+		];
+	}
+
+	/**
+	 * @dataProvider crafted_preview_ids
+	 *
+	 * @param mixed $ids The ids parameter.
+	 */
+	public function test_preview_ids_the_list_never_sends_are_refused( $ids ): void {
+		$response = $this->get( '/trash-preview', [ 'ids' => $ids ] );
+
+		$this->assertSame( 400, $response->get_status() );
+		$this->assertSame( 'rest_invalid_param', $response->get_data()['code'] );
+		$this->assertSame( [ 'ids' ], array_keys( $response->get_data()['data']['params'] ) );
+	}
+
+	/**
+	 * IDs read as the pages they name, written as names from make_tree().
+	 *
+	 * @return array<string,array{0:string,1:array<int,string>}>
+	 */
+	public static function preview_ids_read_as_spelled(): array {
+		return [
+			'one'                     => [ 'about', [ 'about' ] ],
+			'a comma list'            => [ 'about,team', [ 'about', 'team' ] ],
+			'the same page twice'     => [ 'about,about', [ 'about' ] ],
+			'an unknown ID'           => [ '999999999', [] ],
+			'a page with no subpages' => [ 'history', [] ],
+			'empty'                   => [ '', [] ],
+		];
+	}
+
+	/**
+	 * @dataProvider preview_ids_read_as_spelled
+	 *
+	 * @param string            $names    Page names, or IDs, comma-separated, as a query string carries them.
+	 * @param array<int,string> $previews The pages previewed.
+	 */
+	public function test_preview_ids_are_read_as_the_pages_they_name( string $names, array $previews ): void {
+		$ids = implode( ',', array_map( fn( string $name ): string => (string) ( $this->ids[ $name ] ?? $name ), array_filter( explode( ',', $names ) ) ) );
+
+		$response = $this->get( '/trash-preview', [ 'ids' => $ids ] );
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( array_map( fn( string $name ): int => $this->ids[ $name ], $previews ), array_column( $response->get_data()['pages'], 'id' ) );
+	}
+
+	public function test_the_same_preview_asked_twice_answers_the_same(): void {
+		$query = [ 'ids' => [ $this->ids['about'], $this->ids['team'] ] ];
+
+		$this->assertSame( $this->get( '/trash-preview', $query )->get_data(), $this->get( '/trash-preview', $query )->get_data() );
+	}
+
+	public function test_a_page_already_in_the_trash_is_not_previewed(): void {
+		$query = [ 'ids' => [ $this->ids['about'], $this->ids['team'] ] ];
+		$this->assertSame( [ $this->ids['about'], $this->ids['team'] ], array_column( $this->get( '/trash-preview', $query )->get_data()['pages'], 'id' ), 'Before the trash, both are previewed.' );
+
+		$this->trash_raw( $this->ids['about'] );
+		$data = $this->get( '/trash-preview', $query )->get_data();
+
+		$this->assertSame( [ $this->ids['team'] ], array_column( $data['pages'], 'id' ), 'Trashing about again moves nothing.' );
+		$this->assertSame(
+			[
+				'count'  => 1,
+				'capped' => false,
+			],
+			$data['total']
+		);
+	}
+
 	public function test_the_trash_preview_describes_each_page_with_subpages(): void {
 		$data = $this->get(
 			'/trash-preview',
