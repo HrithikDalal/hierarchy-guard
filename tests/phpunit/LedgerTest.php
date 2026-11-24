@@ -11,6 +11,7 @@ namespace HierarchyGuard\Tests;
 
 use HierarchyGuard\Edge_Purge;
 use HierarchyGuard\Ledger;
+use HierarchyGuard\Paths;
 use HierarchyGuard\Post_Types;
 use HierarchyGuard\Recent_Records;
 use HierarchyGuard\Root_List;
@@ -59,7 +60,7 @@ final class LedgerTest extends WP_UnitTestCase {
 	}
 
 	public function test_record_stores_one_entry(): void {
-		$this->assertTrue( $this->ledger->record( $this->about, '/About-Us/' ) );
+		$this->assertTrue( $this->ledger->record( $this->about, 'about-us' ) );
 		$this->assertSame( [ 'about-us' ], $this->ledger->paths_for( $this->about ) );
 		$this->assertSame( 'about-us', get_post_meta( $this->about, Ledger::key( 'page', 'about-us' ), true ) );
 	}
@@ -344,7 +345,7 @@ final class LedgerTest extends WP_UnitTestCase {
 
 	public function test_record_refuses_the_current_path_and_empty_paths(): void {
 		$this->assertFalse( $this->ledger->record( $this->about, 'about' ) );
-		$this->assertFalse( $this->ledger->record( $this->about, '/' ) );
+		$this->assertFalse( $this->ledger->record( $this->about, '' ) );
 		$this->assertSame( [], $this->ledger->paths_for( $this->about ) );
 	}
 
@@ -376,7 +377,6 @@ final class LedgerTest extends WP_UnitTestCase {
 		$this->ledger->record( $this->about, 'about-us' );
 
 		$this->assertSame( $this->about, $this->ledger->find( 'page', 'about-us' ) );
-		$this->assertSame( $this->about, $this->ledger->find( 'page', '/About-Us/' ), 'find() normalizes its input.' );
 		$this->assertNull( $this->ledger->find( 'page', 'nope' ) );
 		$this->assertNull( $this->ledger->find( 'post', 'about-us' ), 'Lookups are scoped by post type.' );
 	}
@@ -453,7 +453,7 @@ final class LedgerTest extends WP_UnitTestCase {
 	}
 
 	public function test_root_paths_are_found_as_zero_and_capped(): void {
-		$this->ledger->record_root( 'page', '/Company/' );
+		$this->ledger->record_root( 'page', 'company' );
 
 		$this->assertSame( 0, $this->ledger->find( 'page', 'company' ) );
 		$this->assertNull( $this->ledger->find( 'hg_docs', 'company' ) );
@@ -488,7 +488,7 @@ final class LedgerTest extends WP_UnitTestCase {
 		$this->ledger->record_alias( 'page', 0, 'gone' );
 		$this->ledger->record_root( 'page', 'kept' );
 
-		$this->assertTrue( $this->ledger->forget_alias( 'page', $this->about, '/About/Old/' ) );
+		$this->assertTrue( $this->ledger->forget_alias( 'page', $this->about, 'about/old' ) );
 		$this->assertTrue( $this->ledger->forget_alias( 'page', 0, 'gone' ) );
 
 		$this->assertNull( $this->ledger->find( 'page', 'about/old' ) );
@@ -531,7 +531,7 @@ final class LedgerTest extends WP_UnitTestCase {
 		wp_trash_post( $other );
 		$this->ledger->record_root( 'page', 'shared' );
 		$this->assertSame( 0, $this->ledger->find( 'page', 'shared' ), 'With every holder in the trash, the root list answers.' );
-		$this->assertTrue( $this->ledger->held_in_trash( 'page', '/Shared/' ) );
+		$this->assertTrue( $this->ledger->held_in_trash( 'page', 'shared' ) );
 		$this->assertFalse( $this->ledger->held_in_trash( 'page', 'elsewhere' ) );
 		$this->assertFalse( $this->ledger->held_in_trash( 'page', '' ) );
 	}
@@ -660,7 +660,7 @@ final class LedgerTest extends WP_UnitTestCase {
 
 	public function test_an_override_sits_beside_its_record_with_the_same_hash(): void {
 		$this->ledger->record( $this->about, 'about-us' );
-		$this->ledger->set_target( 'page', '/About-Us/', $this->about, 'https://example.org/jobs/', 302 );
+		$this->ledger->set_target( 'page', Paths::normalize( '/About-Us/' ), $this->about, 'https://example.org/jobs/', 302 );
 
 		$this->assertSame( Ledger::TARGET_PREFIX . md5( 'page:about-us' ), Ledger::target_key( 'page', 'about-us' ) );
 		$this->assertSame(
@@ -734,7 +734,7 @@ final class LedgerTest extends WP_UnitTestCase {
 		global $wpdb;
 
 		$this->ledger->record_root( 'page', 'archive' );
-		$this->ledger->set_target( 'page', '/Archive/', 0, 'https://example.org/archive/', 0 );
+		$this->ledger->set_target( 'page', Paths::normalize( '/Archive/' ), 0, 'https://example.org/archive/', 0 );
 
 		$this->assertSame(
 			[

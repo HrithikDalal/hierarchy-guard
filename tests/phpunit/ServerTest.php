@@ -10,6 +10,7 @@ declare( strict_types=1 );
 namespace HierarchyGuard\Tests;
 
 use HierarchyGuard\Ledger;
+use HierarchyGuard\Paths;
 use HierarchyGuard\Post_Types;
 use HierarchyGuard\Redirects\Resolver;
 use HierarchyGuard\Redirects\Server;
@@ -861,7 +862,7 @@ final class ServerTest extends WP_UnitTestCase {
 
 	public function test_a_url_target_at_the_requested_path_in_another_script_is_not_sent(): void {
 		$ledger = new Ledger();
-		$ledger->record( $this->about, 'café' );
+		$ledger->record( $this->about, Paths::normalize( 'café' ) );
 		$ledger->set_target( 'page', 'caf%c3%a9', $this->about, home_url( '/careers/' ), 0 );
 		$this->go_to( '/caf%C3%A9/' );
 		$this->assertSame( home_url( '/careers/' ), $this->server->target_for_current_request()['url'] ?? null, 'A URL target at another path is sent.' );

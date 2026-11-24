@@ -25,6 +25,9 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Each write purges the old URL from VIP's edge (Edge_Purge), tells the
  * newest-records list of an entry recorded (Recent_Records), and
  * invalidates the cached lookups, once per batch while its writes are held.
+ * Every path it takes is already normalized (Paths::normalize()), where it
+ * entered: a post's own path, the requested path, a URL typed or searched
+ * on the Redirects tab.
  */
 final class Ledger {
 
@@ -103,7 +106,7 @@ final class Ledger {
 	 * Records that $old_path used to lead to $post_id (or to children now under it).
 	 *
 	 * @param int    $post_id  Post that the path now maps to.
-	 * @param string $old_path Old path, any form; normalized here.
+	 * @param string $old_path Normalized old path.
 	 * @return bool True when a new entry was written; false when the path was held already, refused, or not written.
 	 */
 	public function record( int $post_id, string $old_path ): bool {
@@ -112,7 +115,6 @@ final class Ledger {
 			return false;
 		}
 
-		$old_path = Paths::normalize( $old_path );
 		if ( '' === $old_path || Paths::uri( $post ) === $old_path ) {
 			return false;
 		}
@@ -164,11 +166,10 @@ final class Ledger {
 	 * Records an old parent path whose children became top level.
 	 *
 	 * @param string $post_type Post type name.
-	 * @param string $old_path  Old path, any form; normalized here.
+	 * @param string $old_path  Normalized old path.
 	 * @return bool True when a new entry was written.
 	 */
 	public function record_root( string $post_type, string $old_path ): bool {
-		$old_path = Paths::normalize( $old_path );
 		if ( '' === $old_path ) {
 			return false;
 		}
@@ -194,7 +195,7 @@ final class Ledger {
 	 *
 	 * @param string $post_type     Post type name.
 	 * @param int    $new_parent_id New parent ID, 0 for top level.
-	 * @param string $old_path      The old parent path, any form.
+	 * @param string $old_path      The old parent path, normalized.
 	 * @return bool True when a new entry was written.
 	 */
 	public function record_alias( string $post_type, int $new_parent_id, string $old_path ): bool {
@@ -252,7 +253,7 @@ final class Ledger {
 	 * Removes an entry from a post.
 	 *
 	 * @param int    $post_id  Post the entry is on.
-	 * @param string $old_path Old path, any form.
+	 * @param string $old_path Normalized old path.
 	 * @return bool True when an entry was removed.
 	 */
 	public function forget( int $post_id, string $old_path ): bool {
@@ -261,8 +262,7 @@ final class Ledger {
 			return false;
 		}
 
-		$old_path = Paths::normalize( $old_path );
-		$key      = self::key( (string) $post->post_type, $old_path );
+		$key = self::key( (string) $post->post_type, $old_path );
 		if ( ! metadata_exists( 'post', $post_id, $key ) ) {
 			return false;
 		}
@@ -281,11 +281,10 @@ final class Ledger {
 	 * Removes a path from the root list.
 	 *
 	 * @param string $post_type Post type name.
-	 * @param string $old_path  Old path, any form.
+	 * @param string $old_path  Normalized old path.
 	 * @return bool True when an entry was removed.
 	 */
 	public function forget_root( string $post_type, string $old_path ): bool {
-		$old_path = Paths::normalize( $old_path );
 		if ( ! Root_List::remove( $post_type, $old_path ) ) {
 			return false;
 		}
@@ -426,11 +425,10 @@ final class Ledger {
 	 * Finds what a path used to lead to.
 	 *
 	 * @param string $post_type Post type name.
-	 * @param string $path      Path, any form; normalized here.
+	 * @param string $path      Normalized path.
 	 * @return int|null Post ID, 0 when the path is in the root list, null when unknown.
 	 */
 	public function find( string $post_type, string $path ): ?int {
-		$path = Paths::normalize( $path );
 		return '' === $path ? null : $this->find_prefixes( $post_type, $path )[ $path ];
 	}
 
@@ -439,7 +437,7 @@ final class Ledger {
 	 * find() answers each: holders() read through answer().
 	 *
 	 * @param string $post_type Post type name.
-	 * @param string $path      Path, any form; normalized here.
+	 * @param string $path      Normalized path.
 	 * @return array<string,int|null> By prefix, the path itself first: post ID, 0 for the root list, null when unknown.
 	 */
 	public function find_prefixes( string $post_type, string $path ): array {
@@ -461,11 +459,10 @@ final class Ledger {
 	 * looked up. The holders' status is not read here: see answer().
 	 *
 	 * @param string $post_type Post type name.
-	 * @param string $path      Path, any form; normalized here.
+	 * @param string $path      Normalized path.
 	 * @return array<string,int|null> By prefix, the path itself first: the live holder, else one in the trash; 0 for the root list; null when unknown.
 	 */
 	public function holders( string $post_type, string $path ): array {
-		$path = Paths::normalize( $path );
 		if ( '' === $path ) {
 			return [];
 		}
@@ -525,13 +522,12 @@ final class Ledger {
 	 * parent path is only in the trash.
 	 *
 	 * @param string $post_type Post type name.
-	 * @param string $path      Path, any form; normalized here.
+	 * @param string $path      Normalized path.
 	 * @return bool
 	 */
 	public static function held_in_trash( string $post_type, string $path ): bool {
 		global $wpdb;
 
-		$path = Paths::normalize( $path );
 		if ( '' === $path ) {
 			return false;
 		}
@@ -551,13 +547,12 @@ final class Ledger {
 	 * index, as many rows as posts hold that one path.
 	 *
 	 * @param string $post_type Post type name.
-	 * @param string $path      Path, any form; normalized here.
+	 * @param string $path      Normalized path.
 	 * @return int[]
 	 */
 	public static function trashed_holders( string $post_type, string $path ): array {
 		global $wpdb;
 
-		$path = Paths::normalize( $path );
 		if ( '' === $path ) {
 			return [];
 		}
@@ -581,13 +576,12 @@ final class Ledger {
 	 * newer too, and Rules tells it apart by the parent chain.
 	 *
 	 * @param string $post_type Post type name.
-	 * @param string $path      Path, any form; normalized here.
+	 * @param string $path      Normalized path.
 	 * @return bool
 	 */
 	public static function newest_in_trash( string $post_type, string $path ): bool {
 		global $wpdb;
 
-		$path = Paths::normalize( $path );
 		if ( '' === $path ) {
 			return false;
 		}
@@ -609,14 +603,13 @@ final class Ledger {
 	 * until the ledger changes; a root-list entry's is read from Root_List.
 	 *
 	 * @param string $post_type Post type name.
-	 * @param string $path      Path, any form; normalized here.
+	 * @param string $path      Normalized path.
 	 * @param int    $holder    The post that holds the record, 0 for the root list.
 	 * @return array{url:string,code:int}|null Null when the record has no override.
 	 */
 	public function target( string $post_type, string $path, int $holder ): ?array {
 		global $wpdb;
 
-		$path = Paths::normalize( $path );
 		if ( $holder <= 0 ) {
 			return Root_List::target( $post_type, $path );
 		}
@@ -641,13 +634,12 @@ final class Ledger {
 	 * nor a chosen code. Every call drops the cached lookups.
 	 *
 	 * @param string $post_type Post type name.
-	 * @param string $path      Path, any form; normalized here.
+	 * @param string $path      Normalized path.
 	 * @param int    $holder    The post that holds the record, 0 for the root list.
 	 * @param string $url       An http(s) URL target, or '' for none.
 	 * @param int    $code      301 or 302, or 0 for the automatic code.
 	 */
 	public function set_target( string $post_type, string $path, int $holder, string $url, int $code ): void {
-		$path   = Paths::normalize( $path );
 		$target = self::clean_target(
 			[
 				'url'  => $url,

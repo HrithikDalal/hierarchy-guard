@@ -13,6 +13,7 @@ use HierarchyGuard\Admin\Redirect_Edit;
 use HierarchyGuard\Admin\Redirects_Table;
 use HierarchyGuard\Admin\Settings_Page;
 use HierarchyGuard\Ledger;
+use HierarchyGuard\Paths;
 use HierarchyGuard\Post_Types;
 use HierarchyGuard\Recent_Records;
 use HierarchyGuard\Redirects\Providers;
@@ -590,7 +591,7 @@ final class RedirectsTabTest extends WP_UnitTestCase {
 	}
 
 	public function test_a_percent_encoded_search_finds_the_old_url_it_names(): void {
-		$this->recorded( $this->ids['about'], 'café/équipe' );
+		$this->recorded( $this->ids['about'], Paths::normalize( 'café/équipe' ) );
 		$this->recorded( $this->ids['team'], 'other' );
 		$_REQUEST['s'] = home_url( '/caf%C3%A9/%C3%A9quipe/' );
 

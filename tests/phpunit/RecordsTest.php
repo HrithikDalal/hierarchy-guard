@@ -11,6 +11,7 @@ namespace HierarchyGuard\Tests;
 
 use HierarchyGuard\Ledger;
 use HierarchyGuard\Meta_Guard;
+use HierarchyGuard\Paths;
 use HierarchyGuard\Post_Types;
 use HierarchyGuard\Recent_Records;
 use HierarchyGuard\Redirects\Records;
@@ -322,8 +323,8 @@ final class RecordsTest extends WP_UnitTestCase {
 	}
 
 	public function test_search_ignores_case_in_any_script(): void {
-		$this->ledger->record( $this->ids['about'], 'café/équipe' );
-		$this->ledger->record( $this->ids['team'], 'Über' );
+		$this->ledger->record( $this->ids['about'], Paths::normalize( 'café/équipe' ) );
+		$this->ledger->record( $this->ids['team'], Paths::normalize( 'Über' ) );
 
 		$this->assertSame( [ '/café/équipe/' ], array_values( self::olds( $this->records->page( '', 'CAFÉ/ÉQUIPE', 1 ) ) ) );
 		$this->assertSame( [ '/Über/' ], array_values( self::olds( $this->records->page( '', 'über', 1 ) ) ) );
@@ -538,7 +539,7 @@ final class RecordsTest extends WP_UnitTestCase {
 		$this->assertSame( $before, wp_cache_get_last_changed( Ledger::CACHE_GROUP ) );
 		$this->assertTrue( $this->records->save( $record, 'https://example.org/old-about/', 0 ), 'The same path on another host is no loop.' );
 
-		$this->ledger->record( $this->ids['team'], 'café' );
+		$this->ledger->record( $this->ids['team'], Paths::normalize( 'café' ) );
 		$cafe = $this->records->find( Records::id( $this->ids['team'], 'page', 'caf%c3%a9' ) );
 		$this->assertNotNull( $cafe, 'Precondition: stored percent-encoded.' );
 		foreach ( [ home_url( '/café/' ), home_url( '/caf%C3%A9/' ), home_url( '/caf%c3%a9' ), '/café/', '/CAF%C3%A9/' ] as $value ) {
@@ -1009,7 +1010,7 @@ final class RecordsTest extends WP_UnitTestCase {
 		$this->assertNull( $this->served_at( '/old-crew/' ), 'Precondition: the server refuses the loop.' );
 		$this->assertSame( Records::STATUS_LOOP, $this->statuses_by_old()['/old-crew/'] );
 
-		$this->ledger->record( $this->ids['history'], 'café' );
+		$this->ledger->record( $this->ids['history'], Paths::normalize( 'café' ) );
 		foreach ( [ home_url( '/café/' ), home_url( '/caf%C3%A9/' ) ] as $url ) {
 			$this->ledger->set_target( 'page', 'caf%c3%a9', $this->ids['history'], $url, 0 );
 			$this->assertNull( $this->served_at( '/café/' ), $url . ': the server refuses the loop.' );
@@ -1108,7 +1109,7 @@ final class RecordsTest extends WP_UnitTestCase {
 
 
 	public function test_an_old_url_with_other_scripts_reads_and_searches_as_people_type_it(): void {
-		$this->ledger->record( $this->ids['about'], 'café/équipe' );
+		$this->ledger->record( $this->ids['about'], Paths::normalize( 'café/équipe' ) );
 		$this->assertSame( [ 'caf%c3%a9/%c3%a9quipe' ], $this->ledger->paths_for( $this->ids['about'] ), 'Precondition: stored percent-encoded.' );
 
 		$this->assertSame( [ '/café/équipe/' ], array_values( self::olds( $this->records->page( '', '', 1 ) ) ) );
@@ -1125,8 +1126,8 @@ final class RecordsTest extends WP_UnitTestCase {
 	}
 
 	public function test_a_percent_encoded_path_searches_as_the_same_text_as_a_full_url_does(): void {
-		$this->ledger->record( $this->ids['about'], 'café' );
-		$this->ledger->record( $this->ids['team'], 'café/équipe' );
+		$this->ledger->record( $this->ids['about'], Paths::normalize( 'café' ) );
+		$this->ledger->record( $this->ids['team'], Paths::normalize( 'café/équipe' ) );
 		$this->ledger->record( $this->ids['history'], 'other' );
 		$both = [ '/café/', '/café/équipe/' ];
 
