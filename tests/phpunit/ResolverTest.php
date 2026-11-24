@@ -268,6 +268,9 @@ final class ResolverTest extends WP_UnitTestCase {
 	}
 
 	public function test_unknown_paths_return_null(): void {
+		$this->ledger->record( $this->about, 'nothing' );
+		$this->assertSame( $this->team, $this->resolver->resolve( 'page', 'nothing/team' )->ID ?? null, 'A recorded path resolves.' );
+
 		$this->assertNull( $this->resolver->resolve( 'page', 'nothing/here' ) );
 		$this->assertNull( $this->resolver->resolve( 'page', '' ) );
 	}
@@ -286,6 +289,7 @@ final class ResolverTest extends WP_UnitTestCase {
 				'post_name' => 'company-info',
 			]
 		);
+		$this->assertSame( $this->team, $this->resolver->resolve( 'page', 'company/about/team' )->ID ?? null, 'Published, it resolves.' );
 		wp_update_post(
 			[
 				'ID'          => $this->team,
@@ -303,6 +307,7 @@ final class ResolverTest extends WP_UnitTestCase {
 				'post_name' => 'company-info',
 			]
 		);
+		$this->assertSame( $this->team, $this->resolver->resolve( 'page', 'company/about/team' )->ID ?? null, 'Looked up as a page, it resolves.' );
 
 		$this->assertNull( $this->resolver->resolve( 'post', 'company/about/team' ) );
 	}
@@ -324,6 +329,15 @@ final class ResolverTest extends WP_UnitTestCase {
 		$this->ledger->record( $b, 'a' );
 
 		$this->assertNull( $this->resolver->resolve( 'page', 'a/missing' ) );
+
+		$missing = self::factory()->post->create(
+			[
+				'post_type'   => 'page',
+				'post_name'   => 'missing',
+				'post_parent' => $b,
+			]
+		);
+		$this->assertSame( $missing, $this->resolver->resolve( 'page', 'a/missing' )->ID ?? null, 'Once b/missing exists, the first round lands on it.' );
 	}
 
 	public function test_attachment_with_same_slug_does_not_hijack(): void {
@@ -713,6 +727,7 @@ final class ResolverTest extends WP_UnitTestCase {
 		// An entry from before a page that takes a path drops the others.
 		$this->ledger->record( $elsewhere, 'company/about' );
 		wp_trash_post( $this->about );
+		$this->assertSame( $elsewhere, $this->resolver->resolve( 'page', 'company/about' )->ID ?? null, 'Before the newer entry, the older one answers.' );
 		$this->ledger->record( $this->about, 'company/about' );
 
 		$this->assertNull( $this->resolver->resolve( 'page', 'company/about' ), 'The page in the trash holds the newest entry.' );
@@ -769,6 +784,7 @@ final class ResolverTest extends WP_UnitTestCase {
 	public function test_a_url_target_on_a_page_in_the_trash_is_not_served(): void {
 		$this->ledger->record( $this->about, 'old-about' );
 		$this->ledger->set_target( 'page', 'old-about', $this->about, 'https://example.org/', 0 );
+		$this->assertSame( 'https://example.org/', $this->resolver->resolve( 'page', 'old-about' ), 'Before the trash, the URL target answers.' );
 		wp_trash_post( $this->about );
 
 		$this->assertNull( $this->resolver->resolve( 'page', 'old-about' ), 'A record lives with its page: in the trash, nothing answers.' );

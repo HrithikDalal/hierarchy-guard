@@ -283,16 +283,41 @@ final class PairsTest extends WP_UnitTestCase {
 	public function test_a_restored_page_needs_no_redirects(): void {
 		wp_trash_post( $this->ids['about'] );
 		$change = $this->log->latest( $this->admin );
+		$this->assertSame(
+			[
+				'/company/about/history/ -> /company/history/',
+				'/company/about/team/ -> /company/team/',
+				'/company/about/team/leadership/ -> /company/team/leadership/',
+			],
+			$this->lines( $this->pairs->collect_change( $change ) ),
+			'While the page is in the Trash, its moved subpages are listed.'
+		);
 		wp_untrash_post( $this->ids['about'] );
 
 		$this->assertSame( [], Pairs_Blocks::change_blocks( $change ) );
 	}
 
 	public function test_only_a_trash_that_moved_subpages_up_has_pairs(): void {
+		wp_trash_post( $this->ids['about'] );
+		$this->assertSame(
+			[
+				'/company/about/history/ -> /company/history/',
+				'/company/about/team/ -> /company/team/',
+				'/company/about/team/leadership/ -> /company/team/leadership/',
+			],
+			$this->lines( $this->last_change() ),
+			'Moving the subpages up lists them.'
+		);
+		Change_Log::reset_request();
+		wp_untrash_post( $this->ids['about'] );
+
+		Change_Log::reset_request();
 		add_filter( 'hierarchy_guard_trash_policy', static fn(): string => Settings::POLICY_KEEP );
 		wp_trash_post( $this->ids['about'] );
+		$change = $this->log->latest( $this->admin );
+		$this->assertSame( 'trash', $change['action'], 'Precondition: the same page trashed again, leaving its subpages where they are.' );
 
-		$this->assertSame( [], Pairs_Blocks::change_blocks( $this->log->latest( $this->admin ) ) );
+		$this->assertSame( [], Pairs_Blocks::change_blocks( $change ) );
 
 		$this->assertSame( [], Pairs_Blocks::change_blocks( [ 'action' => 'restore' ] ) );
 	}
@@ -930,6 +955,16 @@ final class PairsTest extends WP_UnitTestCase {
 
 	public function test_a_save_back_to_the_current_path_lists_nothing(): void {
 		$first = $this->rename( $this->ids['about'], 'about-us' );
+		$this->assertSame(
+			[
+				'/company/about/ -> /company/about-us/',
+				'/company/about/history/ -> /company/about-us/history/',
+				'/company/about/team/ -> /company/about-us/team/',
+				'/company/about/team/leadership/ -> /company/about-us/team/leadership/',
+			],
+			$this->lines( $this->pairs->collect_change( $first ) ),
+			'Before the save back, the old URLs are listed.'
+		);
 		$this->rename( $this->ids['about'], 'about' );
 
 		$this->assertSame( [], $this->pairs->collect_change( $first )['pairs'], 'The old path is the page’s URL again.' );
@@ -937,6 +972,16 @@ final class PairsTest extends WP_UnitTestCase {
 
 	public function test_a_saved_page_in_the_trash_since_lists_nothing(): void {
 		$change = $this->rename( $this->ids['about'], 'about-us' );
+		$this->assertSame(
+			[
+				'/company/about/ -> /company/about-us/',
+				'/company/about/history/ -> /company/about-us/history/',
+				'/company/about/team/ -> /company/about-us/team/',
+				'/company/about/team/leadership/ -> /company/about-us/team/leadership/',
+			],
+			$this->lines( $this->pairs->collect_change( $change ) ),
+			'Before the trash, the old URLs are listed.'
+		);
 		$this->trash_raw( $this->ids['about'] );
 
 		$this->assertSame( [], $this->pairs->collect_change( $change )['pairs'], 'Its subpages now sit under a __trashed URL.' );
@@ -1059,6 +1104,8 @@ final class PairsTest extends WP_UnitTestCase {
 		$services = $this->page( 'services', $this->ids['company'] );
 		$gallery  = $this->page( 'gallery' );
 		$change   = $this->rename( $services, 'offers' );
+		$this->assertSame( [ '/company/services/ -> /company/offers/' ], $this->lines( $this->pairs->collect_change( $change ) ), 'Before the attachment, the old URL is listed.' );
+		$this->assertSame( '/company/offers/', $this->served_on_request( 'company/services' ), 'And served.' );
 		// WordPress serves /anything/services/ as this attachment, wherever it is attached.
 		self::factory()->attachment->create(
 			[
