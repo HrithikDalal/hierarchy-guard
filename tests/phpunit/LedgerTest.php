@@ -291,6 +291,51 @@ final class LedgerTest extends WP_UnitTestCase {
 		$this->assertSame( $read, $target['url'] );
 	}
 
+	public function test_a_row_another_plugin_refuses_is_no_entry_and_changes_nothing_else(): void {
+		$refuse = static fn( $check, $object_id, $meta_key ) => str_starts_with( (string) $meta_key, Ledger::KEY_PREFIX ) ? false : $check;
+		add_filter( 'add_post_metadata', $refuse, 20, 3 );
+		$before = wp_cache_get_last_changed( Ledger::CACHE_GROUP );
+
+		$recorded = $this->ledger->record( $this->about, 'refused' );
+		$aliased  = $this->ledger->record_alias( 'page', $this->about, 'refused-alias' );
+		remove_filter( 'add_post_metadata', $refuse, 20 );
+
+		$this->assertFalse( $recorded, 'Nothing was written.' );
+		$this->assertFalse( $aliased, 'So the trash does not remember an alias that does not exist.' );
+		$this->assertSame( $before, wp_cache_get_last_changed( Ledger::CACHE_GROUP ), 'No cached lookup is dropped for it.' );
+		$this->assertFalse( $this->ledger->holds( $this->about, 'refused' ) );
+	}
+
+	public function test_holds_says_whether_a_post_holds_a_path(): void {
+		$other = self::factory()->post->create( [ 'post_type' => 'page' ] );
+		$this->ledger->record( $this->about, 'about-us' );
+
+		$this->assertTrue( $this->ledger->holds( $this->about, 'about-us' ) );
+		$this->assertFalse( $this->ledger->holds( $other, 'about-us' ), 'Another post does not.' );
+		$this->assertFalse( $this->ledger->holds( $this->about, 'about-them' ) );
+		$this->assertFalse( $this->ledger->holds( 999999, 'about-us' ), 'An unknown post holds nothing.' );
+	}
+
+	public function test_forget_and_prune_report_a_delete_another_plugin_refuses(): void {
+		global $wpdb;
+		$this->ledger->record( $this->about, 'kept' );
+		$this->ledger->record( $this->about, 'about-us' );
+		$wpdb->update( $wpdb->posts, [ 'post_name' => 'about-us' ], [ 'ID' => $this->about ] );
+		clean_post_cache( $this->about );
+		$refuse = static fn( $check, $object_id, $meta_key ) => str_starts_with( (string) $meta_key, Ledger::KEY_PREFIX ) ? false : $check;
+		add_filter( 'delete_post_metadata', $refuse, 20, 3 );
+		$before = wp_cache_get_last_changed( Ledger::CACHE_GROUP );
+
+		$forgot = $this->ledger->forget( $this->about, 'kept' );
+		$pruned = $this->ledger->prune( $this->about );
+		remove_filter( 'delete_post_metadata', $refuse, 20 );
+
+		$this->assertFalse( $forgot );
+		$this->assertSame( 0, $pruned );
+		$this->assertSame( $before, wp_cache_get_last_changed( Ledger::CACHE_GROUP ) );
+		$this->assertSame( [ 'kept', 'about-us' ], $this->ledger->paths_for( $this->about ) );
+	}
+
 	public function test_record_is_idempotent(): void {
 		$this->assertTrue( $this->ledger->record( $this->about, 'about-us' ) );
 		$this->assertFalse( $this->ledger->record( $this->about, 'about-us' ) );

@@ -150,7 +150,7 @@ final class Change_Listener {
 
 		// Only an old path the ledger now holds on the post is redirected to it; anything else is no change to offer.
 		$user = get_current_user_id();
-		if ( $user > 0 && metadata_exists( 'post', $post_id, Ledger::key( (string) $after->post_type, Paths::normalize( $path ) ) ) ) {
+		if ( $user > 0 && $this->ledger->holds( $post_id, $path ) ) {
 			$origin = $this->origin();
 			$this->log->record(
 				$user,

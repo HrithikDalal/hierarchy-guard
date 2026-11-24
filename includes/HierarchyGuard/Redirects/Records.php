@@ -474,7 +474,7 @@ final class Records {
 		}
 
 		$this->ledger->record( (int) $page->ID, $path );
-		if ( ! metadata_exists( 'post', (int) $page->ID, Ledger::key( $type, $path ) ) ) {
+		if ( ! $this->ledger->holds( (int) $page->ID, $path ) ) {
 			return new WP_Error( 'hierarchy_guard_not_saved', __( 'The redirect could not be saved.', 'hierarchy-guard' ) );
 		}
 		$this->delete( $record );
