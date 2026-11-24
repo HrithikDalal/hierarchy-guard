@@ -13,6 +13,7 @@ use HierarchyGuard\Ledger;
 use HierarchyGuard\Meta_Guard;
 use HierarchyGuard\Plugin;
 use HierarchyGuard\Post_Types;
+use HierarchyGuard\Root_List;
 use HierarchyGuard\Settings;
 use WP_UnitTestCase;
 
@@ -28,8 +29,8 @@ final class LedgerTest extends WP_UnitTestCase {
 	public function set_up(): void {
 		parent::set_up();
 		delete_option( Settings::OPTION );
-		delete_option( Ledger::ROOT_OPTION );
-		delete_option( Ledger::ROOT_TARGETS );
+		delete_option( Root_List::OPTION );
+		delete_option( Root_List::TARGETS );
 		delete_option( Ledger::RECENT );
 		delete_option( Ledger::RECENT_STATE );
 		wp_clear_scheduled_hook( Ledger::REBUILD_HOOK );
@@ -117,7 +118,7 @@ final class LedgerTest extends WP_UnitTestCase {
 				clean_post_cache( $spot );
 				break;
 			case 'record_root past the cap':
-				update_option( Ledger::ROOT_OPTION, [ 'page' => array_map( static fn( int $i ): string => "root-{$i}", range( 1, Ledger::ROOT_CAP ) ) ], false );
+				update_option( Root_List::OPTION, [ 'page' => array_map( static fn( int $i ): string => "root-{$i}", range( 1, Root_List::CAP ) ) ], false );
 				break;
 			case 'prune':
 				$this->ledger->record( $this->about, 'about-us' );
@@ -256,7 +257,7 @@ final class LedgerTest extends WP_UnitTestCase {
 		$this->ledger->set_target( 'page', 'elsewhere', $this->about, 'https://jobs.example.org/open/', 0 );
 
 		$this->assertSame( '/news/?ref=old#latest', get_post_meta( $this->about, Ledger::target_key( 'page', 'old-about' ), true )['url'], 'Stored as a path.' );
-		$this->assertSame( '/blog/', get_option( Ledger::ROOT_TARGETS )['page']['archive']['url'] );
+		$this->assertSame( '/blog/', get_option( Root_List::TARGETS )['page']['archive']['url'] );
 		$this->assertSame( 'https://jobs.example.org/open/', get_post_meta( $this->about, Ledger::target_key( 'page', 'elsewhere' ), true )['url'], 'Another site’s URL stays as it is.' );
 
 		$moved = static fn(): string => 'https://new.example.com';
@@ -410,6 +411,22 @@ final class LedgerTest extends WP_UnitTestCase {
 		$this->assertSame( $this->about, $this->ledger->find( 'page', 'later' ), 'Recording must invalidate the cached miss.' );
 	}
 
+	public function test_any_record_is_a_post_entry_or_a_root_entry_of_any_type_read_once_until_the_ledger_changes(): void {
+		$this->assertFalse( Ledger::has_any_record(), 'Nothing recorded yet.' );
+
+		$this->ledger->record_root( 'hg_docs', 'manuals' );
+		$this->assertTrue( Ledger::has_any_record(), 'A root entry alone, of a type not ticked.' );
+		$queries = get_num_queries();
+		$this->assertTrue( Ledger::has_any_record() );
+		$this->assertSame( $queries, get_num_queries(), 'Asked again, served from cache.' );
+
+		$this->ledger->forget_root( 'hg_docs', 'manuals' );
+		$this->assertFalse( Ledger::has_any_record(), 'The last root entry gone.' );
+
+		$this->ledger->record( $this->about, 'old-about' );
+		$this->assertTrue( Ledger::has_any_record(), 'A post entry alone.' );
+	}
+
 	public function test_root_paths_are_found_as_zero_and_capped(): void {
 		$this->ledger->record_root( 'page', '/Company/' );
 
@@ -419,7 +436,7 @@ final class LedgerTest extends WP_UnitTestCase {
 		for ( $i = 0; $i < 205; $i++ ) {
 			$this->ledger->record_root( 'page', 'old-' . $i );
 		}
-		$stored = get_option( Ledger::ROOT_OPTION );
+		$stored = get_option( Root_List::OPTION );
 		$this->assertCount( 200, $stored['page'] );
 		$this->assertNull( $this->ledger->find( 'page', 'company' ), 'The oldest entries fall off the end.' );
 		$this->assertSame( 0, $this->ledger->find( 'page', 'old-204' ) );
@@ -550,7 +567,7 @@ final class LedgerTest extends WP_UnitTestCase {
 
 		$this->assertSame( [ 'kept' ], $this->ledger->paths_for( $moved ), 'A live page gives the path up.' );
 		$this->assertSame( [ 'taken' ], $this->ledger->paths_for( $trashed ), 'A page in the trash keeps it, so a redirect stays temporary.' );
-		$this->assertSame( [ 'page' => [] ], get_option( Ledger::ROOT_OPTION ) );
+		$this->assertSame( [ 'page' => [] ], get_option( Root_List::OPTION ) );
 		$this->assertNull( $this->ledger->find( 'page', 'taken' ) );
 		$this->assertNotSame( $taker, $moved );
 	}
@@ -602,13 +619,13 @@ final class LedgerTest extends WP_UnitTestCase {
 		global $wpdb;
 
 		$post = get_post( $this->about );
-		get_option( Ledger::ROOT_OPTION );
+		get_option( Root_List::OPTION );
 		$queries = $wpdb->num_queries;
 		$this->ledger->claim( $post );
 
 		$this->assertSame( 1, $wpdb->num_queries - $queries, 'Nothing to drop costs one query.' );
 
-		wp_cache_delete( Ledger::ROOT_OPTION, 'options' );
+		wp_cache_delete( Root_List::OPTION, 'options' );
 		wp_cache_delete( 'notoptions', 'options' );
 		$queries = $wpdb->num_queries;
 		$this->ledger->claim( $post );
@@ -703,15 +720,15 @@ final class LedgerTest extends WP_UnitTestCase {
 					],
 				],
 			],
-			get_option( Ledger::ROOT_TARGETS )
+			get_option( Root_List::TARGETS )
 		);
 		$this->assertSame( 'https://example.org/archive/', $this->ledger->target( 'page', 'archive', 0 )['url'] );
 		$this->assertNull( $this->ledger->target( 'hg_docs', 'archive', 0 ), 'Overrides are scoped by post type.' );
-		$autoload = $wpdb->get_var( $wpdb->prepare( "SELECT autoload FROM {$wpdb->options} WHERE option_name = %s", Ledger::ROOT_TARGETS ) );
+		$autoload = $wpdb->get_var( $wpdb->prepare( "SELECT autoload FROM {$wpdb->options} WHERE option_name = %s", Root_List::TARGETS ) );
 		$this->assertContains( $autoload, [ 'no', 'off' ], 'The option is not autoloaded.' );
 
 		$this->ledger->set_target( 'page', 'archive', 0, '', 0 );
-		$this->assertFalse( get_option( Ledger::ROOT_TARGETS ), 'The last override gone, the option goes too.' );
+		$this->assertFalse( get_option( Root_List::TARGETS ), 'The last override gone, the option goes too.' );
 	}
 
 	public function test_forgetting_or_pruning_a_record_deletes_its_override(): void {
@@ -741,11 +758,11 @@ final class LedgerTest extends WP_UnitTestCase {
 		$this->assertNull( $this->ledger->target( 'page', 'second', 0 ) );
 		$this->assertSame( 301, $this->ledger->target( 'page', 'first', 0 )['code'] );
 
-		for ( $i = 0; $i < Ledger::ROOT_CAP; $i++ ) {
+		for ( $i = 0; $i < Root_List::CAP; $i++ ) {
 			$this->ledger->record_root( 'page', 'later-' . $i );
 		}
 		$this->assertNull( $this->ledger->find( 'page', 'first' ), 'Precondition: the oldest entry fell off the end.' );
-		$this->assertFalse( get_option( Ledger::ROOT_TARGETS ), 'Its override went with it.' );
+		$this->assertFalse( get_option( Root_List::TARGETS ), 'Its override went with it.' );
 	}
 
 	public function test_a_page_that_takes_a_path_drops_the_overrides_with_the_entries(): void {
@@ -768,7 +785,7 @@ final class LedgerTest extends WP_UnitTestCase {
 		);
 
 		$this->assertFalse( metadata_exists( 'post', $moved, Ledger::target_key( 'page', 'taken' ) ) );
-		$this->assertFalse( get_option( Ledger::ROOT_TARGETS ) );
+		$this->assertFalse( get_option( Root_List::TARGETS ) );
 	}
 
 	public function test_an_override_is_read_once_and_re_read_after_any_ledger_write(): void {

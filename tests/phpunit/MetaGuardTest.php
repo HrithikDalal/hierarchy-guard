@@ -12,6 +12,7 @@ namespace HierarchyGuard\Tests;
 use HierarchyGuard\Ledger;
 use HierarchyGuard\Meta_Guard;
 use HierarchyGuard\Redirects\Resolver;
+use HierarchyGuard\Root_List;
 use HierarchyGuard\Trash\Markers;
 use WP_UnitTestCase;
 
@@ -31,7 +32,7 @@ final class MetaGuardTest extends WP_UnitTestCase {
 
 	public function set_up(): void {
 		parent::set_up();
-		delete_option( Ledger::ROOT_OPTION );
+		delete_option( Root_List::OPTION );
 		$this->set_permalink_structure( '/%postname%/' );
 		$this->ids = $this->make_tree();
 	}

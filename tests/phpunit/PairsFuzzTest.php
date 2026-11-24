@@ -23,6 +23,7 @@ use HierarchyGuard\Redirects\Pairs;
 use HierarchyGuard\Redirects\Resolver;
 use HierarchyGuard\Redirects\Rules;
 use HierarchyGuard\Redirects\Server;
+use HierarchyGuard\Root_List;
 use HierarchyGuard\Settings;
 use HierarchyGuard\Trash\Change_Log;
 use HierarchyGuard\Trash\Trash_Handler;
@@ -206,7 +207,7 @@ final class PairsFuzzTest extends WP_UnitTestCase {
 		parent::set_up();
 		// The Server answers the real requests only while it serves redirects.
 		update_option( Settings::OPTION, [ 'serve_redirects' => true ] );
-		delete_option( Ledger::ROOT_OPTION );
+		delete_option( Root_List::OPTION );
 		Post_Types::reset();
 		Change_Log::reset_request();
 		$this->set_permalink_structure( '/%postname%/' );
@@ -981,7 +982,7 @@ final class PairsFuzzTest extends WP_UnitTestCase {
 		global $wpdb;
 
 		$live  = $this->live();
-		$roots = get_option( Ledger::ROOT_OPTION, [] );
+		$roots = get_option( Root_List::OPTION, [] );
 		$roots = is_array( $roots ) ? (array) ( $roots['page'] ?? [] ) : [];
 		$out   = [];
 		foreach ( array_unique( $actors ) as $id ) {
@@ -1117,7 +1118,7 @@ final class PairsFuzzTest extends WP_UnitTestCase {
 		foreach ( $this->others as $other ) {
 			$lines[] = '  ' . $other;
 		}
-		$roots   = get_option( Ledger::ROOT_OPTION, [] );
+		$roots   = get_option( Root_List::OPTION, [] );
 		$lines[] = '  root list [' . implode( ', ', (array) ( $roots['page'] ?? [] ) ) . ']';
 		$lines[] = 'lists:';
 		foreach ( $this->lists() as $name => $collected ) {

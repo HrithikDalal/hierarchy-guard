@@ -20,19 +20,16 @@ if ( ! defined( 'ABSPATH' ) ) {
  *
  * One repeatable-by-key post meta row per old path, with the post type and
  * path hashed into the key so a lookup is a single index seek. Paths whose
- * children became top level are kept in a small option instead.
+ * children became top level are kept in the root list instead (Root_List).
  */
 final class Ledger {
 
 	public const KEY_PREFIX    = '_hierarchy_guard_path_';
 	public const TARGET_PREFIX = '_hierarchy_guard_target_';
-	public const ROOT_OPTION   = 'hierarchy_guard_root_paths';
-	public const ROOT_TARGETS  = 'hierarchy_guard_root_targets';
 	public const RECENT        = 'hierarchy_guard_recent_records';
 	public const RECENT_STATE  = 'hierarchy_guard_recent_state';
 	public const REBUILD_HOOK  = 'hierarchy_guard_rebuild_recent';
 	public const CACHE_GROUP   = 'hierarchy_guard';
-	public const ROOT_CAP      = 200;
 
 	/**
 	 * Prefixes of a path find_prefixes() reads in one query and keeps in one
@@ -174,22 +171,11 @@ final class Ledger {
 			return false;
 		}
 
-		$roots = $this->roots();
-		$list  = $roots[ $post_type ] ?? [];
-		if ( in_array( $old_path, $list, true ) ) {
+		$evicted = Root_List::add( $post_type, $old_path );
+		if ( null === $evicted ) {
 			return false;
 		}
 
-		$list[]  = $old_path;
-		$evicted = [];
-		if ( count( $list ) > self::ROOT_CAP ) {
-			$evicted = array_slice( $list, 0, count( $list ) - self::ROOT_CAP );
-			$this->drop_root_targets( $post_type, $evicted );
-			$list = array_slice( $list, -self::ROOT_CAP );
-		}
-		$roots[ $post_type ] = array_values( $list );
-
-		update_option( self::ROOT_OPTION, $roots, false );
 		// The oldest entry past the cap, one per new entry, no longer redirects.
 		foreach ( $evicted as $gone ) {
 			self::purge( $post_type, (string) $gone );
@@ -253,8 +239,7 @@ final class Ledger {
 			$this->bump();
 		}
 
-		$roots = $this->roots();
-		if ( in_array( $path, $roots[ $type ] ?? [], true ) ) {
+		if ( Root_List::holds( $type, $path ) ) {
 			$dropped = $this->forget_root( $type, $path ) || $dropped;
 		}
 
@@ -297,15 +282,10 @@ final class Ledger {
 	 */
 	public function forget_root( string $post_type, string $old_path ): bool {
 		$old_path = Paths::normalize( $old_path );
-		$roots    = $this->roots();
-		$list     = $roots[ $post_type ] ?? [];
-		if ( ! in_array( $old_path, $list, true ) ) {
+		if ( ! Root_List::remove( $post_type, $old_path ) ) {
 			return false;
 		}
 
-		$roots[ $post_type ] = array_values( array_diff( $list, [ $old_path ] ) );
-		update_option( self::ROOT_OPTION, $roots, false );
-		$this->drop_root_targets( $post_type, [ $old_path ] );
 		self::purge( $post_type, $old_path );
 		$this->bump();
 
@@ -491,9 +471,8 @@ final class Ledger {
 		$found     = wp_cache_get( $cache_key, self::CACHE_GROUP );
 		if ( ! is_array( $found ) ) {
 			$found = $this->seek( $post_type, $prefixes );
-			$roots = $this->roots()[ $post_type ] ?? [];
 			foreach ( $found as $i => $id ) {
-				if ( null === $id && in_array( $prefixes[ $i ], $roots, true ) ) {
+				if ( null === $id && Root_List::holds( $post_type, $prefixes[ $i ] ) ) {
 					$found[ $i ] = 0;
 				}
 			}
@@ -521,7 +500,7 @@ final class Ledger {
 	 */
 	public function answer( string $post_type, string $prefix, ?int $holder ): ?int {
 		if ( null !== $holder && $holder > 0 && in_array( get_post_status( $holder ), [ false, 'trash' ], true ) ) {
-			return in_array( $prefix, $this->roots()[ $post_type ] ?? [], true ) ? 0 : null;
+			return Root_List::holds( $post_type, $prefix ) ? 0 : null;
 		}
 		return $holder;
 	}
@@ -613,8 +592,7 @@ final class Ledger {
 	 * The override an administrator set on a record from the Redirects tab:
 	 * a URL target, a chosen code, or both. A post's record keeps it in the
 	 * sibling meta row with the entry's hash, read with one seek and cached
-	 * until the ledger changes; a root-list entry keeps it in the
-	 * ROOT_TARGETS option, by post type then path.
+	 * until the ledger changes; a root-list entry's is read from Root_List.
 	 *
 	 * @param string $post_type Post type name.
 	 * @param string $path      Path, any form; normalized here.
@@ -626,7 +604,7 @@ final class Ledger {
 
 		$path = Paths::normalize( $path );
 		if ( $holder <= 0 ) {
-			return self::clean_target( $this->root_targets()[ $post_type ][ $path ] ?? null );
+			return Root_List::target( $post_type, $path );
 		}
 
 		$cache_key = 'target:' . $holder . ':' . md5( $post_type . ':' . $path ) . ':' . wp_cache_get_last_changed( self::CACHE_GROUP );
@@ -675,13 +653,7 @@ final class Ledger {
 				Meta_Guard::writing( static fn() => update_post_meta( $holder, $key, $target ) );
 			}
 		} else {
-			$all = $this->root_targets();
-			if ( null === $target ) {
-				unset( $all[ $post_type ][ $path ] );
-			} else {
-				$all[ $post_type ][ $path ] = $target;
-			}
-			$this->save_root_targets( $all );
+			Root_List::set_target( $post_type, $path, $target );
 		}
 
 		self::purge( $post_type, $path );
@@ -736,15 +708,6 @@ final class Ledger {
 			'url'  => $url,
 			'code' => $code,
 		];
-	}
-
-	/**
-	 * The root list: old parent paths whose children became top level, by post type.
-	 *
-	 * @return array<string,string[]>
-	 */
-	public function root_paths(): array {
-		return $this->roots();
 	}
 
 	/**
@@ -831,15 +794,32 @@ final class Ledger {
 	}
 
 	/**
+	 * Whether the ledger holds any record, of any post type: a root-list
+	 * entry, else a post's entry. Cached until the ledger changes.
+	 *
+	 * @return bool
+	 */
+	public static function has_any_record(): bool {
+		$key = 'has_any_record:' . wp_cache_get_last_changed( self::CACHE_GROUP );
+		$hit = wp_cache_get( $key, self::CACHE_GROUP );
+		if ( false !== $hit ) {
+			return (bool) $hit;
+		}
+		$found = Root_List::any() || self::has_any_entry();
+		wp_cache_set( $key, $found ? 1 : 0, self::CACHE_GROUP, HOUR_IN_SECONDS );
+		return $found;
+	}
+
+	/**
 	 * Whether any post holds an entry: one range read on the meta_key index
-	 * that stops at the first, on activation and after an update only.
+	 * that stops at the first.
 	 *
 	 * @return bool
 	 */
 	private static function has_any_entry(): bool {
 		global $wpdb;
 
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Range on the meta_key index, LIMIT 1; on activation and after an update only.
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Range on the meta_key index, LIMIT 1; on activation, after an update, and cached by has_any_record().
 		return null !== $wpdb->get_var( $wpdb->prepare( "SELECT 1 FROM {$wpdb->postmeta} WHERE meta_key LIKE %s LIMIT 1", $wpdb->esc_like( self::KEY_PREFIX ) . '%' ) );
 	}
 
@@ -1197,16 +1177,6 @@ final class Ledger {
 	}
 
 	/**
-	 * The root-paths option as an array keyed by post type.
-	 *
-	 * @return array<string,string[]>
-	 */
-	private function roots(): array {
-		$roots = get_option( self::ROOT_OPTION, [] );
-		return is_array( $roots ) ? $roots : [];
-	}
-
-	/**
 	 * Puts entries just recorded at the front of their type's newest-records
 	 * list, keeping at most Subtree::count_cap(); inside deferred() they wait
 	 * and are written once at its end. The option is not autoloaded.
@@ -1240,49 +1210,6 @@ final class Ledger {
 		$exists = null !== $row;
 		$all    = maybe_unserialize( (string) $row );
 		return is_array( $all ) ? $all : [];
-	}
-
-	/**
-	 * The root list's overrides, by post type then path.
-	 *
-	 * @return array<string,array<string,mixed>>
-	 */
-	private function root_targets(): array {
-		$all = get_option( self::ROOT_TARGETS, [] );
-		return is_array( $all ) ? $all : [];
-	}
-
-	/**
-	 * Saves the root list's overrides, not autoloaded; removes the option once it is empty.
-	 *
-	 * @param array<string,array<string,mixed>> $all Overrides by post type then path.
-	 */
-	private function save_root_targets( array $all ): void {
-		$all = array_filter( $all, static fn( $by_path ): bool => is_array( $by_path ) && [] !== $by_path );
-		if ( [] === $all ) {
-			delete_option( self::ROOT_TARGETS );
-			return;
-		}
-		update_option( self::ROOT_TARGETS, $all, false );
-	}
-
-	/**
-	 * Removes the overrides of root-list entries that are going.
-	 *
-	 * @param string   $post_type Post type name.
-	 * @param string[] $paths     Normalized paths.
-	 */
-	private function drop_root_targets( string $post_type, array $paths ): void {
-		$all = $this->root_targets();
-		if ( ! isset( $all[ $post_type ] ) || ! is_array( $all[ $post_type ] ) ) {
-			return;
-		}
-		$left = array_diff_key( $all[ $post_type ], array_flip( $paths ) );
-		if ( count( $left ) === count( $all[ $post_type ] ) ) {
-			return;
-		}
-		$all[ $post_type ] = $left;
-		$this->save_root_targets( $all );
 	}
 
 	/**

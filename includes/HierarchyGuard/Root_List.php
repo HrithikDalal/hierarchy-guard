@@ -1,0 +1,182 @@
+<?php
+/**
+ * The root list and its overrides.
+ *
+ * @package HierarchyGuard
+ */
+
+declare( strict_types=1 );
+
+namespace HierarchyGuard;
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+/**
+ * Old parent paths whose children became top level, by post type, and the
+ * overrides an administrator set on them, each in an option that is not
+ * autoloaded. The only reader and writer of both: reads go through this
+ * request's cache, and every write goes through Option_Writer, so a write
+ * never puts back an older copy over what another request wrote. Paths are
+ * normalized by the caller. Ledger calls the writers and purges and
+ * invalidates its lookups after them.
+ */
+final class Root_List {
+
+	public const OPTION  = 'hierarchy_guard_root_paths';
+	public const TARGETS = 'hierarchy_guard_root_targets';
+	public const CAP     = 200;
+
+	/**
+	 * The root list's paths of a post type, oldest first.
+	 *
+	 * @param string $post_type Post type name.
+	 * @return string[]
+	 */
+	public static function paths( string $post_type ): array {
+		$all = get_option( self::OPTION, [] );
+		return is_array( $all ) && is_array( $all[ $post_type ] ?? null ) ? array_map( 'strval', array_values( $all[ $post_type ] ) ) : [];
+	}
+
+	/**
+	 * Whether the root list holds a path.
+	 *
+	 * @param string $post_type Post type name.
+	 * @param string $path      Normalized path.
+	 * @return bool
+	 */
+	public static function holds( string $post_type, string $path ): bool {
+		return in_array( $path, self::paths( $post_type ), true );
+	}
+
+	/**
+	 * Whether the root list holds any path, of any post type.
+	 *
+	 * @return bool
+	 */
+	public static function any(): bool {
+		$all = get_option( self::OPTION, [] );
+		return is_array( $all ) && [] !== array_filter( $all );
+	}
+
+	/**
+	 * The override set on a root-list entry, checked as Ledger::clean_target() checks it.
+	 *
+	 * @param string $post_type Post type name.
+	 * @param string $path      Normalized path.
+	 * @return array{url:string,code:int}|null Null when it has none.
+	 */
+	public static function target( string $post_type, string $path ): ?array {
+		$all = get_option( self::TARGETS, [] );
+		return Ledger::clean_target( is_array( $all ) && is_array( $all[ $post_type ] ?? null ) ? ( $all[ $post_type ][ $path ] ?? null ) : null );
+	}
+
+	/**
+	 * Adds a path at the end of its type's list. Past CAP paths, the oldest
+	 * leave, with their overrides.
+	 *
+	 * @param string $post_type Post type name.
+	 * @param string $path      Normalized path.
+	 * @return string[]|null The paths the cap pushed out, oldest first; null when the list held the path already.
+	 */
+	public static function add( string $post_type, string $path ): ?array {
+		$evicted = null;
+		Option_Writer::apply(
+			self::OPTION,
+			static function ( array $all ) use ( $post_type, $path, &$evicted ): array {
+				$list = is_array( $all[ $post_type ] ?? null ) ? array_values( $all[ $post_type ] ) : [];
+				if ( in_array( $path, $list, true ) ) {
+					$evicted = null;
+					return $all;
+				}
+				$list[]            = $path;
+				$evicted           = array_slice( $list, 0, max( 0, count( $list ) - self::CAP ) );
+				$all[ $post_type ] = array_slice( $list, -self::CAP );
+				return $all;
+			}
+		);
+		if ( null !== $evicted && [] !== $evicted ) {
+			self::drop_targets( $post_type, $evicted );
+		}
+		return $evicted;
+	}
+
+	/**
+	 * Removes a path from its type's list, with its override.
+	 *
+	 * @param string $post_type Post type name.
+	 * @param string $path      Normalized path.
+	 * @return bool Whether the list held it.
+	 */
+	public static function remove( string $post_type, string $path ): bool {
+		$held = false;
+		Option_Writer::apply(
+			self::OPTION,
+			static function ( array $all ) use ( $post_type, $path, &$held ): array {
+				$list = is_array( $all[ $post_type ] ?? null ) ? $all[ $post_type ] : [];
+				$held = in_array( $path, $list, true );
+				if ( $held ) {
+					$all[ $post_type ] = array_values( array_diff( $list, [ $path ] ) );
+				}
+				return $all;
+			}
+		);
+		if ( $held ) {
+			self::drop_targets( $post_type, [ $path ] );
+		}
+		return $held;
+	}
+
+	/**
+	 * Sets a root-list entry's override, or removes it for null. The option
+	 * goes once it holds no override.
+	 *
+	 * @param string                            $post_type Post type name.
+	 * @param string                            $path      Normalized path.
+	 * @param array{url:string,code:int}|null $target    The override as stored, or null.
+	 */
+	public static function set_target( string $post_type, string $path, ?array $target ): void {
+		Option_Writer::apply(
+			self::TARGETS,
+			static function ( array $all ) use ( $post_type, $path, $target ): array {
+				$by_path = is_array( $all[ $post_type ] ?? null ) ? $all[ $post_type ] : [];
+				if ( null === $target ) {
+					unset( $by_path[ $path ] );
+				} else {
+					$by_path[ $path ] = $target;
+				}
+				$all[ $post_type ] = $by_path;
+				return self::without_empty( $all );
+			}
+		);
+	}
+
+	/**
+	 * Removes the overrides of root-list entries that are going.
+	 *
+	 * @param string   $post_type Post type name.
+	 * @param string[] $paths     Normalized paths.
+	 */
+	public static function drop_targets( string $post_type, array $paths ): void {
+		Option_Writer::apply(
+			self::TARGETS,
+			static function ( array $all ) use ( $post_type, $paths ): array {
+				if ( is_array( $all[ $post_type ] ?? null ) ) {
+					$all[ $post_type ] = array_diff_key( $all[ $post_type ], array_flip( $paths ) );
+				}
+				return self::without_empty( $all );
+			}
+		);
+	}
+
+	/**
+	 * Overrides by post type, without the types left with none.
+	 *
+	 * @param array<string,mixed> $all Overrides by post type then path.
+	 * @return array<string,array<string,mixed>>
+	 */
+	private static function without_empty( array $all ): array {
+		return array_filter( $all, static fn( $by_path ): bool => is_array( $by_path ) && [] !== $by_path );
+	}
+}

@@ -11,6 +11,7 @@ namespace HierarchyGuard\Redirects;
 
 use HierarchyGuard\Ledger;
 use HierarchyGuard\Paths;
+use HierarchyGuard\Root_List;
 use InvalidArgumentException;
 use OutOfBoundsException;
 use UnexpectedValueException;
@@ -43,20 +44,6 @@ final class Prefetched_View implements Ledger_View {
 	 * @var array<string,array{live:int,held:bool,newest:bool,trashed:int[]}>
 	 */
 	private array $facts;
-
-	/**
-	 * The root list as a set, read once when first needed.
-	 *
-	 * @var array<string,true>|null
-	 */
-	private ?array $roots = null;
-
-	/**
-	 * The root list's overrides for the view's type, by path, read once when first needed.
-	 *
-	 * @var array<string,mixed>|null
-	 */
-	private ?array $root_targets = null;
 
 	/**
 	 * The post at each path looked up as a request, 0 for none, Batch_Resolver::UNKNOWN when core could not be asked.
@@ -135,11 +122,7 @@ final class Prefetched_View implements Ledger_View {
 		if ( $fact['live'] > 0 ) {
 			return $fact['live'];
 		}
-		if ( null === $this->roots ) {
-			$list        = get_option( Ledger::ROOT_OPTION, [] );
-			$this->roots = array_fill_keys( array_map( 'strval', (array) ( is_array( $list ) ? ( $list[ $this->post_type ] ?? [] ) : [] ) ), true );
-		}
-		return isset( $this->roots[ $prefix ] ) ? Rules::ROOT : null;
+		return Root_List::holds( $this->post_type, $prefix ) ? Rules::ROOT : null;
 	}
 
 	/**
@@ -155,11 +138,7 @@ final class Prefetched_View implements Ledger_View {
 			$fact = $this->fact( $prefix );
 			return $fact['live'] === $hit ? Ledger::clean_target( $fact['target'] ?? null ) : null;
 		}
-		if ( null === $this->root_targets ) {
-			$all                = get_option( Ledger::ROOT_TARGETS, [] );
-			$this->root_targets = is_array( $all ) && is_array( $all[ $this->post_type ] ?? null ) ? $all[ $this->post_type ] : [];
-		}
-		return Ledger::clean_target( $this->root_targets[ $prefix ] ?? null );
+		return Root_List::target( $this->post_type, $prefix );
 	}
 
 	/**

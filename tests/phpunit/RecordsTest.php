@@ -15,6 +15,7 @@ use HierarchyGuard\Post_Types;
 use HierarchyGuard\Redirects\Records;
 use HierarchyGuard\Redirects\Resolver;
 use HierarchyGuard\Redirects\Server;
+use HierarchyGuard\Root_List;
 use HierarchyGuard\Settings;
 use HierarchyGuard\Trash\Markers;
 use WP_Error;
@@ -41,8 +42,8 @@ final class RecordsTest extends WP_UnitTestCase {
 	public function set_up(): void {
 		parent::set_up();
 		delete_option( Settings::OPTION );
-		delete_option( Ledger::ROOT_OPTION );
-		delete_option( Ledger::ROOT_TARGETS );
+		delete_option( Root_List::OPTION );
+		delete_option( Root_List::TARGETS );
 		delete_option( Ledger::RECENT );
 		Post_Types::reset();
 		$this->set_permalink_structure( '/%postname%/' );
@@ -279,8 +280,8 @@ final class RecordsTest extends WP_UnitTestCase {
 			$this->ledger->record( $this->ids['about'], 'many-' . $i );
 		}
 		wp_cache_flush();
-		get_option( Ledger::ROOT_OPTION );
-		get_option( Ledger::ROOT_TARGETS );
+		get_option( Root_List::OPTION );
+		get_option( Root_List::TARGETS );
 		get_option( Settings::OPTION );
 		Post_Types::supported();
 
@@ -396,8 +397,8 @@ final class RecordsTest extends WP_UnitTestCase {
 
 		$this->assertTrue( $this->records->save( $record, get_permalink( $this->ids['company'] ), 302 ) );
 
-		$this->assertSame( [ 'page' => [] ], $this->ledger->root_paths() );
-		$this->assertFalse( get_option( Ledger::ROOT_TARGETS ) );
+		$this->assertSame( [], Root_List::paths( 'page' ) );
+		$this->assertFalse( get_option( Root_List::TARGETS ) );
 		$this->assertSame( [ 'archive' ], $this->ledger->paths_for( $this->ids['company'] ) );
 		$this->assertSame( 302, $this->ledger->target( 'page', 'archive', $this->ids['company'] )['code'] );
 		$this->assertSame( $this->ids['about'], ( new Resolver( $this->ledger ) )->resolve( 'page', 'archive/about' )->ID );
@@ -458,7 +459,7 @@ final class RecordsTest extends WP_UnitTestCase {
 		$this->assertSame( '', Records::target_url( $record ), 'A top-level entry offers nothing.' );
 
 		$this->assertTrue( $this->records->save( $record, '  ', 302 ) );
-		$this->assertSame( [ 'page' => [ 'archive' ] ], $this->ledger->root_paths(), 'Still in the root list: subpages stay top level.' );
+		$this->assertSame( [ 'archive' ], Root_List::paths( 'page' ), 'Still in the root list: subpages stay top level.' );
 		$this->assertSame(
 			[
 				'url'  => '',
@@ -906,7 +907,7 @@ final class RecordsTest extends WP_UnitTestCase {
 		$this->assertNotSame( $before, wp_cache_get_last_changed( Ledger::CACHE_GROUP ) );
 		$this->assertSame( [], $this->ledger->paths_for( $this->ids['about'] ) );
 		$this->assertFalse( metadata_exists( 'post', $this->ids['about'], Ledger::target_key( 'page', 'old-about' ) ) );
-		$this->assertFalse( get_option( Ledger::ROOT_TARGETS ) );
+		$this->assertFalse( get_option( Root_List::TARGETS ) );
 		$this->assertNull( $resolver->resolve( 'page', 'old-about' ) );
 		$this->assertNull( $resolver->resolve( 'page', 'archive' ) );
 	}
@@ -1257,7 +1258,7 @@ final class RecordsTest extends WP_UnitTestCase {
 		}
 
 		$this->assertNull( $this->ledger->target( 'page', 'archive', 0 ), 'No override written.' );
-		$this->assertFalse( get_option( Ledger::ROOT_TARGETS ) );
+		$this->assertFalse( get_option( Root_List::TARGETS ) );
 		$this->assertSame( $before, wp_cache_get_last_changed( Ledger::CACHE_GROUP ) );
 	}
 }
