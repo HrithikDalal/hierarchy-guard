@@ -24,8 +24,8 @@ if ( ! defined( 'ABSPATH' ) ) {
  */
 final class Ledger {
 
-	public const KEY_PREFIX    = '_hierarchy_guard_path_';
-	public const TARGET_PREFIX = '_hierarchy_guard_target_';
+	public const KEY_PREFIX    = Meta_Guard::PREFIX . 'path_';
+	public const TARGET_PREFIX = Meta_Guard::PREFIX . 'target_';
 	public const RECENT        = 'hierarchy_guard_recent_records';
 	public const RECENT_STATE  = 'hierarchy_guard_recent_state';
 	public const REBUILD_HOOK  = 'hierarchy_guard_rebuild_recent';
