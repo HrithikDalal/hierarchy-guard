@@ -281,6 +281,7 @@ final class RedirectEditTest extends WP_UnitTestCase {
 	}
 
 	public function test_a_save_without_its_nonce_or_without_manage_options_saves_nothing(): void {
+		$admin = get_current_user_id();
 		$this->submit( 'https://example.org/', '302', wp_create_nonce( Redirect_Edit::NONCE_SAVE . Records::id( 0, 'page', 'x' ) ) );
 		try {
 			$this->edit->handle();
@@ -299,6 +300,18 @@ final class RedirectEditTest extends WP_UnitTestCase {
 			unset( $refused );
 		}
 		$this->assertNull( $this->ledger->target( 'page', 'old-about', $this->ids['about'] ) );
+
+		wp_set_current_user( $admin );
+		$this->submit( 'https://example.org/', '302' );
+		$this->edit->handle();
+		$this->assertSame(
+			[
+				'url'  => 'https://example.org/',
+				'code' => 302,
+			],
+			$this->ledger->target( 'page', 'old-about', $this->ids['about'] ),
+			'The same save, by an administrator with the form’s own nonce, is stored.'
+		);
 	}
 
 	public function test_the_table_offers_edit_and_the_tab_prints_the_view_instead_of_the_table(): void {

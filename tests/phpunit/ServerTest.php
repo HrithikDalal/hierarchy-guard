@@ -143,7 +143,6 @@ final class ServerTest extends WP_UnitTestCase {
 	}
 
 	public function test_does_nothing_when_serving_is_off(): void {
-		update_option( Settings::OPTION, [ 'serve_redirects' => false ] );
 		wp_update_post(
 			[
 				'ID'        => $this->about,
@@ -151,6 +150,9 @@ final class ServerTest extends WP_UnitTestCase {
 			]
 		);
 		$this->go_to( '/company/about/team/' );
+		$this->assertSame( home_url( '/company/company-info/team/' ), $this->server->target_for_current_request()['url'] ?? null, 'Serving on: the old URL redirects.' );
+
+		update_option( Settings::OPTION, [ 'serve_redirects' => false ] );
 
 		$this->assertNull( $this->server->target_for_current_request() );
 	}
@@ -172,7 +174,16 @@ final class ServerTest extends WP_UnitTestCase {
 	}
 
 	public function test_does_nothing_for_pages_that_resolve(): void {
+		wp_update_post(
+			[
+				'ID'        => $this->about,
+				'post_name' => 'company-info',
+			]
+		);
 		$this->go_to( '/company/about/team/' );
+		$this->assertSame( home_url( '/company/company-info/team/' ), $this->server->target_for_current_request()['url'] ?? null, 'The old URL, a 404, redirects.' );
+
+		$this->go_to( '/company/company-info/team/' );
 
 		$this->assertFalse( is_404() );
 		$this->assertNull( $this->server->target_for_current_request() );
@@ -185,6 +196,9 @@ final class ServerTest extends WP_UnitTestCase {
 				'post_name' => 'company-info',
 			]
 		);
+		$this->go_to( '/company/about/' );
+		$this->assertSame( home_url( '/company/company-info/' ), $this->server->target_for_current_request()['url'] ?? null, 'Before a new page takes the old path, it redirects.' );
+
 		self::factory()->post->create(
 			[
 				'post_type'   => 'page',
@@ -820,6 +834,10 @@ final class ServerTest extends WP_UnitTestCase {
 	public function test_a_url_target_at_the_requested_path_in_another_script_is_not_sent(): void {
 		$ledger = new Ledger();
 		$ledger->record( $this->about, 'café' );
+		$ledger->set_target( 'page', 'caf%c3%a9', $this->about, home_url( '/careers/' ), 0 );
+		$this->go_to( '/caf%C3%A9/' );
+		$this->assertSame( home_url( '/careers/' ), $this->server->target_for_current_request()['url'] ?? null, 'A URL target at another path is sent.' );
+
 		foreach ( [ home_url( '/café/' ), home_url( '/caf%C3%A9/' ), home_url( '/caf%c3%a9' ) ] as $url ) {
 			$ledger->set_target( 'page', 'caf%c3%a9', $this->about, $url, 0 );
 			foreach ( [ '/caf%C3%A9/', '/caf%c3%a9/' ] as $request ) {
@@ -841,12 +859,23 @@ final class ServerTest extends WP_UnitTestCase {
 			$this->assertNull( $this->server->target_for_current_request(), $url . ' has no host.' );
 			remove_filter( 'hierarchy_guard_redirect_url', $to );
 		}
+		$this->assertSame( 'https://example.org/', $this->server->target_for_current_request()['url'] ?? null, 'Unfiltered, it is sent.' );
 	}
 
 	public function test_a_live_page_at_the_old_url_wins_over_a_url_target(): void {
 		$ledger = new Ledger();
 		$ledger->record( $this->about, 'news' );
 		$ledger->set_target( 'page', 'news', $this->about, 'https://example.org/', 302 );
+		$this->go_to( '/news/' );
+		$this->assertSame(
+			[
+				'url'    => 'https://example.org/',
+				'status' => 302,
+			],
+			$this->server->target_for_current_request(),
+			'While no page is at the old URL, the URL target is sent.'
+		);
+
 		self::factory()->post->create(
 			[
 				'post_type' => 'page',

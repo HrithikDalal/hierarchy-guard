@@ -77,6 +77,14 @@ final class ProvidersTest extends WP_UnitTestCase {
 	}
 
 	public function test_detect_returns_null_when_no_provider_is_active(): void {
+		$active = static function ( array $providers ): array {
+			$providers['redirection']['active'] = true;
+			return $providers;
+		};
+		add_filter( 'hierarchy_guard_redirect_providers', $active );
+		$this->assertSame( 'redirection', ( new Providers() )->detect()['slug'] ?? null, 'Once a provider is active, it is detected.' );
+		remove_filter( 'hierarchy_guard_redirect_providers', $active );
+
 		$this->assertNull( ( new Providers() )->detect() );
 	}
 
@@ -100,6 +108,17 @@ final class ProvidersTest extends WP_UnitTestCase {
 	}
 
 	public function test_detect_ignores_entries_without_an_active_flag(): void {
+		$flagged = static function ( array $providers ): array {
+			$providers['broken'] = [
+				'name'   => 'Broken',
+				'active' => true,
+			];
+			return $providers;
+		};
+		add_filter( 'hierarchy_guard_redirect_providers', $flagged );
+		$this->assertSame( 'broken', ( new Providers() )->detect()['slug'] ?? null, 'With the flag, the same entry is detected.' );
+		remove_filter( 'hierarchy_guard_redirect_providers', $flagged );
+
 		$filter = static function ( array $providers ): array {
 			$providers['broken'] = [ 'name' => 'Broken' ];
 			return $providers;
