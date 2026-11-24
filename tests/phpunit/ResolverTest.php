@@ -10,6 +10,7 @@ declare( strict_types=1 );
 namespace HierarchyGuard\Tests;
 
 use HierarchyGuard\Ledger;
+use HierarchyGuard\Paths;
 use HierarchyGuard\Post_Types;
 use HierarchyGuard\Redirects\Batch_Resolver;
 use HierarchyGuard\Redirects\Live_View;
@@ -204,14 +205,15 @@ final class ResolverTest extends WP_UnitTestCase {
 	 */
 	public function test_a_crafted_path_is_looked_up_by_its_normalized_prefixes( string $path, ?string $first, int $count, array $hits, ?string $resolves ): void {
 		$this->ledger->record( $this->about, '2024/05/old' );
-		$this->ledger->record( $this->about, "caf\u{2019}" );
+		$this->ledger->record( $this->about, 'caf%e2%80%99' );
 		$this->ledger->record( $this->team, 'a-b' );
 		$ids = [
 			'about' => $this->about,
 			'team'  => $this->team,
 		];
 
-		$found = $this->ledger->find_prefixes( 'page', $path );
+		// The resolver normalizes the requested path where it enters; the ledger takes it normalized.
+		$found = $this->ledger->find_prefixes( 'page', Paths::normalize( $path ) );
 
 		$this->assertCount( $count, $found );
 		$this->assertSame( $first, [] === $found ? null : (string) array_key_first( $found ) );
@@ -246,10 +248,10 @@ final class ResolverTest extends WP_UnitTestCase {
 				'old-about/x'   => null,
 				'old-about'     => $this->about,
 			],
-			$this->ledger->find_prefixes( 'page', '/Old-About/x/y/' )
+			$this->ledger->find_prefixes( 'page', 'old-about/x/y' )
 		);
 		$this->assertSame( [ 'archive' => 0 ], $this->ledger->find_prefixes( 'page', 'archive' ) );
-		$this->assertSame( [], $this->ledger->find_prefixes( 'page', '/' ) );
+		$this->assertSame( [], $this->ledger->find_prefixes( 'page', '' ) );
 	}
 
 	public function test_resolves_a_subpage_after_its_parent_was_renamed(): void {
