@@ -174,117 +174,104 @@ final class Recent_Records {
 	 * is read again from the database, the newest Subtree::count_cap()
 	 * entries in one query per type ordered by meta ID, LIMIT the cap plus
 	 * one, which also tells whether older entries exist. So an entry a lost
-	 * update dropped comes back, and one whose row was deleted without its
+	 * write dropped comes back, and one whose row was deleted without its
 	 * hook goes, within a day; meanwhile a search for a full old URL finds
-	 * any record. Entries recorded while the queries ran are kept, and a
-	 * write another request made while the rebuild wrote is merged with it.
-	 * Running it again changes nothing. It first schedules the next daily
-	 * run. The first build marks the list as built, for those types; when
-	 * a query fails, that type's list is left as it was and the list is
-	 * not marked built. When no supported type has an entry left, nothing is
-	 * scheduled after it: the next entry recorded schedules the run again.
+	 * any record. It is written through Option_Writer, onto the list as
+	 * stored then (rebuilt()), so what other requests wrote while the
+	 * queries ran is kept. Running it again changes nothing. It first
+	 * schedules the next daily run. The first build marks the list as
+	 * built, for those types; when a query fails, that type's list is left
+	 * as it was and the list is not marked built. When no supported type
+	 * has an entry left, nothing is scheduled after it: the next entry
+	 * recorded schedules the run again.
 	 */
 	public static function rebuild(): void {
-		global $wpdb;
-
 		self::schedule_next();
 
-		$cap    = Subtree::count_cap();
-		$types  = Post_Types::supported();
-		$found  = [];
-		$failed = false;
+		$cap   = Subtree::count_cap();
+		$types = Post_Types::supported();
+		$found = self::read_newest( $types, $cap );
+		$kept  = Option_Writer::apply( self::OPTION, static fn( array $now ): array => self::rebuilt( $now, $types, $found, $cap ) );
+		if ( count( $found ) === count( $types ) ) {
+			update_option( self::STATE, self::done_state( $types ), true );
+			if ( [] === array_filter( $kept, static fn( $by_type ): bool => [] !== ( $by_type['ids'] ?? [] ) ) ) {
+				wp_clear_scheduled_hook( self::REBUILD_HOOK );
+			}
+		}
+	}
+
+	/**
+	 * Each type's newest entries, newest first, the cap plus one, one query
+	 * per type through the meta_key index. A type whose query fails is left
+	 * out.
+	 *
+	 * @param string[] $types Post type names.
+	 * @param int      $cap   Most entries per type.
+	 * @return array<string,int[]> Meta IDs by post type.
+	 */
+	private static function read_newest( array $types, int $cap ): array {
+		global $wpdb;
+
+		$found = [];
 		foreach ( $types as $type ) {
 			// The meta_key range reads the ledger's rows only, then sorts them; left alone, the planner walks
 			// postmeta's primary key backwards from the newest row, through every newer row of other meta.
 			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- From WP-Cron only: the newest entries of one type, LIMIT the cap plus one.
 			$ids = $wpdb->get_col( $wpdb->prepare( "SELECT pm.meta_id FROM {$wpdb->postmeta} pm FORCE INDEX ( meta_key ) STRAIGHT_JOIN {$wpdb->posts} p ON p.ID = pm.post_id WHERE pm.meta_key LIKE %s AND p.post_type = %s ORDER BY pm.meta_id DESC LIMIT %d", $wpdb->esc_like( Ledger::KEY_PREFIX ) . '%', $type, $cap + 1 ) );
-			if ( '' !== (string) $wpdb->last_error ) {
-				$failed = true;
-				continue;
+			if ( '' === (string) $wpdb->last_error ) {
+				$found[ $type ] = array_map( 'intval', (array) $ids );
 			}
-			$found[ $type ] = array_map( 'intval', (array) $ids );
 		}
-
-		$all  = self::fresh();
-		$kept = [];
-		foreach ( $types as $type ) {
-			$list = is_array( $all[ $type ] ?? null ) ? $all[ $type ] : null;
-			if ( ! isset( $found[ $type ] ) ) {
-				// Its query failed: left as it was.
-				if ( null !== $list ) {
-					$kept[ $type ] = $list;
-				}
-				continue;
-			}
-			$ids = $found[ $type ];
-			// Entries recorded after the query read the newest one, while their rows exist.
-			$top   = [] !== $ids ? max( $ids ) : 0;
-			$newer = self::existing( array_filter( array_map( 'intval', (array) ( $list['ids'] ?? [] ) ), static fn( int $id ): bool => $id > $top ) );
-			$ids   = array_values( array_unique( array_merge( $newer, $ids ) ) );
-			rsort( $ids );
-
-			$kept[ $type ] = [
-				'ids'  => array_slice( $ids, 0, $cap ),
-				'more' => count( $ids ) > $cap,
-			];
-		}
-		update_option( self::OPTION, $kept, false );
-		self::merge_back( $kept, array_keys( $found ), $cap );
-		if ( ! $failed ) {
-			update_option( self::STATE, self::done_state( $types ), true );
-		}
-		if ( ! $failed && [] === array_filter( $kept, static fn( array $by_type ): bool => [] !== $by_type['ids'] ) ) {
-			wp_clear_scheduled_hook( self::REBUILD_HOOK );
-		}
+		return $found;
 	}
 
 	/**
-	 * After the rebuild wrote the list: when another request read the list
-	 * before that write and wrote it after, the rebuilt entries are merged
-	 * back into what it wrote, and the list written once more. Entries both
-	 * lists hold stay; any other is kept while its row exists, in one
-	 * primary-key lookup; newest first, at most the cap. Whether older
-	 * entries exist is the rebuild's own reading, or the merged list
-	 * overflowing the cap: the other request's may be stale.
+	 * The rebuilt list, from the list as stored now: per supported type, the
+	 * entries the query read that the list holds too; any other entry the
+	 * query read, or the list holds past the newest the query read, kept
+	 * while its row exists, in one primary-key lookup; at most the cap.
+	 * Whether older entries exist is the rebuild's own reading. A type whose
+	 * query failed keeps its list as it is; an unsupported type's goes.
 	 *
-	 * @param array<string,array{ids:int[],more:bool}> $built What the rebuild wrote.
-	 * @param string[]                                 $types The types it read.
-	 * @param int                                      $cap   Most entries per type.
+	 * @param array<string,mixed> $now   The list as stored.
+	 * @param string[]            $types Supported post types.
+	 * @param array<string,int[]> $found What read_newest() read.
+	 * @param int                 $cap   Most entries per type.
+	 * @return array<string,array{ids:int[],more:bool}>
 	 */
-	private static function merge_back( array $built, array $types, int $cap ): void {
-		$exists = false;
-		$now    = self::fresh( $exists );
-		if ( $now === $built ) {
-			return;
-		}
-		$fresh = $now;
+	private static function rebuilt( array $now, array $types, array $found, int $cap ): array {
+		$kept = [];
 		foreach ( $types as $type ) {
-			$mine   = array_map( 'intval', (array) ( $built[ $type ]['ids'] ?? [] ) );
-			$theirs = array_map( 'intval', (array) ( $now[ $type ]['ids'] ?? [] ) );
-			$both   = array_values( array_intersect( $mine, $theirs ) );
-			$ids    = array_values( array_unique( array_merge( $both, self::existing( array_diff( array_merge( $mine, $theirs ), $both ) ) ) ) );
-			rsort( $ids );
+			$listed = is_array( $now[ $type ] ?? null ) ? array_map( 'intval', (array) ( $now[ $type ]['ids'] ?? [] ) ) : null;
+			if ( ! isset( $found[ $type ] ) ) {
+				if ( null !== $listed ) {
+					$kept[ $type ] = $now[ $type ];
+				}
+				continue;
+			}
+			$read   = $found[ $type ];
+			$top    = [] !== $read ? max( $read ) : 0;
+			$listed = $listed ?? [];
+			$both   = array_values( array_intersect( $read, $listed ) );
+			$unsure = array_merge( array_diff( $read, $listed ), array_filter( $listed, static fn( int $id ): bool => $id > $top ) );
 
-			$now[ $type ] = [
-				'ids'  => array_slice( $ids, 0, $cap ),
-				// The other request's `more` may be stale: the rebuild's own reading decides.
-				'more' => ! empty( $built[ $type ]['more'] ) || count( $ids ) > $cap,
-			];
+			$kept[ $type ] = self::merge(
+				[
+					'ids'  => $both,
+					'more' => false,
+				],
+				self::existing( $unsure ),
+				[],
+				$cap
+			);
 		}
-		// The cache still holds what the rebuild wrote; with the row as it is now, update_option() writes even a list equal to that.
-		if ( $exists ) {
-			wp_cache_set( self::OPTION, $fresh, 'options' );
-		} else {
-			// Another request deleted the row: update_option() adds it again once the cache no longer says it is there.
-			wp_cache_delete( self::OPTION, 'options' );
-		}
-		update_option( self::OPTION, $now, false );
+		return $kept;
 	}
 
 	/**
 	 * The meta IDs whose rows exist: one prepared query on the primary key,
-	 * none for no IDs. From WP-Cron only; it can take up to twice the cap,
-	 * from the merge-back.
+	 * none for no IDs. From the rebuild, and when a delete another plugin
+	 * broke off is closed.
 	 *
 	 * @param int[] $ids Meta IDs, up to twice Subtree::count_cap().
 	 * @return int[]
@@ -297,7 +284,7 @@ final class Recent_Records {
 			return [];
 		}
 		$in = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- $in holds only %d, one per ID; primary-key lookups, from WP-Cron only.
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- $in holds only %d, one per ID; primary-key lookups, from WP-Cron or a delete broken off.
 		return array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( "SELECT meta_id FROM {$wpdb->postmeta} WHERE meta_id IN ( {$in} )", $ids ) ) );
 	}
 
@@ -453,52 +440,68 @@ final class Recent_Records {
 	}
 
 	/**
-	 * Writes the list once: entries just recorded go first on their type's
-	 * list, at most Subtree::count_cap() kept, and deleted ones leave it.
-	 * With only deletes, nothing is read past the cache or written unless
-	 * the list names one. A full list that deletes leave short has the
-	 * rebuild brought forward, quietly: the tab says nothing for it.
+	 * Writes the list once, through Option_Writer: entries just recorded go
+	 * first on their type's list, at most Subtree::count_cap() kept, and
+	 * deleted ones leave it (merge()). With only deletes, nothing is read
+	 * past the cache or written unless the list names one. A full list that
+	 * deletes leave short has the rebuild brought forward, quietly: the tab
+	 * says nothing for it.
 	 *
 	 * @param array<string,int[]> $added Meta IDs recorded, by post type, oldest first.
 	 * @param int[]               $gone  Meta IDs deleted.
 	 */
 	private static function write( array $added, array $gone ): void {
-		$gone = array_flip( array_map( 'intval', $gone ) );
-		if ( [] === $added && ( [] === $gone || ! self::names_any( $gone ) ) ) {
+		$gone = array_map( 'intval', $gone );
+		if ( [] === $added && ( [] === $gone || ! self::names_any( array_flip( $gone ) ) ) ) {
 			return;
 		}
-
-		$all       = self::fresh();
 		$cap       = Subtree::count_cap();
 		$supported = Post_Types::supported();
-		$changed   = false;
 		$short     = false;
-		foreach ( $added as $type => $meta_ids ) {
-			$list = is_array( $all[ $type ] ?? null ) ? $all[ $type ] : [];
-			$ids  = array_values( array_unique( array_merge( array_map( 'intval', $meta_ids ), array_map( 'intval', (array) ( $list['ids'] ?? [] ) ) ) ) );
-			// Newest first, so the cap's slice keeps the newest entries whatever order the list was in.
-			rsort( $ids );
-			$all[ $type ] = [
-				'ids'  => array_slice( $ids, 0, $cap ),
-				'more' => ! empty( $list['more'] ) || count( $ids ) > $cap,
-			];
-			$changed      = true;
-		}
-		foreach ( [] !== $gone ? $all : [] as $type => $list ) {
-			$had  = array_map( 'intval', (array) ( $list['ids'] ?? [] ) );
-			$left = array_values( array_filter( $had, static fn( int $id ): bool => ! isset( $gone[ $id ] ) ) );
-			if ( count( $left ) !== count( $had ) ) {
-				$all[ $type ]['ids'] = $left;
-				$changed             = true;
-				$short               = $short || ( ! empty( $list['more'] ) && count( $left ) < $cap && in_array( (string) $type, $supported, true ) );
+		Option_Writer::apply(
+			self::OPTION,
+			static function ( array $all ) use ( $added, $gone, $cap, $supported, &$short ): array {
+				$short = false;
+				foreach ( array_keys( $all + $added ) as $type ) {
+					$list = is_array( $all[ $type ] ?? null ) ? $all[ $type ] : [];
+					$hit  = [] !== array_intersect( array_map( 'intval', (array) ( $list['ids'] ?? [] ) ), $gone );
+					if ( ! $hit && ! isset( $added[ $type ] ) ) {
+						continue;
+					}
+					$all[ $type ] = self::merge( $list, $added[ $type ] ?? [], $gone, $cap );
+					// Older entries left out of a list deletes took below the cap: the rebuild reads them back.
+					$short = $short || ( $hit && $all[ $type ]['more'] && count( $all[ $type ]['ids'] ) < $cap && in_array( (string) $type, $supported, true ) );
+				}
+				return $all;
 			}
-		}
-		if ( $changed ) {
-			update_option( self::OPTION, $all, false );
-		}
+		);
 		if ( $short ) {
 			self::rebuild_soon();
 		}
+	}
+
+	/**
+	 * A type's list with entries added and deleted: the added go first, the
+	 * deleted leave, newest first, at most $cap kept; `more` says older
+	 * entries exist that it no longer holds. Every write of the list, the
+	 * rebuild's too, is this merge.
+	 *
+	 * @param array<string,mixed>   $stored The list as stored: ids, more.
+	 * @param array<int,int|string> $added  Meta IDs added.
+	 * @param array<int,int|string> $gone   Meta IDs deleted.
+	 * @param int                   $cap    Most IDs kept.
+	 * @return array{ids:int[],more:bool}
+	 */
+	public static function merge( array $stored, array $added, array $gone, int $cap ): array {
+		$gone = array_flip( array_map( 'intval', $gone ) );
+		$ids  = array_unique( array_merge( array_map( 'intval', $added ), array_map( 'intval', (array) ( $stored['ids'] ?? [] ) ) ) );
+		$ids  = array_values( array_filter( $ids, static fn( int $id ): bool => ! isset( $gone[ $id ] ) ) );
+		// Newest first, so the cap's slice keeps the newest entries whatever order the list was in.
+		rsort( $ids );
+		return [
+			'ids'  => array_slice( $ids, 0, $cap ),
+			'more' => ! empty( $stored['more'] ) || count( $ids ) > $cap,
+		];
 	}
 
 	/**
@@ -516,24 +519,5 @@ final class Recent_Records {
 			}
 		}
 		return false;
-	}
-
-	/**
-	 * The list as the database holds it now, past this request's cache,
-	 * read once right before a write, so an entry another request wrote
-	 * meanwhile is kept. Two writes at the very same moment can still lose
-	 * one; the daily rebuild puts it back.
-	 *
-	 * @param bool|null $exists Set to whether the option's row exists.
-	 * @return array<string,array{ids:int[],more:bool}>
-	 */
-	private static function fresh( ?bool &$exists = null ): array {
-		global $wpdb;
-
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- One read of one option row, right before it is written.
-		$row    = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", self::OPTION ) );
-		$exists = null !== $row;
-		$all    = maybe_unserialize( (string) $row );
-		return is_array( $all ) ? $all : [];
 	}
 }
