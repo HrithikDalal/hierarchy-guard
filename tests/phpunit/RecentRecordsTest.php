@@ -390,39 +390,49 @@ final class RecentRecordsTest extends WP_UnitTestCase {
 	}
 
 	/**
-	 * Runs the rebuild while another request writes the list right after
-	 * the rebuild's own write: $write runs once then, and returns the list
-	 * that request writes.
+	 * Runs the rebuild while another request writes the list between the
+	 * rebuild's read of it and its own write: $write runs once, right before
+	 * the rebuild's first write of the list reaches the database.
 	 *
-	 * @param callable $write Returns the page list the other request writes: fn(): array{ids:int[],more:bool}.
+	 * @param callable $write Another request's write: fn(): void.
 	 */
-	private function rebuild_with_a_write_after( callable $write ): void {
-		global $wpdb;
-
-		$after = static function () use ( $wpdb, $write ): void {
-			static $done = false;
-			if ( $done ) {
-				return;
+	private static function rebuild_with_a_write_between( callable $write ): void {
+		$done    = false;
+		$between = static function ( string $sql ) use ( &$done, $write ): string {
+			if ( ! $done && 1 === preg_match( '/^\s*(UPDATE|INSERT)\b/i', $sql ) && str_contains( $sql, Recent_Records::OPTION ) ) {
+				$done = true;
+				$write();
 			}
-			$done = true;
-			$wpdb->update( $wpdb->options, [ 'option_value' => maybe_serialize( [ 'page' => $write() ] ) ], [ 'option_name' => Recent_Records::OPTION ] );
+			return $sql;
 		};
-		add_action( 'update_option_' . Recent_Records::OPTION, $after );
+		add_filter( 'query', $between );
 		self::run_rebuild();
-		remove_action( 'update_option_' . Recent_Records::OPTION, $after );
+		remove_filter( 'query', $between );
 		wp_cache_delete( Recent_Records::OPTION, 'options' );
 	}
 
-	public function test_the_merge_back_reads_more_from_the_rebuild_not_a_stale_write(): void {
+	/**
+	 * Another request's write of the page list, straight to the row.
+	 *
+	 * @param array{ids:int[],more:bool} $page The page list it writes.
+	 */
+	private static function store_page_list( array $page ): void {
+		global $wpdb;
+		$wpdb->update( $wpdb->options, [ 'option_value' => maybe_serialize( [ 'page' => $page ] ) ], [ 'option_name' => Recent_Records::OPTION ] );
+	}
+
+	public function test_the_rebuild_reads_more_itself_when_another_write_lands_before_its_own(): void {
 		$a = $this->old_entry( $this->about, 'a' );
 		$b = $this->old_entry( $this->about, 'b' );
 		update_option( Recent_Records::OPTION, [], false );
 
-		$this->rebuild_with_a_write_after(
-			static fn(): array => [
-				'ids'  => [ $b, $a ],
-				'more' => true,
-			]
+		self::rebuild_with_a_write_between(
+			static fn() => self::store_page_list(
+				[
+					'ids'  => [ $b, $a ],
+					'more' => true,
+				]
+			)
 		);
 
 		$this->assertSame(
@@ -435,41 +445,44 @@ final class RecentRecordsTest extends WP_UnitTestCase {
 		);
 	}
 
-	public function test_the_merge_back_keeps_an_entry_only_the_other_write_holds_while_its_row_exists(): void {
+	public function test_the_rebuild_keeps_an_entry_only_another_write_holds_while_its_row_exists(): void {
+		global $wpdb;
+
 		$a = $this->old_entry( $this->about, 'a' );
 		update_option( Recent_Records::OPTION, [], false );
 		$late = 0;
-
-		$this->rebuild_with_a_write_after(
-			function () use ( $a, &$late ): array {
+		self::rebuild_with_a_write_between(
+			function () use ( $a, &$late ): void {
 				// Recorded after the rebuild's query read the entries.
 				$late = $this->old_entry( $this->about, 'late' );
-				return [
-					'ids'  => [ $late, $a ],
-					'more' => false,
-				];
+				self::store_page_list(
+					[
+						'ids'  => [ $late, $a ],
+						'more' => false,
+					]
+				);
 			}
 		);
 		$this->assertSame( [ $late, $a ], Recent_Records::newest( [ 'page' ] )['ids'], 'Kept: its row exists.' );
 
 		update_option( Recent_Records::OPTION, [], false );
 		$gone = 0;
-		$this->rebuild_with_a_write_after(
-			function () use ( $a, &$gone ): array {
-				global $wpdb;
+		self::rebuild_with_a_write_between(
+			function () use ( $a, $late, &$gone, $wpdb ): void {
 				$gone = $this->old_entry( $this->about, 'gone' );
 				$wpdb->delete( $wpdb->postmeta, [ 'meta_id' => $gone ] );
-				return [
-					'ids'  => [ $gone, $a ],
-					'more' => false,
-				];
+				self::store_page_list(
+					[
+						'ids'  => [ $gone, $late, $a ],
+						'more' => false,
+					]
+				);
 			}
 		);
-		$this->assertNotContains( $gone, Recent_Records::newest( [ 'page' ] )['ids'], 'Dropped: its row was deleted.' );
-		$this->assertContains( $late, Recent_Records::newest( [ 'page' ] )['ids'] );
+		$this->assertSame( [ $late, $a ], Recent_Records::newest( [ 'page' ] )['ids'], 'Dropped: its row was deleted.' );
 	}
 
-	public function test_a_write_made_while_the_rebuild_writes_does_not_undo_it(): void {
+	public function test_a_write_that_lands_while_the_rebuild_writes_is_kept_and_does_not_undo_it(): void {
 		global $wpdb;
 
 		$a = $this->old_entry( $this->about, 'a' );
@@ -477,39 +490,23 @@ final class RecentRecordsTest extends WP_UnitTestCase {
 		$this->ledger->record( $this->about, 'meanwhile' );
 		$meanwhile = $this->meta_id( $this->about, 'meanwhile' );
 		Recent_Records::schedule_rebuild();
-		// Another request read the list before the rebuild wrote it, and writes after:
-		// it records an entry, and its view knew nothing of a or b, whose row it deleted.
-		$new   = (int) Meta_Guard::writing( fn() => add_post_meta( $this->about, Ledger::key( 'page', 'new' ), 'new', true ) );
-		$after = static function () use ( $wpdb, $new, $meanwhile, $b ): void {
-			static $done = false;
-			if ( $done ) {
-				return;
+		// Another request records an entry and deletes b's row, whose list knew nothing of a or b.
+		$new = (int) Meta_Guard::writing( fn() => add_post_meta( $this->about, Ledger::key( 'page', 'new' ), 'new', true ) );
+
+		self::rebuild_with_a_write_between(
+			static function () use ( $wpdb, $new, $meanwhile, $b ): void {
+				$wpdb->delete( $wpdb->postmeta, [ 'meta_id' => $b ] );
+				self::store_page_list(
+					[
+						'ids'  => [ $new, $meanwhile ],
+						'more' => false,
+					]
+				);
 			}
-			$done = true;
-			$wpdb->delete( $wpdb->postmeta, [ 'meta_id' => $b ] );
-			$wpdb->update(
-				$wpdb->options,
-				[
-					'option_value' => maybe_serialize(
-						[
-							'page' => [
-								'ids'  => [ $new, $meanwhile ],
-								'more' => false,
-							],
-						]
-					),
-				],
-				[ 'option_name' => Recent_Records::OPTION ]
-			);
-		};
-		add_action( 'update_option_' . Recent_Records::OPTION, $after );
+		);
 
-		self::run_rebuild();
-		remove_action( 'update_option_' . Recent_Records::OPTION, $after );
-		wp_cache_delete( Recent_Records::OPTION, 'options' );
-
-		$this->assertSame( [ $new, $meanwhile, $a ], Recent_Records::newest( [ 'page' ] )['ids'], 'The rebuilt entries are merged back; the one whose row went is not.' );
-		$this->assertFalse( Recent_Records::building(), 'Done once the merged list is written.' );
+		$this->assertSame( [ $new, $meanwhile, $a ], Recent_Records::newest( [ 'page' ] )['ids'], 'The rebuilt entries join the other write; the one whose row went does not.' );
+		$this->assertFalse( Recent_Records::building(), 'Done once the list is written.' );
 	}
 
 	public function test_the_rebuild_is_idempotent_keeps_what_was_recorded_and_stops_at_the_cap(): void {
@@ -711,13 +708,13 @@ final class RecentRecordsTest extends WP_UnitTestCase {
 		$this->assertGreaterThan( time() + HOUR_IN_SECONDS, wp_next_scheduled( Recent_Records::REBUILD_HOOK ), 'The rebuild reads supported types only, so it is not brought forward for this one.' );
 	}
 
-	public function test_the_daily_rebuild_restores_an_entry_a_lost_update_dropped(): void {
+	public function test_the_daily_rebuild_restores_an_entry_missing_from_the_list(): void {
 		$this->ledger->record( $this->about, 'one' );
 		$this->ledger->record( $this->about, 'two' );
 		Recent_Records::schedule_rebuild();
 		Recent_Records::rebuild();
 		$one = $this->meta_id( $this->about, 'one' );
-		// Two writes at the same moment: one of them is lost.
+		// An entry missing from the list, as one written by the plugin before the list existed.
 		update_option(
 			Recent_Records::OPTION,
 			[
@@ -927,25 +924,19 @@ final class RecentRecordsTest extends WP_UnitTestCase {
 		}
 	}
 
-	public function test_the_merge_back_writes_the_list_again_when_another_request_deleted_its_row(): void {
+	public function test_the_rebuild_adds_the_row_again_when_another_request_deleted_it_meanwhile(): void {
 		global $wpdb;
 
 		$a = $this->old_entry( $this->about, 'a' );
 		$b = $this->old_entry( $this->about, 'b' );
 		update_option( Recent_Records::OPTION, [], false );
-		$after = static function () use ( $wpdb ): void {
-			static $done = false;
-			if ( $done ) {
-				return;
-			}
-			$done = true;
-			$wpdb->delete( $wpdb->options, [ 'option_name' => Recent_Records::OPTION ] );
-		};
-		add_action( 'update_option_' . Recent_Records::OPTION, $after );
-		self::run_rebuild();
-		remove_action( 'update_option_' . Recent_Records::OPTION, $after );
-		wp_cache_delete( Recent_Records::OPTION, 'options' );
 
-		$this->assertSame( [ $b, $a ], Recent_Records::newest( [ 'page' ] )['ids'], 'The merged list is written as a new row.' );
+		self::rebuild_with_a_write_between(
+			static function () use ( $wpdb ): void {
+				$wpdb->delete( $wpdb->options, [ 'option_name' => Recent_Records::OPTION ] );
+			}
+		);
+
+		$this->assertSame( [ $b, $a ], Recent_Records::newest( [ 'page' ] )['ids'], 'The rebuilt list is written as a new row.' );
 	}
 }
