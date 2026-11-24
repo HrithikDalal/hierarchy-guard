@@ -92,7 +92,8 @@ final class Recent_Records {
 	 * no entry schedules nothing; its first entry schedules the run (add()).
 	 * Until a first build has completed, the list reads as being built and
 	 * the rebuild runs on the next cron run. A type supported later is built
-	 * by the next daily run, with no notice. It never runs in a web request.
+	 * by the next daily run, with no notice: the run stays scheduled while
+	 * the ledger holds a record of any type. It never runs in a web request.
 	 */
 	public static function schedule_rebuild(): void {
 		$state = (string) get_option( self::STATE );
@@ -181,9 +182,11 @@ final class Recent_Records {
 	 * queries ran is kept. Running it again changes nothing. It first
 	 * schedules the next daily run. The first build marks the list as
 	 * built, for those types; when a query fails, that type's list is left
-	 * as it was and the list is not marked built. When no supported type
-	 * has an entry left, nothing is scheduled after it: the next entry
-	 * recorded schedules the run again.
+	 * as it was and the list is not marked built. When the ledger holds no
+	 * record of any type, nothing is scheduled after it: the next entry
+	 * recorded schedules the run again. Records of a type not supported now
+	 * keep it scheduled, so they are listed by the next run after the type
+	 * is supported again.
 	 */
 	public static function rebuild(): void {
 		self::schedule_next();
@@ -191,12 +194,12 @@ final class Recent_Records {
 		$cap   = Subtree::count_cap();
 		$types = Post_Types::supported();
 		$found = self::read_newest( $types, $cap );
-		$kept  = Option_Writer::apply( self::OPTION, static fn( array $now ): array => self::rebuilt( $now, $types, $found, $cap ) );
+		Option_Writer::apply( self::OPTION, static fn( array $now ): array => self::rebuilt( $now, $types, $found, $cap ) );
 		if ( count( $found ) === count( $types ) ) {
 			update_option( self::STATE, self::done_state( $types ), true );
-			if ( [] === array_filter( $kept, static fn( $by_type ): bool => [] !== ( $by_type['ids'] ?? [] ) ) ) {
-				wp_clear_scheduled_hook( self::REBUILD_HOOK );
-			}
+		}
+		if ( ! Ledger::has_any_record() ) {
+			wp_clear_scheduled_hook( self::REBUILD_HOOK );
 		}
 	}
 

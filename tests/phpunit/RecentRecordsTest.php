@@ -633,6 +633,42 @@ final class RecentRecordsTest extends WP_UnitTestCase {
 		$this->assertSame( [ $entry ], Recent_Records::newest( [ 'hg_docs' ] )['ids'] );
 	}
 
+	public function test_records_of_a_type_unticked_then_ticked_again_reach_the_list_at_the_next_daily_run(): void {
+		$doc   = self::factory()->post->create(
+			[
+				'post_type' => 'hg_docs',
+				'post_name' => 'guide',
+			]
+		);
+		$entry = (int) Meta_Guard::writing( static fn() => add_post_meta( $doc, Ledger::key( 'hg_docs', 'manual' ), 'manual', true ) );
+		$only  = static fn(): array => [ 'page' ];
+		add_filter( 'hierarchy_guard_post_types', $only );
+		Post_Types::reset();
+		wp_clear_scheduled_hook( Recent_Records::REBUILD_HOOK );
+
+		self::run_rebuild();
+		remove_filter( 'hierarchy_guard_post_types', $only );
+		Post_Types::reset();
+
+		$this->assertCount( 1, self::rebuild_events(), 'A record of any type exists, so the next daily run stays scheduled.' );
+		$both = static fn(): array => [ 'page', 'hg_docs' ];
+		add_filter( 'hierarchy_guard_post_types', $both );
+		Post_Types::reset();
+		self::run_rebuild();
+		remove_filter( 'hierarchy_guard_post_types', $both );
+		Post_Types::reset();
+		$this->assertSame( [ $entry ], Recent_Records::newest( [ 'hg_docs' ] )['ids'], 'Ticked again, its records are listed.' );
+	}
+
+	public function test_a_rebuild_with_only_a_root_entry_left_keeps_the_next_run(): void {
+		$this->ledger->record_root( 'page', 'section' );
+		wp_clear_scheduled_hook( Recent_Records::REBUILD_HOOK );
+
+		self::run_rebuild();
+
+		$this->assertCount( 1, self::rebuild_events(), 'A root-list entry is a record too.' );
+	}
+
 	public function test_types_wp_cron_sees_differently_from_wp_admin_never_keep_the_notice_on(): void {
 		$this->old_entry( $this->about, 'old' );
 		Recent_Records::schedule_rebuild();
