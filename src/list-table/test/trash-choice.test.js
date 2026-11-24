@@ -128,6 +128,8 @@ describe( 'the dialog’s sentence', () => {
 	} );
 
 	it( 'counts the parents left out of the preview', () => {
+		const sentence =
+			'3 of the selected pages have subpages, 5+ in all. The subpages move up one level and get new URLs.';
 		expect(
 			dialogSentence( {
 				preview,
@@ -137,8 +139,10 @@ describe( 'the dialog’s sentence', () => {
 				previewed: 1,
 				title: '',
 				children: 0,
-			} )
-		).toBe(
+			} ),
+			'Two parents were not asked about.'
+		).toBe( sentence );
+		expect(
 			dialogSentence( {
 				preview: { ...preview, more: 2 },
 				policy: 'reparent',
@@ -147,8 +151,9 @@ describe( 'the dialog’s sentence', () => {
 				previewed: 3,
 				title: '',
 				children: 0,
-			} )
-		);
+			} ),
+			'Two parents were past the preview’s limit.'
+		).toBe( sentence );
 	} );
 
 	it( 'falls back to the row before the preview, and to nothing for a bulk selection', () => {
@@ -294,134 +299,63 @@ describe( 'a row title', () => {
 
 	it( 'reads the raw title as text, with its emoji', () => {
 		// The raw title is printed escaped, so a stored entity shows as text.
-		// Like a browser's textarea, the stand-in also decodes a legacy name
-		// with no semicolon, as `&times` before a digit.
-		const entities = { amp: '&', lt: '<', gt: '>', times: '×' };
-		globalThis.document = {
-			implementation: {
-				createHTMLDocument: () => ( {
-					createElement: () => {
-						const area = { textContent: '' };
-						Object.defineProperty( area, 'innerHTML', {
-							set( html ) {
-								area.textContent = html.replace(
-									/&(amp|lt|gt|times);?/g,
-									( match, name ) => entities[ name ]
-								);
-							},
-						} );
-						return area;
-					},
-				} ),
-			},
-		};
-		try {
-			const doc = ( parts ) => ( {
-				querySelector: ( selector ) =>
-					'#inline_7 .post_title' === selector ? raw( parts ) : null,
-			} );
-			expect( rowTitle( doc( [ 'Tom &amp; Jerry' ] ), 7 ) ).toBe(
-				'Tom & Jerry'
-			);
-			expect(
-				rowTitle( doc( [ 'Price&times2 &amp;times;' ] ), 7 ),
-				'Only a complete reference is decoded, as core and the preview read the title.'
-			).toBe( 'Price&times2 &times;' );
-			expect(
-				rowTitle( doc( [ { alt: '🇩🇪' }, ' Germany' ] ), 7 ),
-				'An emoji wp-emoji turned into an image reads as its alt.'
-			).toBe( '🇩🇪 Germany' );
-		} finally {
-			delete globalThis.document;
-		}
+		const doc = ( parts ) => ( {
+			querySelector: ( selector ) =>
+				'#inline_7 .post_title' === selector ? raw( parts ) : null,
+		} );
+		expect( rowTitle( doc( [ 'Tom &amp; Jerry' ] ), 7 ) ).toBe(
+			'Tom & Jerry'
+		);
+		expect(
+			rowTitle( doc( [ 'Price&times2 &amp;times;' ] ), 7 ),
+			'Only a complete reference is decoded, as core and the preview read the title.'
+		).toBe( 'Price&times2 &times;' );
+		expect(
+			rowTitle( doc( [ { alt: '🇩🇪' }, ' Germany' ] ), 7 ),
+			'An emoji wp-emoji turned into an image reads as its alt.'
+		).toBe( '🇩🇪 Germany' );
 	} );
 
 	it( 'decodes only the references PHP decodes in the title', () => {
-		// A browser's textarea, for a few names: it decodes a legacy name with
-		// no semicolon too, HTML5 names, and &#128; as Windows-1252.
-		const legacy = {
-			amp: '&',
-			times: '×',
-			copy: '©',
-			not: '¬',
-			eacute: 'é',
-		};
-		const html5 = { apos: "'", check: '✓', lang: '⟨' };
-		globalThis.document = {
-			implementation: {
-				createHTMLDocument: () => ( {
-					createElement: () => {
-						const area = { textContent: '' };
-						Object.defineProperty( area, 'innerHTML', {
-							set( html ) {
-								area.textContent = html
-									.replace(
-										/&(apos|check|lang);/g,
-										( match, name ) => html5[ name ]
-									)
-									.replace(
-										/&(amp|times|copy|not|eacute);?/g,
-										( match, name ) => legacy[ name ]
-									)
-									.replace( /&#(\d+);/g, ( match, code ) =>
-										String.fromCodePoint(
-											{ 0: 0xfffd, 128: 0x20ac }[
-												code
-											] ?? Number( code )
-										)
-									);
-							},
-						} );
-						return area;
-					},
-				} ),
-			},
-		};
-		try {
-			const title = ( text ) =>
-				rowTitle(
-					{
-						querySelector: ( selector ) =>
-							'#inline_7 .post_title' === selector
-								? raw( [ text ] )
-								: null,
-					},
-					7
-				);
-			expect
-				.soft( title( '&timesheet;' ), 'No such name.' )
-				.toBe( '&timesheet;' );
-			expect
-				.soft( title( '&copyright; &notit;' ) )
-				.toBe( '&copyright; &notit;' );
-			expect
-				.soft(
-					title( '&check; &apos;q&apos; &AMP;' ),
-					'Names HTML 4.01 has not, or not in that case: PHP leaves them.'
-				)
-				.toBe( '&check; &apos;q&apos; &AMP;' );
-			expect
-				.soft(
-					title( '&#128; &#0; &#xD800;' ),
-					'Code points PHP does not decode.'
-				)
-				.toBe( '&#128; &#0; &#xD800;' );
-			expect
-				.soft( title( '&eacute; &#233; &#xE9; &Eacute;' ) )
-				.toBe( 'é é é É' );
-			expect.soft( title( '&#39;&#x27;&quot;' ) ).toBe( `''"` );
-			expect
-				.soft(
-					title( '&lang;x&rang;' ),
-					'As PHP reads HTML 4.01, not as HTML5 does.'
-				)
-				.toBe( '〈x〉' );
-			expect
-				.soft( title( 'Tom &amp;amp; Jerry' ) )
-				.toBe( 'Tom &amp; Jerry' );
-		} finally {
-			delete globalThis.document;
-		}
+		const title = ( text ) =>
+			rowTitle(
+				{
+					querySelector: ( selector ) =>
+						'#inline_7 .post_title' === selector
+							? raw( [ text ] )
+							: null,
+				},
+				7
+			);
+		expect
+			.soft( title( '&timesheet;' ), 'No such name.' )
+			.toBe( '&timesheet;' );
+		expect
+			.soft( title( '&copyright; &notit;' ) )
+			.toBe( '&copyright; &notit;' );
+		expect
+			.soft(
+				title( '&check; &apos;q&apos; &AMP;' ),
+				'Names HTML 4.01 has not, or not in that case: PHP leaves them.'
+			)
+			.toBe( '&check; &apos;q&apos; &AMP;' );
+		expect
+			.soft(
+				title( '&#128; &#0; &#xD800;' ),
+				'Code points PHP does not decode.'
+			)
+			.toBe( '&#128; &#0; &#xD800;' );
+		expect
+			.soft( title( '&eacute; &#233; &#xE9; &Eacute;' ) )
+			.toBe( 'é é é É' );
+		expect.soft( title( '&#39;&#x27;&quot;' ) ).toBe( `''"` );
+		expect
+			.soft(
+				title( '&lang;x&rang;' ),
+				'As PHP reads HTML 4.01, not as HTML5 does.'
+			)
+			.toBe( '〈x〉' );
+		expect.soft( title( 'Tom &amp;amp; Jerry' ) ).toBe( 'Tom &amp; Jerry' );
 	} );
 } );
 
