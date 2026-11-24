@@ -66,8 +66,8 @@ use WP_UnitTestCase;
  * The resolver runs only on a 404, so a URL a published page, a blog post or
  * an attachment uses now is served by it and is no redirect at all, on
  * either side. Only a page with no subpage at all is made a draft or private,
- * and nothing is put under one: a published page under a draft (P7, declined:
- * the resolver's prefix walk can stop at the draft) never arises.
+ * and nothing is put under one: a published page under a draft, where the
+ * resolver's prefix walk can stop at the draft, is left out of these histories.
  *
  * Reproduce one history: --filter 'PairsFuzzTest.*seed 17"'.
  *
@@ -487,7 +487,7 @@ final class PairsFuzzTest extends WP_UnitTestCase {
 
 	/**
 	 * Makes a published page with no subpage at all a draft or private, so no
-	 * published page ever sits under one (P7).
+	 * published page ever sits under one.
 	 *
 	 * @return string|null What it did, or null when it could not.
 	 */
