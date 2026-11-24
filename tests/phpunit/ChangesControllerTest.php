@@ -249,16 +249,19 @@ final class ChangesControllerTest extends WP_UnitTestCase {
 	 */
 	public static function crafted_paging(): array {
 		return [
-			'page zero'          => [ [ 'page' => '0' ], 'page' ],
-			'page negative'      => [ [ 'page' => '-1' ], 'page' ],
-			'page not a number'  => [ [ 'page' => 'two' ], 'page' ],
-			'page a fraction'    => [ [ 'page' => '1.5' ], 'page' ],
-			'page empty'         => [ [ 'page' => '' ], 'page' ],
-			'page an array'      => [ [ 'page' => [ '1' ] ], 'page' ],
-			'page slashed'       => [ [ 'page' => "1\\'" ], 'page' ],
-			'per page zero'      => [ [ 'per_page' => '0' ], 'per_page' ],
-			'per page past 1000' => [ [ 'per_page' => '1001' ], 'per_page' ],
-			'per page an array'  => [ [ 'per_page' => [ '2' ] ], 'per_page' ],
+			'page zero'             => [ [ 'page' => '0' ], 'page' ],
+			'page negative'         => [ [ 'page' => '-1' ], 'page' ],
+			'page not a number'     => [ [ 'page' => 'two' ], 'page' ],
+			'page a fraction'       => [ [ 'page' => '1.5' ], 'page' ],
+			'page empty'            => [ [ 'page' => '' ], 'page' ],
+			'page an array'         => [ [ 'page' => [ '1' ] ], 'page' ],
+			'page slashed'          => [ [ 'page' => "1\\'" ], 'page' ],
+			'per page zero'         => [ [ 'per_page' => '0' ], 'per_page' ],
+			'per page past 1000'    => [ [ 'per_page' => '1001' ], 'per_page' ],
+			'per page not a number' => [ [ 'per_page' => 'two' ], 'per_page' ],
+			'per page empty'        => [ [ 'per_page' => '' ], 'per_page' ],
+			'per page slashed'      => [ [ 'per_page' => "2\\'" ], 'per_page' ],
+			'per page an array'     => [ [ 'per_page' => [ '2' ] ], 'per_page' ],
 		];
 	}
 
@@ -314,6 +317,46 @@ final class ChangesControllerTest extends WP_UnitTestCase {
 
 		$this->assertSame( 200, $response->get_status() );
 		$this->assertSame( $olds, array_column( $response->get_data()['pairs'], 'old' ) );
+	}
+
+	/**
+	 * A count cap filtered up or down, and the largest page size the pairs
+	 * route takes under it: the cap, but never less than 1,000.
+	 *
+	 * @return array<string,array{0:int,1:string,2:string}>
+	 */
+	public static function filtered_caps(): array {
+		return [
+			'raised to 1,500' => [ 1500, '1500', '1501' ],
+			'lowered to 10'   => [ 10, '1000', '1001' ],
+		];
+	}
+
+	/**
+	 * The routes read the cap when they register, so the REST server is
+	 * built again under the filter, and once more after it.
+	 *
+	 * @dataProvider filtered_caps
+	 *
+	 * @param int    $cap      The filtered count cap.
+	 * @param string $largest  The largest page size taken.
+	 * @param string $too_many One more, refused.
+	 */
+	public function test_the_largest_page_size_follows_a_filtered_count_cap_down_to_1000( int $cap, string $largest, string $too_many ): void {
+		$filter                    = static fn(): int => $cap;
+		add_filter( 'hierarchy_guard_count_cap', $filter );
+		$GLOBALS['wp_rest_server'] = null; // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Core's REST server, dropped so the next request builds it again.
+		try {
+			$taken   = $this->get( '/changes/' . $this->change_id . '/pairs', [ 'per_page' => $largest ] );
+			$refused = $this->get( '/changes/' . $this->change_id . '/pairs', [ 'per_page' => $too_many ] );
+		} finally {
+			remove_filter( 'hierarchy_guard_count_cap', $filter );
+			$GLOBALS['wp_rest_server'] = null; // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- As above, back to the unfiltered routes.
+		}
+
+		$this->assertSame( 200, $taken->get_status() );
+		$this->assertSame( 400, $refused->get_status() );
+		$this->assertSame( [ 'per_page' ], array_keys( $refused->get_data()['data']['params'] ) );
 	}
 
 	public function test_a_change_id_the_notice_never_sends_is_refused(): void {
