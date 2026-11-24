@@ -205,6 +205,31 @@ final class PluginTest extends WP_UnitTestCase {
 		$this->assertSame( 50, Subtree::WALK_DEPTH );
 	}
 
+	public function test_a_record_s_hash_is_worked_out_in_one_place(): void {
+		$calls = [];
+		foreach ( new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( dirname( __DIR__, 2 ) . '/includes', \FilesystemIterator::SKIP_DOTS ) ) as $file ) {
+			$tokens = token_get_all( (string) file_get_contents( $file->getPathname() ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- A local source file.
+			foreach ( $tokens as $token ) {
+				if ( is_array( $token ) && T_STRING === $token[0] && in_array( strtolower( $token[1] ), [ 'md5', 'hash', 'sha1', 'crc32' ], true ) ) {
+					$calls[] = $file->getFilename() . ':' . strtolower( $token[1] );
+				}
+			}
+		}
+		$counted = array_count_values( $calls );
+		ksort( $counted );
+
+		$this->assertSame(
+			[
+				'Ledger.php:hash'  => 5,
+				'Ledger.php:md5'   => 1,
+				'Pairs.php:md5'    => 1,
+				'Records.php:hash' => 2,
+			],
+			$counted,
+			'Ledger::hash() is the one md5 of a type and path: declared once, read by the two keys, the two cache keys and the record IDs and their check. The pairs\' cache key hashes the permalink structure.'
+		);
+	}
+
 	public function test_the_main_file_and_every_file_in_includes_stop_when_requested_directly(): void {
 		$root  = dirname( __DIR__, 2 );
 		$files = [ $root . '/hierarchy-guard.php' ];

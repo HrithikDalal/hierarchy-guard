@@ -91,6 +91,18 @@ final class Ledger {
 	private static array $recent_gone = [];
 
 	/**
+	 * The hash of a (post type, path) pair that its entry's key, its
+	 * override's key and its record ID carry.
+	 *
+	 * @param string $post_type Post type name.
+	 * @param string $path      Normalized path.
+	 * @return string 32 hex digits.
+	 */
+	public static function hash( string $post_type, string $path ): string {
+		return md5( $post_type . ':' . $path );
+	}
+
+	/**
 	 * Meta key for a (post type, path) pair.
 	 *
 	 * @param string $post_type Post type name.
@@ -98,7 +110,17 @@ final class Ledger {
 	 * @return string
 	 */
 	public static function key( string $post_type, string $path ): string {
-		return self::KEY_PREFIX . md5( $post_type . ':' . $path );
+		return self::key_for_hash( self::hash( $post_type, $path ) );
+	}
+
+	/**
+	 * Meta key of the entry whose pair has this hash.
+	 *
+	 * @param string $hash What hash() returns.
+	 * @return string
+	 */
+	public static function key_for_hash( string $hash ): string {
+		return self::KEY_PREFIX . $hash;
 	}
 
 	/**
@@ -109,7 +131,7 @@ final class Ledger {
 	 * @return string
 	 */
 	public static function target_key( string $post_type, string $path ): string {
-		return self::TARGET_PREFIX . md5( $post_type . ':' . $path );
+		return self::TARGET_PREFIX . self::hash( $post_type, $path );
 	}
 
 	/**
@@ -467,7 +489,7 @@ final class Ledger {
 			$prefixes[] = implode( '/', array_slice( $segments, 0, $length ) );
 		}
 
-		$cache_key = 'prefixes:' . md5( $post_type . ':' . $path ) . ':' . wp_cache_get_last_changed( self::CACHE_GROUP );
+		$cache_key = 'prefixes:' . self::hash( $post_type, $path ) . ':' . wp_cache_get_last_changed( self::CACHE_GROUP );
 		$found     = wp_cache_get( $cache_key, self::CACHE_GROUP );
 		if ( ! is_array( $found ) ) {
 			$found = $this->seek( $post_type, $prefixes );
@@ -607,7 +629,7 @@ final class Ledger {
 			return Root_List::target( $post_type, $path );
 		}
 
-		$cache_key = 'target:' . $holder . ':' . md5( $post_type . ':' . $path ) . ':' . wp_cache_get_last_changed( self::CACHE_GROUP );
+		$cache_key = 'target:' . $holder . ':' . self::hash( $post_type, $path ) . ':' . wp_cache_get_last_changed( self::CACHE_GROUP );
 		$cached    = wp_cache_get( $cache_key, self::CACHE_GROUP );
 		if ( is_array( $cached ) ) {
 			return self::clean_target( $cached['target'] ?? null );
