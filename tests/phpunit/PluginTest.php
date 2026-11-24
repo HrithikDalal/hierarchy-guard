@@ -219,7 +219,8 @@ final class PluginTest extends WP_UnitTestCase {
 			);
 			$method = '';
 			foreach ( $tokens as $i => $token ) {
-				if ( ! is_array( $token ) || T_STRING !== $token[0] ) {
+				// A name as written, or written from the global namespace, such as \md5.
+				if ( ! is_array( $token ) || ! in_array( $token[0], [ T_STRING, T_NAME_FULLY_QUALIFIED ], true ) ) {
 					continue;
 				}
 				$before = is_array( $tokens[ $i - 1 ] ) ? $tokens[ $i - 1 ][1] : $tokens[ $i - 1 ];
@@ -228,8 +229,9 @@ final class PluginTest extends WP_UnitTestCase {
 					$method = $file->getBasename( '.php' ) . '::' . $token[1];
 					continue;
 				}
-				if ( '(' === $tokens[ $i + 1 ] && in_array( strtolower( $token[1] ), [ 'md5', 'hash', 'sha1', 'crc32' ], true ) ) {
-					$calls[] = $method . ' calls ' . strtolower( $token[1] );
+				$function = strtolower( ltrim( $token[1], '\\' ) );
+				if ( '(' === $tokens[ $i + 1 ] && in_array( $function, [ 'md5', 'hash', 'sha1', 'crc32' ], true ) ) {
+					$calls[] = $method . ' calls ' . $function;
 				}
 			}
 		}
