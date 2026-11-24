@@ -91,7 +91,7 @@ final class ResolverTest extends WP_UnitTestCase {
 		$this->assertTrue( $temporary, 'A 302 while a page that moved it is still there.' );
 	}
 
-	public function test_an_unknown_path_twenty_segments_deep_costs_one_ledger_query_then_none(): void {
+	public function test_an_unknown_path_twenty_segments_deep_costs_one_ledger_query_and_leaves_nothing_cached(): void {
 		$path = implode( '/', array_map( static fn( int $i ): string => "seg-{$i}", range( 1, 20 ) ) );
 		get_option( Root_List::OPTION );
 
@@ -101,7 +101,31 @@ final class ResolverTest extends WP_UnitTestCase {
 
 		$queries = get_num_queries();
 		$this->assertNull( ( new Resolver( $this->ledger ) )->resolve( 'page', $path ) );
-		$this->assertSame( 0, get_num_queries() - $queries, 'The miss is cached for the whole path.' );
+		$this->assertSame( 1, get_num_queries() - $queries, 'A read that found nothing is not cached, so a crawl of missing URLs fills no cache.' );
+	}
+
+	public function test_a_path_whose_prefix_is_held_is_cached_for_the_whole_path(): void {
+		$this->ledger->record( $this->about, 'old-about' );
+		$this->assertSame( $this->about, $this->ledger->find( 'page', 'old-about' ), 'Precondition: read once.' );
+
+		$queries = get_num_queries();
+		$this->assertSame(
+			[
+				'old-about/x' => null,
+				'old-about'   => $this->about,
+			],
+			$this->ledger->find_prefixes( 'page', 'old-about/x' )
+		);
+		$this->assertSame( 1, get_num_queries() - $queries, 'A read under another path.' );
+		$queries = get_num_queries();
+		$this->assertSame(
+			[
+				'old-about/x' => null,
+				'old-about'   => $this->about,
+			],
+			$this->ledger->find_prefixes( 'page', 'old-about/x' )
+		);
+		$this->assertSame( 0, get_num_queries() - $queries, 'It found a holder, so it is cached.' );
 	}
 
 	public function test_a_deep_unknown_path_is_read_fifty_prefixes_a_query_and_cached_as_a_short_list(): void {
@@ -112,14 +136,18 @@ final class ResolverTest extends WP_UnitTestCase {
 		$this->assertNull( $this->resolver->resolve( 'page', $path ) );
 		$this->assertSame( 4, get_num_queries() - $queries, 'Fifty prefixes a query.' );
 
-		$this->assertCount( 50, $this->ledger->find_prefixes( 'page', $path ) );
-		$cached = wp_cache_get( 'prefixes:' . md5( 'page:' . $path ) . ':' . wp_cache_get_last_changed( Ledger::CACHE_GROUP ), Ledger::CACHE_GROUP );
-		$this->assertIsArray( $cached );
-		$this->assertLessThan( 500, strlen( maybe_serialize( $cached ) ), 'One answer per prefix, without the prefixes.' );
-
 		$queries = get_num_queries();
 		$this->assertNull( ( new Resolver( $this->ledger ) )->resolve( 'page', $path ) );
-		$this->assertSame( 0, get_num_queries() - $queries, 'The misses are cached.' );
+		$this->assertSame( 4, get_num_queries() - $queries, 'Nothing found, nothing cached.' );
+
+		$this->ledger->record( $this->about, 'seg-1' );
+		$this->assertCount( 50, $this->ledger->find_prefixes( 'page', $path ) );
+		$held   = implode( '/', array_map( static fn( int $i ): string => "seg-{$i}", range( 1, 50 ) ) );
+		$found  = $this->ledger->find_prefixes( 'page', $held );
+		$cached = wp_cache_get( 'prefixes:' . md5( 'page:' . $held ) . ':' . wp_cache_get_last_changed( Ledger::CACHE_GROUP ), Ledger::CACHE_GROUP );
+		$this->assertSame( $this->about, $found['seg-1'] );
+		$this->assertIsArray( $cached );
+		$this->assertLessThan( 500, strlen( maybe_serialize( $cached ) ), 'One answer per prefix, without the prefixes.' );
 	}
 
 	public function test_an_entry_deeper_than_one_read_is_still_found(): void {

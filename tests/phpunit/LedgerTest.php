@@ -394,15 +394,20 @@ final class LedgerTest extends WP_UnitTestCase {
 		$this->assertSame( $other, $this->ledger->find( 'page', 'shared' ) );
 	}
 
-	public function test_find_caches_misses_until_the_ledger_changes(): void {
+	public function test_find_caches_a_hit_until_the_ledger_changes_and_never_a_miss(): void {
 		$this->assertNull( $this->ledger->find( 'page', 'later' ) );
-
 		$queries = get_num_queries();
 		$this->assertNull( $this->ledger->find( 'page', 'later' ) );
-		$this->assertSame( $queries, get_num_queries(), 'A repeated miss must be served from cache.' );
+		$this->assertSame( 1, get_num_queries() - $queries, 'A miss is read again: caching it would let a crawl fill the cache.' );
 
 		$this->ledger->record( $this->about, 'later' );
-		$this->assertSame( $this->about, $this->ledger->find( 'page', 'later' ), 'Recording must invalidate the cached miss.' );
+		$this->assertSame( $this->about, $this->ledger->find( 'page', 'later' ) );
+		$queries = get_num_queries();
+		$this->assertSame( $this->about, $this->ledger->find( 'page', 'later' ) );
+		$this->assertSame( 0, get_num_queries() - $queries, 'A repeated hit is served from cache.' );
+
+		$this->ledger->forget( $this->about, 'later' );
+		$this->assertNull( $this->ledger->find( 'page', 'later' ), 'A ledger write invalidates the cached hit.' );
 	}
 
 	public function test_any_record_is_a_post_entry_or_a_root_entry_of_any_type_read_once_until_the_ledger_changes(): void {
@@ -494,7 +499,7 @@ final class LedgerTest extends WP_UnitTestCase {
 	}
 
 	public function test_deferred_invalidates_cached_lookups_once_at_the_end(): void {
-		$this->assertNull( $this->ledger->find( 'page', 'one' ), 'Precondition: a cached miss.' );
+		$this->assertNull( $this->ledger->find( 'page', 'one' ) );
 		$before = wp_cache_get_last_changed( Ledger::CACHE_GROUP );
 		$inside = null;
 
@@ -508,7 +513,7 @@ final class LedgerTest extends WP_UnitTestCase {
 
 		$this->assertSame( $before, $inside, 'No invalidation while deferred.' );
 		$this->assertNotSame( $before, wp_cache_get_last_changed( Ledger::CACHE_GROUP ) );
-		$this->assertSame( $this->about, $this->ledger->find( 'page', 'one' ), 'The cached miss is gone.' );
+		$this->assertSame( $this->about, $this->ledger->find( 'page', 'one' ) );
 	}
 
 	public function test_a_live_holder_answers_and_a_trashed_one_does_not(): void {

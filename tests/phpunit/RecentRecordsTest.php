@@ -312,14 +312,22 @@ final class RecentRecordsTest extends WP_UnitTestCase {
 		$this->assertCount( 1, self::rebuild_events() );
 	}
 
-	public function test_an_imported_entry_is_found_where_a_miss_was_cached(): void {
-		$this->assertNull( $this->ledger->find( 'page', 'imported-about' ), 'Precondition: the miss is cached now.' );
-		Meta_Guard::writing( fn() => add_post_meta( $this->about, Ledger::key( 'page', 'imported-about' ), 'imported-about' ) );
-		$this->assertNull( $this->ledger->find( 'page', 'imported-about' ), 'Precondition: a row added without a bump is not seen.' );
+	public function test_an_imported_entry_is_found_where_a_lookup_was_cached(): void {
+		$this->ledger->record( $this->about, 'old' );
+		$this->assertSame(
+			[
+				'old/imported' => null,
+				'old'          => $this->about,
+			],
+			$this->ledger->find_prefixes( 'page', 'old/imported' ),
+			'Precondition: cached, as it found a holder.'
+		);
+		Meta_Guard::writing( fn() => add_post_meta( $this->about, Ledger::key( 'page', 'old/imported' ), 'old/imported' ) );
+		$this->assertNull( $this->ledger->find_prefixes( 'page', 'old/imported' )['old/imported'], 'Precondition: a row added without a bump is not seen.' );
 
-		( new Meta_Guard() )->note_import( Ledger::key( 'page', 'imported-about' ), true );
+		( new Meta_Guard() )->note_import( Ledger::key( 'page', 'old/imported' ), true );
 
-		$this->assertSame( $this->about, $this->ledger->find( 'page', 'imported-about' ) );
+		$this->assertSame( $this->about, $this->ledger->find( 'page', 'old/imported' ) );
 	}
 
 	public function test_a_row_added_outside_an_import_brings_nothing_forward(): void {
