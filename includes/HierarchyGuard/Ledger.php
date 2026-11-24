@@ -104,7 +104,7 @@ final class Ledger {
 	 *
 	 * @param int    $post_id  Post that the path now maps to.
 	 * @param string $old_path Old path, any form; normalized here.
-	 * @return bool True when a new entry was written.
+	 * @return bool True when a new entry was written; false when the path was held already, refused, or not written.
 	 */
 	public function record( int $post_id, string $old_path ): bool {
 		$post = get_post( $post_id );
@@ -136,13 +136,28 @@ final class Ledger {
 		}
 
 		$meta_id = Meta_Guard::writing( static fn() => add_post_meta( $post_id, $key, $old_path, true ) );
-		if ( is_int( $meta_id ) ) {
-			Recent_Records::add( (string) $post->post_type, [ $meta_id ] );
+		if ( ! is_int( $meta_id ) ) {
+			// Another plugin refused the row, or the insert failed: nothing changed.
+			return false;
 		}
+		Recent_Records::add( (string) $post->post_type, [ $meta_id ] );
 		Edge_Purge::old_url( (string) $post->post_type, $old_path );
 		self::bump();
 
 		return true;
+	}
+
+	/**
+	 * Whether a post holds an entry for a path: the one place that answers
+	 * it from the entry's key.
+	 *
+	 * @param int    $post_id Post ID.
+	 * @param string $path    Normalized path.
+	 * @return bool
+	 */
+	public function holds( int $post_id, string $path ): bool {
+		$type = get_post_type( $post_id );
+		return false !== $type && metadata_exists( 'post', $post_id, self::key( $type, $path ) );
 	}
 
 	/**
@@ -253,7 +268,9 @@ final class Ledger {
 		}
 
 		$this->drop_target( $post_id, (string) $post->post_type, $old_path );
-		Meta_Guard::writing( static fn() => delete_post_meta( $post_id, $key ) );
+		if ( ! Meta_Guard::writing( static fn() => delete_post_meta( $post_id, $key ) ) ) {
+			return false;
+		}
 		Edge_Purge::old_url( (string) $post->post_type, $old_path );
 		self::bump();
 
@@ -395,7 +412,9 @@ final class Ledger {
 		}
 
 		$this->drop_target( $post_id, (string) $post->post_type, $path );
-		Meta_Guard::writing( static fn() => delete_post_meta( $post_id, $key ) );
+		if ( ! Meta_Guard::writing( static fn() => delete_post_meta( $post_id, $key ) ) ) {
+			return 0;
+		}
 		// The edge may still send this URL to where the page was; it leads to the page itself now.
 		Edge_Purge::old_url( (string) $post->post_type, $path );
 		self::bump();
