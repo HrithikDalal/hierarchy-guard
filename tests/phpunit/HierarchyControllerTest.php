@@ -1019,6 +1019,10 @@ final class HierarchyControllerTest extends WP_UnitTestCase {
 			'page slashed'          => [ [ 'children_page' => "2\\'" ], 'children_page' ],
 			'per page zero'         => [ [ 'children_per_page' => '0' ], 'children_per_page' ],
 			'per page past the max' => [ [ 'children_per_page' => '51' ], 'children_per_page' ],
+			'per page not a number' => [ [ 'children_per_page' => 'ten' ], 'children_per_page' ],
+			'per page empty'        => [ [ 'children_per_page' => '' ], 'children_per_page' ],
+			'per page an array'     => [ [ 'children_per_page' => [ '10' ] ], 'children_per_page' ],
+			'per page slashed'      => [ [ 'children_per_page' => "10\\'" ], 'children_per_page' ],
 			'tree unknown'          => [ [ 'tree' => 'yes' ], 'tree' ],
 			'tree empty'            => [ [ 'tree' => '' ], 'tree' ],
 			'tree an array'         => [ [ 'tree' => [ '1' ] ], 'tree' ],
@@ -1147,6 +1151,14 @@ final class HierarchyControllerTest extends WP_UnitTestCase {
 
 		$this->assertSame( 200, $response->get_status() );
 		$this->assertSame( array_map( fn( string $name ): int => $this->ids[ $name ], $previews ), array_column( $response->get_data()['pages'], 'id' ) );
+	}
+
+	public function test_a_preview_without_ids_is_refused(): void {
+		$response = $this->get( '/trash-preview' );
+
+		$this->assertSame( 400, $response->get_status() );
+		$this->assertSame( 'rest_missing_callback_param', $response->get_data()['code'] );
+		$this->assertSame( [ 'ids' ], $response->get_data()['data']['params'] );
 	}
 
 	public function test_the_same_preview_asked_twice_answers_the_same(): void {
