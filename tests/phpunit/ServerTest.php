@@ -212,6 +212,35 @@ final class ServerTest extends WP_UnitTestCase {
 		$this->assertNull( $this->server->target_for_current_request() );
 	}
 
+	public function test_a_private_page_at_the_old_path_is_shown_to_its_readers_and_others_are_redirected(): void {
+		wp_update_post(
+			[
+				'ID'        => $this->about,
+				'post_name' => 'company-info',
+			]
+		);
+		$this->go_to( '/company/about/' );
+		$this->assertSame( home_url( '/company/company-info/' ), $this->server->target_for_current_request()['url'] ?? null, 'Before a private page takes the old path, it redirects.' );
+
+		self::factory()->post->create(
+			[
+				'post_type'   => 'page',
+				'post_name'   => 'about',
+				'post_parent' => $this->company,
+				'post_status' => 'private',
+			]
+		);
+		wp_set_current_user( self::factory()->user->create( [ 'role' => 'administrator' ] ) );
+		$this->go_to( '/company/about/' );
+		$this->assertFalse( is_404(), 'Precondition: an administrator may read the private page.' );
+		$this->assertNull( $this->server->target_for_current_request(), 'The private page is shown, not redirected.' );
+
+		wp_set_current_user( 0 );
+		$this->go_to( '/company/about/' );
+		$this->assertTrue( is_404(), 'Precondition: a visitor gets core’s 404.' );
+		$this->assertSame( home_url( '/company/company-info/' ), $this->server->target_for_current_request()['url'] ?? null, 'A visitor is redirected.' );
+	}
+
 	public function test_preserves_pagination(): void {
 		wp_update_post(
 			[
