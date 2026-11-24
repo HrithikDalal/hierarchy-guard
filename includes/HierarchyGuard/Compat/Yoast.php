@@ -30,7 +30,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 final class Yoast {
 
 	public const HOOK    = 'hierarchy_guard_yoast_rebuild';
-	public const PENDING = '_hierarchy_guard_yoast_pending';
+	public const PENDING = Meta_Guard::PREFIX . 'yoast_pending';
 
 	/**
 	 * Pending pages read at a time by a run.

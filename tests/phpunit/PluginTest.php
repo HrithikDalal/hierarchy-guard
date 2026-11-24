@@ -208,6 +208,9 @@ final class PluginTest extends WP_UnitTestCase {
 	public function test_a_record_s_hash_is_worked_out_in_one_place(): void {
 		$calls = [];
 		foreach ( new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( dirname( __DIR__, 2 ) . '/includes', \FilesystemIterator::SKIP_DOTS ) ) as $file ) {
+			if ( 'php' !== $file->getExtension() ) {
+				continue;
+			}
 			$tokens = token_get_all( (string) file_get_contents( $file->getPathname() ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- A local source file.
 			foreach ( $tokens as $token ) {
 				if ( is_array( $token ) && T_STRING === $token[0] && in_array( strtolower( $token[1] ), [ 'md5', 'hash', 'sha1', 'crc32' ], true ) ) {
@@ -227,6 +230,82 @@ final class PluginTest extends WP_UnitTestCase {
 			],
 			$counted,
 			'Ledger::hash() is the one md5 of a type and path: declared once, read by the two keys, the two cache keys and the record IDs and their check. The pairs\' cache key hashes the permalink structure.'
+		);
+	}
+
+	public function test_every_post_meta_write_runs_inside_meta_guard_writing_and_every_key_starts_from_its_prefix(): void {
+		$writes    = [ 'add_post_meta', 'update_post_meta', 'delete_post_meta', 'delete_post_meta_by_key', 'add_metadata', 'update_metadata', 'delete_metadata', 'update_metadata_by_mid', 'delete_metadata_by_mid' ];
+		$root      = dirname( __DIR__, 2 ) . '/includes/HierarchyGuard/';
+		$wrapped   = [];
+		$unwrapped = [];
+		$keys      = [];
+		$literals  = [];
+		foreach ( new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $root, \FilesystemIterator::SKIP_DOTS ) ) as $file ) {
+			if ( 'php' !== $file->getExtension() ) {
+				continue;
+			}
+			$name   = substr( $file->getPathname(), strlen( $root ) );
+			$tokens = array_values(
+				array_filter(
+					token_get_all( (string) file_get_contents( $file->getPathname() ) ), // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- A local source file.
+					static fn( $token ): bool => ! is_array( $token ) || ! in_array( $token[0], [ T_WHITESPACE, T_COMMENT, T_DOC_COMMENT ], true )
+				)
+			);
+			$text   = static fn( int $i ): string => isset( $tokens[ $i ] ) ? ( is_array( $tokens[ $i ] ) ? $tokens[ $i ][1] : $tokens[ $i ] ) : '';
+			$parens = [];
+			foreach ( $tokens as $i => $token ) {
+				if ( '(' === $token ) {
+					// Open inside a Meta_Guard::writing( call, or not.
+					$parens[] = 'writing' === $text( $i - 1 ) && '::' === $text( $i - 2 ) && str_ends_with( $text( $i - 3 ), 'Meta_Guard' );
+					continue;
+				}
+				if ( ')' === $token ) {
+					array_pop( $parens );
+					continue;
+				}
+				if ( is_array( $token ) && T_CONSTANT_ENCAPSED_STRING === $token[0] && 1 === preg_match( '/^[\'"]_hierarchy_guard_/', $token[1] ) ) {
+					$literals[] = $name . ':' . $token[1];
+				}
+				if ( is_array( $token ) && T_CONST === $token[0] && str_ends_with( $text( $i + 3 ), 'Meta_Guard' ) && '::' === $text( $i + 4 ) && 'PREFIX' === $text( $i + 5 ) ) {
+					$keys[] = $name . ':' . $text( $i + 1 );
+				}
+				$function = is_array( $token ) ? strtolower( ltrim( $token[1], '\\' ) ) : '';
+				if ( ! in_array( $function, $writes, true ) || '(' !== $text( $i + 1 ) || in_array( $text( $i - 1 ), [ '->', '?->', '::', 'function' ], true ) ) {
+					continue;
+				}
+				if ( in_array( true, $parens, true ) ) {
+					$wrapped[ $name ] = ( $wrapped[ $name ] ?? 0 ) + 1;
+					continue;
+				}
+				// A write outside writing(): named by the key it writes, its second argument.
+				$unwrapped[] = $name . ':' . $function . '(' . $text( $i + 4 ) . ')';
+			}
+		}
+		ksort( $wrapped );
+		sort( $keys );
+
+		$this->assertSame(
+			[
+				'Compat/Yoast.php'     => 2,
+				'Ledger.php'           => 7,
+				'Trash/Operations.php' => 2,
+			],
+			$wrapped,
+			'Each of the plugin\'s meta writes, found inside Meta_Guard::writing().'
+		);
+		$this->assertSame( [ "Trash/Operations.php:update_post_meta('_wp_desired_post_slug')" ], $unwrapped, 'Only core\'s own key is written outside writing(), exactly once.' );
+		$this->assertSame( [ "Meta_Guard.php:'_hierarchy_guard_'" ], $literals, 'The prefix is written out once; every key is built from it.' );
+		$this->assertSame(
+			[
+				'Compat/Yoast.php:PENDING',
+				'Ledger.php:KEY_PREFIX',
+				'Ledger.php:TARGET_PREFIX',
+				'Trash/Markers.php:ALIASES',
+				'Trash/Markers.php:MOVED_PREFIX',
+				'Trash/Markers.php:TRASHED_PREFIX',
+			],
+			$keys,
+			'The plugin\'s six meta keys and key prefixes, each starting from Meta_Guard::PREFIX.'
 		);
 	}
 

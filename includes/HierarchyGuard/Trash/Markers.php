@@ -9,6 +9,8 @@ declare( strict_types=1 );
 
 namespace HierarchyGuard\Trash;
 
+use HierarchyGuard\Meta_Guard;
+
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
@@ -26,9 +28,9 @@ if ( ! defined( 'ABSPATH' ) ) {
  */
 final class Markers {
 
-	public const MOVED_PREFIX   = '_hierarchy_guard_moved_';
-	public const TRASHED_PREFIX = '_hierarchy_guard_trashed_';
-	public const ALIASES        = '_hierarchy_guard_aliases';
+	public const MOVED_PREFIX   = Meta_Guard::PREFIX . 'moved_';
+	public const TRASHED_PREFIX = Meta_Guard::PREFIX . 'trashed_';
+	public const ALIASES        = Meta_Guard::PREFIX . 'aliases';
 
 	/**
 	 * Key of the marker set on a subpage moved when $root_id was trashed.
