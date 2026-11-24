@@ -452,8 +452,9 @@ final class Ledger {
 
 	/**
 	 * The entries' holders of a path and the next shorter prefixes of it: up
-	 * to PREFIXES_PER_READ of them, read in one query and cached under the
-	 * path as one holder per prefix. So a 404 several segments deep costs
+	 * to PREFIXES_PER_READ of them, read in one query and, when any is held
+	 * or in the root list, cached under the path as one holder per prefix; a
+	 * read that found nothing is read again next time. So a 404 several segments deep costs
 	 * what a one-segment one does, and a path of any depth costs a bounded
 	 * query, cache entry and memory per call. A caller that needs a shorter
 	 * prefix than those answered asks again from it, so every depth is
@@ -486,8 +487,11 @@ final class Ledger {
 					$found[ $i ] = 0;
 				}
 			}
-			// phpcs:ignore WordPressVIPMinimum.Performance.LowExpiryCacheTime.CacheTimeUndetermined -- CACHE_TTL is 12 hours, well above 300 seconds.
-			wp_cache_set( $cache_key, $found, self::CACHE_GROUP, self::CACHE_TTL );
+			// A read that found nothing is not cached: each distinct missing URL would take an entry, unbounded under a crawl, to save one indexed seek.
+			if ( [] !== array_filter( $found, static fn( ?int $id ): bool => null !== $id ) ) {
+				// phpcs:ignore WordPressVIPMinimum.Performance.LowExpiryCacheTime.CacheTimeUndetermined -- CACHE_TTL is 12 hours, well above 300 seconds.
+				wp_cache_set( $cache_key, $found, self::CACHE_GROUP, self::CACHE_TTL );
+			}
 		}
 
 		$out = [];
