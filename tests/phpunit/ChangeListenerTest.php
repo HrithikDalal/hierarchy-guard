@@ -13,6 +13,7 @@ use HierarchyGuard\Change_Listener;
 use HierarchyGuard\Ledger;
 use HierarchyGuard\Post_Types;
 use HierarchyGuard\Redirects\Resolver;
+use HierarchyGuard\Root_List;
 use HierarchyGuard\Settings;
 use HierarchyGuard\Trash\Change_Log;
 use HierarchyGuard\Trash\Markers;
@@ -39,7 +40,7 @@ final class ChangeListenerTest extends WP_UnitTestCase {
 	public function set_up(): void {
 		parent::set_up();
 		delete_option( Settings::OPTION );
-		delete_option( Ledger::ROOT_OPTION );
+		delete_option( Root_List::OPTION );
 		Post_Types::reset();
 		Change_Log::reset_request();
 		$this->set_permalink_structure( '/%postname%/' );

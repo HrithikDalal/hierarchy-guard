@@ -16,6 +16,7 @@ use HierarchyGuard\Ledger;
 use HierarchyGuard\Post_Types;
 use HierarchyGuard\Redirects\Providers;
 use HierarchyGuard\Redirects\Records;
+use HierarchyGuard\Root_List;
 use HierarchyGuard\Settings;
 use WPDieException;
 use WP_UnitTestCase;
@@ -47,8 +48,8 @@ final class RedirectsTabTest extends WP_UnitTestCase {
 		require_once ABSPATH . 'wp-admin/includes/template.php';
 		require_once ABSPATH . 'wp-admin/includes/plugin.php';
 		delete_option( Settings::OPTION );
-		delete_option( Ledger::ROOT_OPTION );
-		delete_option( Ledger::ROOT_TARGETS );
+		delete_option( Root_List::OPTION );
+		delete_option( Root_List::TARGETS );
 		delete_option( Ledger::RECENT );
 		delete_option( Ledger::RECENT_STATE );
 		delete_transient( 'settings_errors' );

@@ -13,6 +13,7 @@ use HierarchyGuard\Ledger;
 use HierarchyGuard\Overview;
 use HierarchyGuard\Post_Types;
 use HierarchyGuard\REST\Csv_Download;
+use HierarchyGuard\Root_List;
 use HierarchyGuard\Settings;
 use HierarchyGuard\Trash\Change_Log;
 use WP_REST_Request;
@@ -40,7 +41,7 @@ final class HierarchyControllerTest extends WP_UnitTestCase {
 	public function set_up(): void {
 		parent::set_up();
 		delete_option( Settings::OPTION );
-		delete_option( Ledger::ROOT_OPTION );
+		delete_option( Root_List::OPTION );
 		Post_Types::reset();
 		Change_Log::reset_request();
 		$this->set_permalink_structure( '/%postname%/' );

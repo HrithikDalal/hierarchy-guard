@@ -454,32 +454,7 @@ final class Notices {
 			return false;
 		}
 		$dismissed = explode( ',', (string) get_user_meta( get_current_user_id(), 'dismissed_wp_pointers', true ) );
-		return ! in_array( self::NUDGE_POINTER, $dismissed, true ) && self::has_old_urls();
-	}
-
-	/**
-	 * Whether the ledger holds any old URL. One index probe, cached until the ledger changes.
-	 *
-	 * @return bool
-	 */
-	public static function has_old_urls(): bool {
-		global $wpdb;
-
-		$key = 'has_old_urls:' . wp_cache_get_last_changed( Ledger::CACHE_GROUP );
-		$hit = wp_cache_get( $key, Ledger::CACHE_GROUP );
-		if ( false !== $hit ) {
-			return (bool) $hit;
-		}
-
-		$roots = get_option( Ledger::ROOT_OPTION, [] );
-		$found = is_array( $roots ) && [] !== array_filter( $roots );
-		if ( ! $found ) {
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery -- A prefix range on the meta_key index, LIMIT 1, cached below.
-			$found = null !== $wpdb->get_var( $wpdb->prepare( "SELECT meta_id FROM {$wpdb->postmeta} WHERE meta_key LIKE %s LIMIT 1", $wpdb->esc_like( Ledger::KEY_PREFIX ) . '%' ) );
-		}
-		wp_cache_set( $key, $found ? 1 : 0, Ledger::CACHE_GROUP, HOUR_IN_SECONDS );
-
-		return $found;
+		return ! in_array( self::NUDGE_POINTER, $dismissed, true ) && Ledger::has_any_record();
 	}
 
 	/**

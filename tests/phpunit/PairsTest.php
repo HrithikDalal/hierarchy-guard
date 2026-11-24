@@ -21,6 +21,7 @@ use HierarchyGuard\Redirects\Pairs_Blocks;
 use HierarchyGuard\Redirects\Providers;
 use HierarchyGuard\Redirects\Resolver;
 use HierarchyGuard\Redirects\Server;
+use HierarchyGuard\Root_List;
 use HierarchyGuard\Settings;
 use HierarchyGuard\Trash\Change_Log;
 use WP_UnitTestCase;
@@ -48,8 +49,8 @@ final class PairsTest extends WP_UnitTestCase {
 	public function set_up(): void {
 		parent::set_up();
 		delete_option( Settings::OPTION );
-		delete_option( Ledger::ROOT_OPTION );
-		delete_option( Ledger::ROOT_TARGETS );
+		delete_option( Root_List::OPTION );
+		delete_option( Root_List::TARGETS );
 		Post_Types::reset();
 		Change_Log::reset_request();
 		$this->set_permalink_structure( '/%postname%/' );

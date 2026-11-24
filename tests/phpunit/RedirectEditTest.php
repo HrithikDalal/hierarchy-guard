@@ -15,6 +15,7 @@ use HierarchyGuard\Ledger;
 use HierarchyGuard\Post_Types;
 use HierarchyGuard\Redirects\Providers;
 use HierarchyGuard\Redirects\Records;
+use HierarchyGuard\Root_List;
 use HierarchyGuard\Settings;
 use WPDieException;
 use WP_UnitTestCase;
@@ -45,8 +46,8 @@ final class RedirectEditTest extends WP_UnitTestCase {
 		parent::set_up();
 		require_once ABSPATH . 'wp-admin/includes/template.php';
 		delete_option( Settings::OPTION );
-		delete_option( Ledger::ROOT_OPTION );
-		delete_option( Ledger::ROOT_TARGETS );
+		delete_option( Root_List::OPTION );
+		delete_option( Root_List::TARGETS );
 		delete_option( Ledger::RECENT );
 		delete_transient( 'settings_errors' );
 		Post_Types::reset();
@@ -346,7 +347,7 @@ final class RedirectEditTest extends WP_UnitTestCase {
 
 		$this->submit( '', '302' );
 		$this->assertStringContainsString( 'settings-updated=true', $this->edit->handle() );
-		$this->assertSame( [ 'page' => [ 'archive' ] ], $this->ledger->root_paths(), 'Still top level.' );
+		$this->assertSame( [ 'archive' ], Root_List::paths( 'page' ), 'Still top level.' );
 		$this->assertSame( 302, $this->ledger->target( 'page', 'archive', 0 )['code'] );
 	}
 

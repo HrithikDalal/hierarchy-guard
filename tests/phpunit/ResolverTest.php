@@ -14,6 +14,7 @@ use HierarchyGuard\Post_Types;
 use HierarchyGuard\Redirects\Batch_Resolver;
 use HierarchyGuard\Redirects\Live_View;
 use HierarchyGuard\Redirects\Resolver;
+use HierarchyGuard\Root_List;
 use HierarchyGuard\Settings;
 use HierarchyGuard\Trash\Markers;
 use WP_UnitTestCase;
@@ -39,8 +40,8 @@ final class ResolverTest extends WP_UnitTestCase {
 	public function set_up(): void {
 		parent::set_up();
 		delete_option( Settings::OPTION );
-		delete_option( Ledger::ROOT_OPTION );
-		delete_option( Ledger::ROOT_TARGETS );
+		delete_option( Root_List::OPTION );
+		delete_option( Root_List::TARGETS );
 		Post_Types::reset();
 		$this->set_permalink_structure( '/%postname%/' );
 		// These tests exercise core's own trash behaviour, which the keep policy leaves untouched.
@@ -92,7 +93,7 @@ final class ResolverTest extends WP_UnitTestCase {
 
 	public function test_an_unknown_path_twenty_segments_deep_costs_one_ledger_query_then_none(): void {
 		$path = implode( '/', array_map( static fn( int $i ): string => "seg-{$i}", range( 1, 20 ) ) );
-		get_option( Ledger::ROOT_OPTION );
+		get_option( Root_List::OPTION );
 
 		$queries = get_num_queries();
 		$this->assertNull( $this->resolver->resolve( 'page', $path ) );
@@ -105,7 +106,7 @@ final class ResolverTest extends WP_UnitTestCase {
 
 	public function test_a_deep_unknown_path_is_read_fifty_prefixes_a_query_and_cached_as_a_short_list(): void {
 		$path = implode( '/', array_map( static fn( int $i ): string => "seg-{$i}", range( 1, 200 ) ) );
-		get_option( Ledger::ROOT_OPTION );
+		get_option( Root_List::OPTION );
 
 		$queries = get_num_queries();
 		$this->assertNull( $this->resolver->resolve( 'page', $path ) );

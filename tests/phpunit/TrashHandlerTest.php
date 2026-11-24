@@ -16,6 +16,7 @@ use HierarchyGuard\Ledger;
 use HierarchyGuard\Post_Types;
 use HierarchyGuard\Redirects\Pairs;
 use HierarchyGuard\Redirects\Resolver;
+use HierarchyGuard\Root_List;
 use HierarchyGuard\Settings;
 use HierarchyGuard\Subtree;
 use HierarchyGuard\Trash\Change_Log;
@@ -52,7 +53,7 @@ final class TrashHandlerTest extends WP_UnitTestCase {
 	public function set_up(): void {
 		parent::set_up();
 		delete_option( Settings::OPTION );
-		delete_option( Ledger::ROOT_OPTION );
+		delete_option( Root_List::OPTION );
 		Post_Types::reset();
 		Change_Log::reset_request();
 		$this->handler()->reset_request_budget();
@@ -854,7 +855,7 @@ final class TrashHandlerTest extends WP_UnitTestCase {
 		$this->assertSame( $this->ids['leadership'], $this->resolver->resolve( 'page', 'company/about/team/leadership' )->ID );
 		$this->assertSame( [ 'company/about/team/leadership' ], $this->ledger->paths_for( $this->ids['leadership'] ), 'Recorded on the subpage itself.' );
 		$this->assertSame( [], $this->ledger->paths_for( $this->ids['about'] ), 'Not on the parent.' );
-		$this->assertFalse( get_option( Ledger::ROOT_OPTION ), 'Not in the root list.' );
+		$this->assertFalse( get_option( Root_List::OPTION ), 'Not in the root list.' );
 	}
 
 	public function test_a_subpage_deleted_out_of_the_trash_records_only_the_urls_its_subpages_showed(): void {
@@ -911,7 +912,7 @@ final class TrashHandlerTest extends WP_UnitTestCase {
 		$this->assertSame( $this->ids['company'], (int) get_post( $this->ids['leadership'] )->post_parent );
 		$this->assertSame( $this->ids['leadership'], $this->resolver->resolve( 'page', 'company/about/team/leadership' )->ID );
 		$this->assertSame( [ 'company/about' ], $this->ledger->paths_for( $this->ids['company'] ), 'Only the URL of about itself is on its parent.' );
-		$this->assertFalse( get_option( Ledger::ROOT_OPTION ), 'Nothing in the root list.' );
+		$this->assertFalse( get_option( Root_List::OPTION ), 'Nothing in the root list.' );
 	}
 
 	public function test_an_older_url_of_a_trashed_page_is_not_redirected_to_its_parent(): void {

@@ -12,6 +12,7 @@ namespace HierarchyGuard\Redirects;
 use HierarchyGuard\Ledger;
 use HierarchyGuard\Paths;
 use HierarchyGuard\Post_Types;
+use HierarchyGuard\Root_List;
 use HierarchyGuard\Settings;
 use HierarchyGuard\Subtree;
 use WP_Error;
@@ -25,7 +26,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * One record per ledger entry: a post's _hierarchy_guard_path_{md5} row, or
  * one root-list entry. A listing reads the newest Subtree::count_cap() post
  * entries, which the ledger keeps a list of per type, and the root list,
- * which holds at most Ledger::ROOT_CAP paths per type; it sorts and searches
+ * which holds at most Root_List::CAP paths per type; it sorts and searches
  * those, and reads targets and statuses for one page of rows only. A
  * record's ID is its holder's post ID, 0 for the root list, then a dot and
  * its hash.
@@ -591,11 +592,10 @@ final class Records {
 	 * @return array<string,array<string,mixed>> Rows by ID.
 	 */
 	private function roots( array $types ): array {
-		$out   = [];
-		$roots = $this->ledger->root_paths();
+		$out = [];
 		foreach ( $types as $type ) {
-			foreach ( (array) ( $roots[ $type ] ?? [] ) as $path ) {
-				$row               = self::row( 0, $type, (string) $path );
+			foreach ( Root_List::paths( $type ) as $path ) {
+				$row               = self::row( 0, $type, $path );
 				$out[ $row['id'] ] = $row;
 			}
 		}
@@ -649,7 +649,7 @@ final class Records {
 		foreach ( $rows as $row ) {
 			$row['target'] = $row['holder'] > 0
 				? Ledger::clean_target( $found[ $row['holder'] ][ Ledger::target_key( $row['post_type'], $row['path'] ) ] ?? null )
-				: $this->ledger->target( $row['post_type'], $row['path'], 0 );
+				: Root_List::target( $row['post_type'], $row['path'] );
 			$out[]         = $row;
 		}
 		return $out;
