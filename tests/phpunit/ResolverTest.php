@@ -271,7 +271,8 @@ final class ResolverTest extends WP_UnitTestCase {
 		$this->ledger->record( $this->about, 'nothing' );
 		$this->assertSame( $this->team, $this->resolver->resolve( 'page', 'nothing/team' )->ID ?? null, 'A recorded path resolves.' );
 
-		$this->assertNull( $this->resolver->resolve( 'page', 'nothing/here' ) );
+		$this->assertNull( $this->resolver->resolve( 'page', 'nothing/here' ), 'A recorded prefix, then no page.' );
+		$this->assertNull( $this->resolver->resolve( 'page', 'elsewhere/here' ), 'No recorded prefix at all.' );
 		$this->assertNull( $this->resolver->resolve( 'page', '' ) );
 	}
 

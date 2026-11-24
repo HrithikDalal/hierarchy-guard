@@ -280,6 +280,41 @@ final class PairsTest extends WP_UnitTestCase {
 		$this->assertFalse( $collected['capped'] );
 	}
 
+	/**
+	 * The one block a reparent trash of about leaves while about is in the
+	 * Trash: its old path, and its two subpages moved up under company.
+	 *
+	 * @return array<int,array<string,mixed>>
+	 */
+	private function blocks_of_about_s_trash(): array {
+		return [
+			[
+				'old'      => 'company/about',
+				'head'     => 0,
+				'reason'   => 'trash',
+				'base'     => 'company',
+				'from'     => 0,
+				'children' => [
+					[
+						'id'      => $this->ids['history'],
+						'parent'  => $this->ids['company'],
+						'segment' => 'history',
+						'slug'    => 'history',
+						'status'  => 'publish',
+					],
+					[
+						'id'      => $this->ids['team'],
+						'parent'  => $this->ids['company'],
+						'segment' => 'team',
+						'slug'    => 'team',
+						'status'  => 'publish',
+					],
+				],
+				'target'   => $this->ids['company'],
+			],
+		];
+	}
+
 	public function test_a_restored_page_needs_no_redirects(): void {
 		wp_trash_post( $this->ids['about'] );
 		$change = $this->log->latest( $this->admin );
@@ -292,6 +327,7 @@ final class PairsTest extends WP_UnitTestCase {
 			$this->lines( $this->pairs->collect_change( $change ) ),
 			'While the page is in the Trash, its moved subpages are listed.'
 		);
+		$this->assertSame( $this->blocks_of_about_s_trash(), Pairs_Blocks::change_blocks( $change ), 'From one block.' );
 		wp_untrash_post( $this->ids['about'] );
 
 		$this->assertSame( [], Pairs_Blocks::change_blocks( $change ) );
@@ -308,6 +344,7 @@ final class PairsTest extends WP_UnitTestCase {
 			$this->lines( $this->last_change() ),
 			'Moving the subpages up lists them.'
 		);
+		$this->assertSame( $this->blocks_of_about_s_trash(), Pairs_Blocks::change_blocks( $this->log->latest( $this->admin ) ), 'From one block.' );
 		Change_Log::reset_request();
 		wp_untrash_post( $this->ids['about'] );
 
