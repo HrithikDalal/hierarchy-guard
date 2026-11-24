@@ -427,6 +427,32 @@ final class LedgerTest extends WP_UnitTestCase {
 		$this->assertTrue( Ledger::has_any_record(), 'A post entry alone.' );
 	}
 
+	public function test_a_lookup_reads_the_root_list_once_for_all_the_prefixes_it_reads(): void {
+		$this->ledger->record_root( 'page', 'old' );
+		$this->ledger->record_root( 'page', 'old/a/b' );
+		$reads = 0;
+		$count = static function ( $value ) use ( &$reads ) {
+			++$reads;
+			return $value;
+		};
+		add_filter( 'option_' . Root_List::OPTION, $count );
+
+		$found = $this->ledger->find_prefixes( 'page', 'old/a/b/c/d' );
+		remove_filter( 'option_' . Root_List::OPTION, $count );
+
+		$this->assertSame(
+			[
+				'old/a/b/c/d' => null,
+				'old/a/b/c'   => null,
+				'old/a/b'     => 0,
+				'old/a'       => null,
+				'old'         => 0,
+			],
+			$found
+		);
+		$this->assertSame( 1, $reads );
+	}
+
 	public function test_root_paths_are_found_as_zero_and_capped(): void {
 		$this->ledger->record_root( 'page', '/Company/' );
 

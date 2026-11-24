@@ -46,6 +46,13 @@ final class Prefetched_View implements Ledger_View {
 	private array $facts;
 
 	/**
+	 * The root list of the view's type, as a set, read once when first needed.
+	 *
+	 * @var array<string|int,int>|null
+	 */
+	private ?array $roots = null;
+
+	/**
 	 * The post at each path looked up as a request, 0 for none, Batch_Resolver::UNKNOWN when core could not be asked.
 	 *
 	 * @var array<string,int>
@@ -122,7 +129,8 @@ final class Prefetched_View implements Ledger_View {
 		if ( $fact['live'] > 0 ) {
 			return $fact['live'];
 		}
-		return Root_List::holds( $this->post_type, $prefix ) ? Rules::ROOT : null;
+		$this->roots ??= array_flip( Root_List::paths( $this->post_type ) );
+		return isset( $this->roots[ $prefix ] ) ? Rules::ROOT : null;
 	}
 
 	/**

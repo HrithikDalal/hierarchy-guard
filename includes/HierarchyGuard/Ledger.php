@@ -493,8 +493,9 @@ final class Ledger {
 		$found     = wp_cache_get( $cache_key, self::CACHE_GROUP );
 		if ( ! is_array( $found ) ) {
 			$found = $this->seek( $post_type, $prefixes );
+			$roots = array_flip( Root_List::paths( $post_type ) );
 			foreach ( $found as $i => $id ) {
-				if ( null === $id && Root_List::holds( $post_type, $prefixes[ $i ] ) ) {
+				if ( null === $id && isset( $roots[ $prefixes[ $i ] ] ) ) {
 					$found[ $i ] = 0;
 				}
 			}
