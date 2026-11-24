@@ -91,7 +91,7 @@ final class ServerTest extends WP_UnitTestCase {
 		$this->server->maybe_redirect();
 
 		remove_filter( 'wp_redirect', $stop, 10 );
-		$this->assertSame( [ get_permalink( $this->team ), 301 ], $sent );
+		$this->assertSame( [ home_url( '/company/company-info/team/' ), 301 ], $sent );
 	}
 
 	/**
@@ -138,7 +138,7 @@ final class ServerTest extends WP_UnitTestCase {
 		$this->assertTrue( is_404(), 'Precondition: the old URL no longer resolves.' );
 		$target = $this->server->target_for_current_request();
 		$this->assertNotNull( $target );
-		$this->assertSame( get_permalink( $this->team ), $target['url'] );
+		$this->assertSame( home_url( '/company/company-info/team/' ), $target['url'] );
 		$this->assertSame( 301, $target['status'] );
 	}
 
@@ -223,7 +223,7 @@ final class ServerTest extends WP_UnitTestCase {
 
 		$this->assertTrue( is_404() );
 		$target = $this->server->target_for_current_request();
-		$this->assertSame( user_trailingslashit( trailingslashit( get_permalink( $this->team ) ) . '2', 'single_paged' ), $target['url'] );
+		$this->assertSame( home_url( '/company/company-info/team/2/' ), $target['url'] );
 	}
 
 	public function test_preserves_the_query_string(): void {
@@ -236,7 +236,7 @@ final class ServerTest extends WP_UnitTestCase {
 		$this->go_to( '/company/about/team/?utm_source=x' );
 
 		$this->assertTrue( is_404() );
-		$this->assertSame( get_permalink( $this->team ) . '?utm_source=x', $this->server->target_for_current_request()['url'] );
+		$this->assertSame( home_url( '/company/company-info/team/?utm_source=x' ), $this->server->target_for_current_request()['url'] );
 	}
 
 	public function test_query_string_comes_from_the_request_uri(): void {
@@ -251,7 +251,7 @@ final class ServerTest extends WP_UnitTestCase {
 		$_SERVER['QUERY_STRING'] = 'q=/company/about/team/&utm_source=x';
 
 		$this->assertTrue( is_404() );
-		$this->assertSame( get_permalink( $this->team ) . '?utm_source=x', $this->server->target_for_current_request()['url'] );
+		$this->assertSame( home_url( '/company/company-info/team/?utm_source=x' ), $this->server->target_for_current_request()['url'] );
 	}
 
 	/**
@@ -298,8 +298,8 @@ final class ServerTest extends WP_UnitTestCase {
 		$target = $this->server->target_for_current_request();
 		remove_filter( 'hierarchy_guard_redirect_url', $see );
 
-		$this->assertSame( get_permalink( $this->team ) . '?' . $seen, $filtered, 'Read sanitized: a filter on the URL never sees the raw request.' );
-		$this->assertSame( get_permalink( $this->team ) . '?' . $sent, $target['url'] );
+		$this->assertSame( home_url( '/company/company-info/team/?' . $seen ), $filtered, 'Read sanitized: a filter on the URL never sees the raw request.' );
+		$this->assertSame( home_url( '/company/company-info/team/?' . $sent ), $target['url'] );
 	}
 
 	public function test_preserves_feed_and_embed_suffixes(): void {
@@ -312,11 +312,11 @@ final class ServerTest extends WP_UnitTestCase {
 
 		$this->go_to( '/company/about/team/feed/' );
 		$this->assertTrue( is_404() );
-		$this->assertSame( get_post_comments_feed_link( $this->team ), $this->server->target_for_current_request()['url'] );
+		$this->assertSame( home_url( '/company/company-info/team/feed/' ), $this->server->target_for_current_request()['url'] );
 
 		$this->go_to( '/company/about/team/embed/' );
 		$this->assertTrue( is_404() );
-		$this->assertSame( user_trailingslashit( trailingslashit( get_permalink( $this->team ) ) . 'embed', 'embed' ), $this->server->target_for_current_request()['url'] );
+		$this->assertSame( home_url( '/company/company-info/team/embed/' ), $this->server->target_for_current_request()['url'] );
 	}
 
 	public function test_preserves_comment_page_suffix(): void {
@@ -329,7 +329,7 @@ final class ServerTest extends WP_UnitTestCase {
 
 		$this->go_to( '/company/about/team/comment-page-2/' );
 		$this->assertTrue( is_404() );
-		$this->assertSame( user_trailingslashit( trailingslashit( get_permalink( $this->team ) ) . 'comment-page-2', 'commentpaged' ), $this->server->target_for_current_request()['url'] );
+		$this->assertSame( home_url( '/company/company-info/team/comment-page-2/' ), $this->server->target_for_current_request()['url'] );
 	}
 
 	public function test_preserves_trackback_suffix(): void {
@@ -342,7 +342,7 @@ final class ServerTest extends WP_UnitTestCase {
 
 		$this->go_to( '/company/about/team/trackback/' );
 		$this->assertTrue( is_404() );
-		$this->assertSame( user_trailingslashit( trailingslashit( get_permalink( $this->team ) ) . 'trackback', 'single_trackback' ), $this->server->target_for_current_request()['url'] );
+		$this->assertSame( home_url( '/company/company-info/team/trackback/' ), $this->server->target_for_current_request()['url'] );
 	}
 
 	public function test_two_segment_old_url_redirects(): void {
@@ -370,7 +370,7 @@ final class ServerTest extends WP_UnitTestCase {
 
 		$this->go_to( '/services/design/' );
 		$this->assertTrue( is_404() );
-		$this->assertSame( get_permalink( $design ), $this->server->target_for_current_request()['url'] );
+		$this->assertSame( home_url( '/solutions/design/' ), $this->server->target_for_current_request()['url'] );
 	}
 
 	public function test_status_and_url_filters_apply_and_offsite_urls_are_refused(): void {
@@ -420,11 +420,11 @@ final class ServerTest extends WP_UnitTestCase {
 
 		$this->go_to( '/company/' . $old_slug . '/team/' );
 		$this->assertTrue( is_404() );
-		$this->assertSame( get_permalink( $child ), $this->server->target_for_current_request()['url'] );
+		$this->assertSame( home_url( '/company/about-us/team/' ), $this->server->target_for_current_request()['url'] );
 
 		$this->go_to( '/company/' . urldecode( $old_slug ) . '/team/' );
 		$this->assertTrue( is_404() );
-		$this->assertSame( get_permalink( $child ), $this->server->target_for_current_request()['url'] );
+		$this->assertSame( home_url( '/company/about-us/team/' ), $this->server->target_for_current_request()['url'] );
 	}
 
 	public function test_index_php_permalink_structure(): void {
@@ -439,8 +439,7 @@ final class ServerTest extends WP_UnitTestCase {
 
 		$this->assertTrue( is_404() );
 		$target = $this->server->target_for_current_request();
-		$this->assertStringContainsString( '/index.php/', $target['url'] );
-		$this->assertSame( get_permalink( $this->team ), $target['url'] );
+		$this->assertSame( home_url( '/index.php/company/company-info/team/' ), $target['url'] );
 	}
 
 	public function test_hierarchical_custom_post_type_with_rewrite_prefix(): void {
@@ -481,7 +480,7 @@ final class ServerTest extends WP_UnitTestCase {
 		$this->go_to( '/docs/guide/install/' );
 
 		$this->assertTrue( is_404() );
-		$this->assertSame( get_permalink( $install ), $this->server->target_for_current_request()['url'] );
+		$this->assertSame( home_url( '/docs/handbook/install/' ), $this->server->target_for_current_request()['url'] );
 	}
 
 	public function test_overlong_paths_are_ignored(): void {
@@ -614,7 +613,7 @@ final class ServerTest extends WP_UnitTestCase {
 		$this->go_to( '/company/about/team/' );
 		$target = $this->server->target_for_current_request();
 
-		$this->assertSame( get_permalink( $this->team ), $target['url'] );
+		$this->assertSame( home_url( '/company/team/' ), $target['url'] );
 		$this->assertSame( 302, $target['status'], 'Browsers must not keep it: a restore moves team back.' );
 	}
 
@@ -640,7 +639,7 @@ final class ServerTest extends WP_UnitTestCase {
 		$this->assertSame( 'https://jobs.example.org/about/', $this->server->target_for_current_request()['url'], 'Suffixes are re-applied to pages only.' );
 
 		$this->go_to( '/old/sub/about/team/' );
-		$this->assertSame( get_permalink( $this->team ), $this->server->target_for_current_request()['url'], 'A longer path goes past the URL target to the shorter prefix.' );
+		$this->assertSame( home_url( '/company/about/team/' ), $this->server->target_for_current_request()['url'], 'A longer path goes past the URL target to the shorter prefix.' );
 	}
 
 	public function test_a_same_site_url_target_is_sent_with_the_scheme_core_gives_permalinks(): void {
@@ -681,7 +680,7 @@ final class ServerTest extends WP_UnitTestCase {
 		$this->go_to( '/old-about/team/' );
 		$this->assertSame(
 			[
-				'url'    => get_permalink( $this->team ),
+				'url'    => home_url( '/company/about/team/' ),
 				'status' => 302,
 			],
 			$this->server->target_for_current_request()
