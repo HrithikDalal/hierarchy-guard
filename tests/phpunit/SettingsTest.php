@@ -137,7 +137,15 @@ final class SettingsTest extends WP_UnitTestCase {
 
 		update_option( Settings::OPTION, $input );
 
-		$this->assertSame( Settings::sanitize( $input ), get_option( Settings::OPTION ) );
+		$this->assertSame(
+			[
+				'post_types'      => null,
+				'trash_policy'    => 'reparent',
+				'serve_redirects' => false,
+			],
+			get_option( Settings::OPTION ),
+			'Every type, the default policy, and serving off.'
+		);
 		$this->assertFalse( Settings::serve_redirects() );
 	}
 

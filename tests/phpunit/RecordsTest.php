@@ -418,7 +418,7 @@ final class RecordsTest extends WP_UnitTestCase {
 		$this->assertTrue( $this->records->save( $record, get_permalink( $guide ), 0 ) );
 		$this->assertSame(
 			[
-				'url'  => get_permalink( $guide ),
+				'url'  => home_url( '/docs/guide/' ),
 				'code' => 0,
 			],
 			$this->ledger->target( 'page', 'old-about', $this->ids['about'] ),
@@ -618,12 +618,12 @@ final class RecordsTest extends WP_UnitTestCase {
 		$this->assertSame( [ 'old-about' ], $this->ledger->paths_for( $this->ids['about'] ), 'The record stays on its holder.' );
 		$this->assertSame( [], $this->ledger->paths_for( $trashed ) );
 		$this->assertSame( $before, wp_cache_get_last_changed( Ledger::CACHE_GROUP ), 'Nothing written.' );
-		$this->assertSame( get_permalink( $this->ids['about'] ), $this->served_at( '/old-about/' )['url'] ?? null, 'Still served.' );
+		$this->assertSame( home_url( '/company/about/' ), $this->served_at( '/old-about/' )['url'] ?? null, 'Still served.' );
 
 		// An older holder's row moved into the Trash would take the newer holder's redirect with it.
 		$older = $this->records->find( Records::id( $this->ids['history'], 'page', 'shared-old' ) );
 		$this->assertSame( 'hierarchy_guard_unpublished', $this->records->save( $older, home_url( '/?page_id=' . $trashed ), 0 )->get_error_code() );
-		$this->assertSame( get_permalink( $this->ids['team'] ), $this->served_at( '/shared-old/' )['url'] ?? null );
+		$this->assertSame( home_url( '/company/about/team/' ), $this->served_at( '/shared-old/' )['url'] ?? null );
 	}
 
 	public function test_a_target_that_is_another_old_url_this_plugin_redirects_is_refused(): void {
@@ -723,7 +723,7 @@ final class RecordsTest extends WP_UnitTestCase {
 		if ( ! is_multisite() ) {
 			$this->markTestSkipped( 'Multisite only: run with npm run test:php:multisite.' );
 		}
-		$main = get_permalink( $this->ids['about'] );
+		$main = home_url( '/company/about/' );
 		$blog = self::factory()->blog->create( [ 'path' => '/sub/' ] );
 		switch_to_blog( $blog );
 		Post_Types::reset();
@@ -1044,7 +1044,7 @@ final class RecordsTest extends WP_UnitTestCase {
 		wp_trash_post( $gone );
 		wp_cache_flush();
 
-		$this->assertSame( get_permalink( $this->ids['team'] ), $this->served_at( '/legacy/team/' )['url'] ?? null, 'Precondition: the shorter prefix answers, legacy → company/about.' );
+		$this->assertSame( home_url( '/company/about/team/' ), $this->served_at( '/legacy/team/' )['url'] ?? null, 'Precondition: the shorter prefix answers, legacy → company/about.' );
 		$this->assertSame(
 			[
 				'/legacy/'      => Records::STATUS_ACTIVE,
@@ -1090,7 +1090,7 @@ final class RecordsTest extends WP_UnitTestCase {
 		$this->ledger->record( $this->ids['team'], 'docs/guide' );
 		wp_cache_flush();
 
-		$this->assertSame( get_permalink( $this->ids['about'] ), $this->served_at( '/docs/old-guide/' )['url'] ?? null, 'Precondition: no doc is there, so the server serves the page entry.' );
+		$this->assertSame( home_url( '/company/about/' ), $this->served_at( '/docs/old-guide/' )['url'] ?? null, 'Precondition: no doc is there, so the server serves the page entry.' );
 		$this->assertNull( $this->served_at( '/docs/old-draft/' ), 'Precondition: its page is a draft.' );
 		$this->assertNull( $this->served_at( '/docs/guide/' ), 'Precondition: the doc is shown.' );
 		$this->assertSame(
@@ -1143,7 +1143,7 @@ final class RecordsTest extends WP_UnitTestCase {
 		add_filter( 'hierarchy_guard_max_segments', static fn(): int => 2 );
 
 		$this->assertNull( $this->served_at( '/old/parent/solo/' ), 'Precondition: the URLs under it have three segments, past the cap.' );
-		$this->assertSame( get_permalink( get_page_by_path( 'solo' ) ), $this->served_at( '/shallow/solo/' )['url'] ?? null );
+		$this->assertSame( home_url( '/solo/' ), $this->served_at( '/shallow/solo/' )['url'] ?? null );
 		$this->assertSame(
 			[
 				'/old/parent/' => Records::STATUS_TOO_DEEP,
