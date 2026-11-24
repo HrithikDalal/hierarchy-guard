@@ -243,6 +243,100 @@ final class ChangesControllerTest extends WP_UnitTestCase {
 	}
 
 	/**
+	 * Paging values the notice never sends, each refused.
+	 *
+	 * @return array<string,array{0:array<string,mixed>,1:string}>
+	 */
+	public static function crafted_paging(): array {
+		return [
+			'page zero'          => [ [ 'page' => '0' ], 'page' ],
+			'page negative'      => [ [ 'page' => '-1' ], 'page' ],
+			'page not a number'  => [ [ 'page' => 'two' ], 'page' ],
+			'page a fraction'    => [ [ 'page' => '1.5' ], 'page' ],
+			'page empty'         => [ [ 'page' => '' ], 'page' ],
+			'page an array'      => [ [ 'page' => [ '1' ] ], 'page' ],
+			'page slashed'       => [ [ 'page' => "1\\'" ], 'page' ],
+			'per page zero'      => [ [ 'per_page' => '0' ], 'per_page' ],
+			'per page past 1000' => [ [ 'per_page' => '1001' ], 'per_page' ],
+			'per page an array'  => [ [ 'per_page' => [ '2' ] ], 'per_page' ],
+		];
+	}
+
+	/**
+	 * @dataProvider crafted_paging
+	 *
+	 * @param array<string,mixed> $query The query.
+	 * @param string              $param The parameter refused.
+	 */
+	public function test_paging_the_notice_never_sends_is_refused( array $query, string $param ): void {
+		$response = $this->get( '/changes/' . $this->change_id . '/pairs', $query );
+
+		$this->assertSame( 400, $response->get_status() );
+		$this->assertSame( 'rest_invalid_param', $response->get_data()['code'] );
+		$this->assertSame( [ $param ], array_keys( $response->get_data()['data']['params'] ) );
+	}
+
+	/**
+	 * Paging values read as the numbers they spell.
+	 *
+	 * @return array<string,array{0:array<string,mixed>,1:array<int,string>}>
+	 */
+	public static function paging_read_as_spelled(): array {
+		return [
+			'none'                                   => [ [], [ '/company/about/history/', '/company/about/team/', '/company/about/team/leadership/' ] ],
+			'one per page'                           => [ [ 'per_page' => '1' ], [ '/company/about/history/' ] ],
+			'the second page'                        => [
+				[
+					'page'     => '2',
+					'per_page' => '1',
+				],
+				[ '/company/about/team/' ],
+			],
+			'a page past the last reads as the last' => [
+				[
+					'page'     => '9',
+					'per_page' => '1',
+				],
+				[ '/company/about/team/leadership/' ],
+			],
+			'per page at 1000'                       => [ [ 'per_page' => '1000' ], [ '/company/about/history/', '/company/about/team/', '/company/about/team/leadership/' ] ],
+		];
+	}
+
+	/**
+	 * @dataProvider paging_read_as_spelled
+	 *
+	 * @param array<string,mixed> $query The query.
+	 * @param array<int,string>   $olds  The old URLs listed.
+	 */
+	public function test_paging_is_read_as_the_numbers_it_spells( array $query, array $olds ): void {
+		$response = $this->get( '/changes/' . $this->change_id . '/pairs', $query );
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( $olds, array_column( $response->get_data()['pairs'], 'old' ) );
+	}
+
+	public function test_a_change_id_the_notice_never_sends_is_refused(): void {
+		foreach ( [ 'pairs', 'csv' ] as $route ) {
+			$upper = $this->get( '/changes/' . strtoupper( $this->change_id ) . '/' . $route );
+			$this->assertSame( 400, $upper->get_status(), $route . ': the ID in capitals is no UUID as WordPress reads one.' );
+			$this->assertSame( 'rest_invalid_param', $upper->get_data()['code'], $route );
+
+			$dashes = $this->get( '/changes/' . str_repeat( '-', 36 ) . '/' . $route );
+			$this->assertSame( 400, $dashes->get_status(), $route . ': 36 characters the route takes, but no UUID.' );
+			$this->assertSame( 'rest_invalid_param', $dashes->get_data()['code'], $route );
+
+			$this->assertSame( 404, $this->get( '/changes/' . $this->change_id . 'a/' . $route )->get_status(), $route . ': one character too many.' );
+		}
+		$this->assertSame( 200, $this->get( '/changes/' . $this->change_id . '/pairs' )->get_status(), 'The ID as sent is read.' );
+	}
+
+	public function test_the_same_pairs_asked_twice_answer_the_same(): void {
+		$this->assertSame( $this->get( '/changes/' . $this->change_id . '/pairs' )->get_data(), $this->get( '/changes/' . $this->change_id . '/pairs' )->get_data() );
+		$this->assertSame( $this->get( '/changes/' . $this->change_id . '/csv' )->get_data(), $this->get( '/changes/' . $this->change_id . '/csv' )->get_data() );
+	}
+
+	/**
 	 * Layouts the download offers no button for.
 	 *
 	 * @return array<string,array{0:mixed}>
