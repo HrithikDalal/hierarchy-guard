@@ -375,18 +375,13 @@ final class Ledger {
 	}
 
 	/**
-	 * Whether a post holds any ledger entry. For a post being deleted for
-	 * good, begin_delete() has read its entries already.
+	 * Whether a post holds any ledger entry.
 	 *
 	 * @param int $post_id Post ID.
 	 * @return bool
 	 */
 	public static function has_entries( int $post_id ): bool {
 		global $wpdb;
-
-		if ( isset( self::$deleting[ $post_id ] ) ) {
-			return [] !== self::$deleting[ $post_id ];
-		}
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Range on the post_id index that stops at the first entry; once per post trashed, restored or deleted.
 		return null !== $wpdb->get_var( $wpdb->prepare( "SELECT 1 FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key LIKE %s LIMIT 1", $post_id, $wpdb->esc_like( self::KEY_PREFIX ) . '%' ) );
@@ -1058,7 +1053,8 @@ final class Ledger {
 	/**
 	 * Ends what begin_delete() began, last on delete_post, which core fires
 	 * once the post's meta is gone and before the post's row is: the
-	 * post's entries leave the list, and the list is written once.
+	 * post's entries leave the list, and the list is written once. When it
+	 * held any, cached lookups that may name the post are dropped too.
 	 *
 	 * @param int $post_id Post ID.
 	 */
@@ -1070,6 +1066,9 @@ final class Ledger {
 		$gone = self::$deleting[ $post_id ];
 		unset( self::$deleting[ $post_id ] );
 		self::drop_recent( $gone );
+		if ( [] !== $gone ) {
+			self::$bump_pending = true;
+		}
 		--self::$defer_depth;
 		self::settle();
 	}
