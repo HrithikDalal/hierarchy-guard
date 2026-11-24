@@ -605,7 +605,7 @@ final class ChangeListenerTest extends WP_UnitTestCase {
 		remove_filter( 'query', $keep );
 		$entries  = array_filter( $queries, fn( string $sql ): bool => str_contains( $sql, "post_id = {$this->team} AND meta_key LIKE" ) );
 		$children = array_filter( $queries, fn( string $sql ): bool => str_contains( $sql, "post_parent = {$this->team}" ) );
-		$this->assertCount( 1, $entries, 'begin_delete() reads the entries; has_entries() reuses that read.' );
+		$this->assertCount( 1, $entries, 'The delete bracket reads the entries, once.' );
 		$own = "SELECT ID FROM {$wpdb->posts} WHERE post_parent = {$this->team} AND post_type = 'page' ORDER BY ID ASC LIMIT 1";
 		$this->assertContains( $own, $children, 'One child, read in the post_parent index order.' );
 		foreach ( array_diff( $children, [ $own ] ) as $sql ) {

@@ -41,13 +41,6 @@ final class Change_Listener {
 	private Change_Log $log;
 
 	/**
-	 * Posts being deleted that hold ledger entries, by ID: core deletes their meta before deleted_post.
-	 *
-	 * @var array<int,true>
-	 */
-	private array $deleting = [];
-
-	/**
 	 * Posts a status change took into or out of the trash in this request, by
 	 * ID: core's trash hooks that follow it have nothing left to drop.
 	 *
@@ -91,7 +84,6 @@ final class Change_Listener {
 		add_action( 'transition_post_status', [ $this, 'on_status_changed' ], 10, 3 );
 		add_action( 'trashed_post', [ $this, 'on_holder_changed' ] );
 		add_action( 'untrashed_post', [ $this, 'on_holder_changed' ] );
-		add_action( 'deleted_post', [ $this, 'on_deleted' ] );
 		add_filter( 'rest_request_before_callbacks', [ $this, 'enter_rest' ] );
 		add_filter( 'rest_request_after_callbacks', [ $this, 'leave_rest' ] );
 	}
@@ -244,9 +236,6 @@ final class Change_Listener {
 		if ( ! Post_Types::is_supported( (string) $post->post_type ) ) {
 			return;
 		}
-		if ( Ledger::has_entries( $post_id ) ) {
-			$this->deleting[ $post_id ] = true;
-		}
 		if ( '' === (string) get_option( 'permalink_structure' ) ) {
 			return;
 		}
@@ -350,18 +339,6 @@ final class Change_Listener {
 		$type = get_post_type( $post_id );
 		if ( false !== $type ) {
 			$this->drop_lookups( $post_id, $type );
-		}
-	}
-
-	/**
-	 * A post that held ledger entries is gone: the cached lookups that name it are dropped.
-	 *
-	 * @param int $post_id Post ID.
-	 */
-	public function on_deleted( int $post_id ): void {
-		if ( isset( $this->deleting[ $post_id ] ) ) {
-			unset( $this->deleting[ $post_id ] );
-			$this->ledger->invalidate();
 		}
 	}
 
