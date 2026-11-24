@@ -69,7 +69,7 @@ final class Records {
 	 * @return string
 	 */
 	public static function id( int $holder, string $post_type, string $path ): string {
-		return $holder . '.' . md5( $post_type . ':' . $path );
+		return $holder . '.' . Ledger::hash( $post_type, $path );
 	}
 
 	/**
@@ -178,9 +178,9 @@ final class Records {
 				return null;
 			}
 			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Point lookup on the post_id index, one row, on an admin action.
-			$path = $wpdb->get_var( $wpdb->prepare( "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s LIMIT 1", $holder, Ledger::KEY_PREFIX . $hash ) );
+			$path = $wpdb->get_var( $wpdb->prepare( "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s LIMIT 1", $holder, Ledger::key_for_hash( $hash ) ) );
 			$path = Paths::normalize( (string) $path );
-			if ( '' === $path || md5( $post->post_type . ':' . $path ) !== $hash ) {
+			if ( '' === $path || Ledger::hash( (string) $post->post_type, $path ) !== $hash ) {
 				return null;
 			}
 			return $this->with_targets( [ self::row( $holder, (string) $post->post_type, $path ) ] )[0];
