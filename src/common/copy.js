@@ -4,6 +4,7 @@
  */
 import { __, _n, _x, sprintf } from '@wordpress/i18n';
 import config from './config';
+import contract from './contract.json';
 
 /**
  * A number in the user's locale, as PHP's number_format_i18n() writes it:
@@ -718,7 +719,7 @@ export function viewRedirectsLabel( count, capped ) {
  * @return {string} Label.
  */
 export function csvLabel( provider ) {
-	if ( provider && provider.name && 'generic' !== provider.csv ) {
+	if ( provider && provider.name && contract.CSV_GENERIC !== provider.csv ) {
 		return sprintf(
 			/* translators: %s: name of the redirect plugin. */
 			__( 'Download CSV for %s', 'hierarchy-guard' ),
@@ -861,7 +862,7 @@ export function trashNote( data ) {
  */
 export function unresolvedSentence( row, lower = false ) {
 	switch ( row.reason ) {
-		case 'trash':
+		case contract.REASON_TRASH:
 			return lower
 				? sprintf(
 						/* translators: %s: an old URL. */
@@ -879,7 +880,7 @@ export function unresolvedSentence( row, lower = false ) {
 						),
 						row.old
 					);
-		case 'in_use':
+		case contract.REASON_IN_USE:
 			return sprintf(
 				/* translators: %s: an old URL. */
 				__(
@@ -888,7 +889,7 @@ export function unresolvedSentence( row, lower = false ) {
 				),
 				row.old
 			);
-		case 'unpublished':
+		case contract.REASON_UNPUBLISHED:
 			return sprintf(
 				/* translators: %s: an old URL. */
 				__(
@@ -897,7 +898,7 @@ export function unresolvedSentence( row, lower = false ) {
 				),
 				row.old
 			);
-		case 'none':
+		case contract.REASON_NONE:
 			return noNewUrl( row.old );
 	}
 	// A development build only: the production build drops this.

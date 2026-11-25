@@ -4,6 +4,7 @@
  */
 import { speak } from '@wordpress/a11y';
 import config from '../common/config';
+import contract from '../common/contract.json';
 import { bulkEditWarning } from '../common/copy';
 
 const BOX = 'hierarchy-guard-bulk-edit';
@@ -24,7 +25,7 @@ function parentsSelected( doc, chosen ) {
 	doc.querySelectorAll( '#the-list input[name="post[]"]:checked' ).forEach(
 		( box ) => {
 			const cell = doc.querySelector(
-				`#post-${ box.value } .hierarchy-guard-cell`
+				`#post-${ box.value } .${ contract.CLASS_CELL }`
 			);
 			const current = doc.querySelector(
 				`#inline_${ box.value } .post_parent`

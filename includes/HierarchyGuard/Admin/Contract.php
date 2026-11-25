@@ -1,0 +1,131 @@
+<?php
+/**
+ * The names the server prints and the scripts read.
+ *
+ * @package HierarchyGuard
+ */
+
+declare( strict_types=1 );
+
+namespace HierarchyGuard\Admin;
+
+use HierarchyGuard\Export\Csv;
+use HierarchyGuard\Redirects\Pairs;
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+/**
+ * Every name shared by the PHP that prints a screen and the script that
+ * reads it: request arguments, keys, classes, data attributes and the keys
+ * of the settings printed before each bundle. A name is born here, or taken
+ * here from the class that owns it, and the PHP prints it through this
+ * class. src/common/contract.json mirrors these constants, name for name
+ * and in this order, and the scripts import it; ContractTest fails when the
+ * two differ.
+ */
+final class Contract {
+
+	/**
+	 * Request arguments: the trash dialog's policy, the list's subtree
+	 * filter, the Tree view's opened page and its page of subpages, and the
+	 * Redirects tab's selected rows.
+	 */
+	public const PARAM_POLICY        = Trash_Choice::PARAM;
+	public const PARAM_UNDER         = List_Table::QUERY_VAR;
+	public const PARAM_OPEN          = Tree_View::OPEN_VAR;
+	public const PARAM_CHILDREN_PAGE = Tree_View::CHILDREN_PAGE_VAR;
+	public const PARAM_REDIRECT      = 'redirect';
+
+	/**
+	 * Keys and values: the Hierarchy column, the "View subpages" row action,
+	 * the Redirects tab's bulk Delete, the nudge's pointer, the generic CSV
+	 * layout, why an old URL has no new one, and how many subpages the Tree
+	 * view loads at a time.
+	 */
+	public const COLUMN_HIERARCHY   = List_Table::COLUMN;
+	public const ACTION_SUBPAGES    = 'hierarchy_guard_subpages';
+	public const ACTION_DELETE      = Redirect_Edit::ACTION_DELETE;
+	public const POINTER_NUDGE      = Notices::NUDGE_POINTER;
+	public const CSV_GENERIC        = Csv::GENERIC;
+	public const REASON_IN_USE      = Pairs::REASON_IN_USE;
+	public const REASON_UNPUBLISHED = Pairs::REASON_UNPUBLISHED;
+	public const REASON_TRASH       = Pairs::REASON_TRASH;
+	public const REASON_NONE        = Pairs::REASON_NONE;
+	public const TREE_PER_PAGE      = Tree_View::PER_PAGE;
+
+	/**
+	 * Classes: the Hierarchy cell and its parts in the Tree view, the Tree
+	 * view's settings, Collapse all and Back to the tree, the classic
+	 * editor's box, the filter's subtitle, the URLs notice and its View
+	 * redirects link, and the nudge.
+	 */
+	public const CLASS_CELL           = 'hierarchy-guard-cell';
+	public const CLASS_TOGGLE         = 'hierarchy-guard-toggle';
+	public const CLASS_MORE           = 'hierarchy-guard-more';
+	public const CLASS_HIDDEN         = 'hierarchy-guard-hidden';
+	public const CLASS_CAPPED         = 'hierarchy-guard-capped';
+	public const CLASS_TREE           = 'hierarchy-guard-tree';
+	public const CLASS_COLLAPSE       = 'hierarchy-guard-collapse';
+	public const CLASS_BACK           = 'hierarchy-guard-back';
+	public const CLASS_BOX            = 'hierarchy-guard-box';
+	public const CLASS_UNDER          = 'hierarchy-guard-under';
+	public const CLASS_URLS           = 'hierarchy-guard-urls';
+	public const CLASS_VIEW_REDIRECTS = 'hierarchy-guard-view-redirects';
+	public const CLASS_NUDGE          = 'hierarchy-guard-nudge';
+
+	/**
+	 * Data attributes: a row's facts on its Hierarchy cell, the Tree view's
+	 * settings, the classic editor box's counts, the URLs notice's change,
+	 * and the questions a Delete on the Redirects tab asks.
+	 */
+	public const DATA_ID          = 'data-id';
+	public const DATA_CHILDREN    = 'data-children';
+	public const DATA_STATUS      = 'data-status';
+	public const DATA_LEVEL       = 'data-level';
+	public const DATA_PARENT      = 'data-parent';
+	public const DATA_PAGE        = 'data-page';
+	public const DATA_POSITION    = 'data-position';
+	public const DATA_SETSIZE     = 'data-setsize';
+	public const DATA_OPEN        = 'data-open';
+	public const DATA_TYPE        = 'data-type';
+	public const DATA_PLACE       = 'data-place';
+	public const DATA_DESCENDANTS = 'data-descendants';
+	public const DATA_CAPPED      = 'data-capped';
+	public const DATA_SERVING     = 'data-serving';
+	public const DATA_CHANGE      = 'data-change';
+	public const DATA_LABEL       = 'data-label';
+	public const DATA_CONFIRM     = 'data-hierarchy-guard-confirm';
+	public const DATA_CONFIRM_ONE = 'data-hierarchy-guard-confirm-one';
+
+	/**
+	 * The keys of the settings printed before each bundle, Assets::config().
+	 */
+	public const CONFIG_NAMESPACE    = 'namespace';
+	public const CONFIG_SERVING      = 'serving';
+	public const CONFIG_PROVIDER     = 'provider';
+	public const CONFIG_SETTINGS_URL = 'settingsUrl';
+	public const CONFIG_POLICY_URL   = 'policyUrl';
+	public const CONFIG_POLICY       = 'policy';
+	public const CONFIG_POLICIES     = 'policies';
+	public const CONFIG_POST_TYPES   = 'postTypes';
+	public const CONFIG_CAP          = 'cap';
+	public const CONFIG_LOCALE       = 'locale';
+	public const CONFIG_REST_NONCE   = 'restNonce';
+	public const CONFIG_REST_URL     = 'restUrl';
+
+	/**
+	 * Data attributes, each named by a DATA_ constant, escaped.
+	 *
+	 * @param array<string,int|string> $values Values, by attribute name.
+	 * @return string HTML: each attribute after a space.
+	 */
+	public static function attributes( array $values ): string {
+		$html = '';
+		foreach ( $values as $name => $value ) {
+			$html .= sprintf( ' %1$s="%2$s"', esc_attr( $name ), esc_attr( (string) $value ) );
+		}
+		return $html;
+	}
+}

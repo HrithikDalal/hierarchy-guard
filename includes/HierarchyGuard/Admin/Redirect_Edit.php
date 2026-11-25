@@ -105,8 +105,8 @@ final class Redirect_Edit {
 	 */
 	private static function action_url( string $action, string $id, ?array $listing, string $nonce ): string {
 		$args = [
-			'action'   => $action,
-			'redirect' => $id,
+			'action'                 => $action,
+			Contract::PARAM_REDIRECT => $id,
 		];
 		return wp_nonce_url( add_query_arg( $args + ( $listing ?? Redirects_Table::list_args() ), Settings_Page::url( Settings_Page::TAB_REDIRECTS ) ), $nonce . $id );
 	}
@@ -162,7 +162,7 @@ final class Redirect_Edit {
 	 */
 	private function delete(): string {
 		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- Each branch checks its nonce before it changes anything.
-		$ids   = isset( $_REQUEST['redirect'] ) ? map_deep( wp_unslash( $_REQUEST['redirect'] ), 'sanitize_text_field' ) : '';
+		$ids   = isset( $_REQUEST[ Contract::PARAM_REDIRECT ] ) ? map_deep( wp_unslash( $_REQUEST[ Contract::PARAM_REDIRECT ] ), 'sanitize_text_field' ) : '';
 		$nonce = isset( $_REQUEST['_wpnonce'] ) && is_string( $_REQUEST['_wpnonce'] ) ? sanitize_key( wp_unslash( $_REQUEST['_wpnonce'] ) ) : '';
 		// phpcs:enable WordPress.Security.NonceVerification.Recommended
 		// The table's form, with or without rows ticked, carries the bulk nonce; a row's link its own.
@@ -230,7 +230,7 @@ final class Redirect_Edit {
 		echo '<p class="submit">';
 		submit_button( __( 'Save', 'hierarchy-guard' ), 'primary', 'submit', false );
 		printf( ' <a class="button" href="%1$s">%2$s</a>', esc_url( add_query_arg( Redirects_Table::list_args(), Settings_Page::url( Settings_Page::TAB_REDIRECTS ) ) ), esc_html__( 'Cancel', 'hierarchy-guard' ) );
-		printf( ' <span id="delete-link"><a class="delete" href="%1$s" data-hierarchy-guard-confirm="%2$s">%3$s</a></span>', esc_url( self::delete_url( (string) $record['id'] ) ), esc_attr( self::confirm_one( $old ) ), esc_html__( 'Delete', 'hierarchy-guard' ) );
+		printf( ' <span id="delete-link"><a class="delete" href="%1$s"%2$s>%3$s</a></span>', esc_url( self::delete_url( (string) $record['id'] ) ), Contract::attributes( [ Contract::DATA_CONFIRM => self::confirm_one( $old ) ] ), esc_html__( 'Delete', 'hierarchy-guard' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped by Contract::attributes().
 		echo '</p>';
 		echo '</form>';
 		return true;
@@ -344,7 +344,7 @@ final class Redirect_Edit {
 	 */
 	private static function requested_id(): string {
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- The caller checks the nonce for this ID before anything changes.
-		return isset( $_REQUEST['redirect'] ) && is_string( $_REQUEST['redirect'] ) ? sanitize_text_field( wp_unslash( $_REQUEST['redirect'] ) ) : '';
+		return isset( $_REQUEST[ Contract::PARAM_REDIRECT ] ) && is_string( $_REQUEST[ Contract::PARAM_REDIRECT ] ) ? sanitize_text_field( wp_unslash( $_REQUEST[ Contract::PARAM_REDIRECT ] ) ) : '';
 	}
 
 	/**

@@ -3,10 +3,11 @@
  * changed slug or parent on a published page with subpages.
  */
 import domReady from '@wordpress/dom-ready';
+import contract from '../common/contract.json';
 import { classicConfirm } from '../common/copy';
 
 domReady( () => {
-	const box = window.document.querySelector( '.hierarchy-guard-box' );
+	const box = window.document.querySelector( `.${ contract.CLASS_BOX }` );
 	const $ = window.jQuery;
 	if ( ! box || ! $ ) {
 		return;

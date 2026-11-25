@@ -7,6 +7,8 @@ import config from '../config';
 
 describe( 'routes', () => {
 	beforeEach( () => {
+		// As the server prints them.
+		config.namespace = 'hierarchy-guard/v1';
 		config.restNonce = 'abc';
 	} );
 

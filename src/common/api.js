@@ -4,6 +4,7 @@
 import apiFetch from '@wordpress/api-fetch';
 import { addQueryArgs } from '@wordpress/url';
 import config from './config';
+import contract from './contract.json';
 
 const base = () => '/' + config.namespace;
 
@@ -108,7 +109,7 @@ export function dismissNudge() {
 		credentials: 'same-origin',
 		body: new window.URLSearchParams( {
 			action: 'dismiss-wp-pointer',
-			pointer: 'hierarchy_guard_nudge',
+			pointer: contract.POINTER_NUDGE,
 		} ),
 	} );
 }

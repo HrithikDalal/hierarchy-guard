@@ -840,9 +840,10 @@ GET /wp-json/hierarchy-guard/v1/changes/{change_id}/csv?format=redirection → s
 │       ├── Settings_Page.php        Settings › Hierarchy Guard: menu, nav tabs, Plugins row link, actions behind manage_options and nonces
 │       ├── Redirects_Table.php      WP_List_Table of recorded redirects: columns, status, search, type filter, row and bulk Delete
 │       ├── Redirect_Edit.php        Edit view: read-only old URL, one URL field, page or URL target, code, save and delete
+│       ├── Contract.php             every name the server prints and the scripts read (arguments, keys, classes, data attributes, the settings' keys), each printed through it
 │       └── Assets.php               bundles only where they act (the editor's in the Site Editor too, the tree's only in the Tree view), their settings, the list's stylesheet in the head, DataViews registration
 ├── src/
-│   ├── common/                      every sentence, REST calls, the redirects Modal
+│   ├── common/                      every sentence, REST calls, the redirects Modal; contract.json, Contract's names mirrored for the scripts, a test fails when the two differ
 │   ├── editor/                      save warning (PluginPostStatusInfo), editor notice, Hierarchy panel (PluginDocumentSettingPanel)
 │   ├── list-table/                  trash Modal, Quick Edit inline warning, breadcrumb, nudge
 │   ├── classic/                     submit confirmation

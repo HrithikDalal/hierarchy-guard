@@ -301,10 +301,11 @@ final class Redirects_Table extends WP_List_Table {
 		/* translators: %s: an old URL, such as /about/team/. */
 		$label = sprintf( __( 'Select the redirect from %s', 'hierarchy-guard' ), (string) $item['old'] );
 		return sprintf(
-			'<input id="cb-select-%1$s" type="checkbox" name="redirect[]" value="%1$s" data-hierarchy-guard-confirm-one="%3$s" /><label for="cb-select-%1$s"><span class="screen-reader-text">%2$s</span></label>',
+			'<input id="cb-select-%1$s" type="checkbox" name="%3$s[]" value="%1$s"%4$s /><label for="cb-select-%1$s"><span class="screen-reader-text">%2$s</span></label>',
 			esc_attr( (string) $item['id'] ),
 			esc_html( $label ),
-			esc_attr( Redirect_Edit::confirm_one( (string) $item['old'] ) )
+			esc_attr( Contract::PARAM_REDIRECT ),
+			Contract::attributes( [ Contract::DATA_CONFIRM_ONE => Redirect_Edit::confirm_one( (string) $item['old'] ) ] )
 		);
 	}
 
@@ -414,10 +415,10 @@ final class Redirects_Table extends WP_List_Table {
 					esc_html__( 'Edit', 'hierarchy-guard' )
 				),
 				Redirect_Edit::ACTION_DELETE => sprintf(
-					'<a href="%1$s" class="submitdelete" aria-label="%2$s" data-hierarchy-guard-confirm="%3$s">%4$s</a>',
+					'<a href="%1$s" class="submitdelete" aria-label="%2$s"%3$s>%4$s</a>',
 					esc_url( Redirect_Edit::delete_url( $id, $this->list ) ),
 					esc_attr( $delete ),
-					esc_attr( Redirect_Edit::confirm_one( $old ) ),
+					Contract::attributes( [ Contract::DATA_CONFIRM => Redirect_Edit::confirm_one( $old ) ] ),
 					esc_html__( 'Delete', 'hierarchy-guard' )
 				),
 			]

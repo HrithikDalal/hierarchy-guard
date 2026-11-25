@@ -1,8 +1,9 @@
 /**
  * What a Delete on the Redirects tab asks first. The questions come from the
- * page: a link's data-hierarchy-guard-confirm, and for a bulk Delete the
- * form's, or the one ticked row's data-hierarchy-guard-confirm-one.
+ * page: a link's question, and for a bulk Delete the form's, or the one
+ * ticked row's, each in the data attribute the contract names.
  */
+import contract from '../common/contract.json';
 
 /**
  * The question a click asks, or null: a Delete link carries it.
@@ -13,9 +14,9 @@
 export function linkQuestion( target ) {
 	const link =
 		target && target.closest
-			? target.closest( 'a[data-hierarchy-guard-confirm]' )
+			? target.closest( `a[${ contract.DATA_CONFIRM }]` )
 			: null;
-	return link ? link.getAttribute( 'data-hierarchy-guard-confirm' ) : null;
+	return link ? link.getAttribute( contract.DATA_CONFIRM ) : null;
 }
 
 /**
@@ -50,18 +51,23 @@ export function bulkQuestion( form, submitter ) {
 	if (
 		! form ||
 		! form.hasAttribute ||
-		! form.hasAttribute( 'data-hierarchy-guard-confirm' ) ||
+		! form.hasAttribute( contract.DATA_CONFIRM ) ||
 		( submitter && 'filter_action' === submitter.name )
 	) {
 		return null;
 	}
-	const checked = form.querySelectorAll( 'input[name="redirect[]"]:checked' );
-	if ( 'delete' !== chosenAction( form ) || 0 === checked.length ) {
+	const checked = form.querySelectorAll(
+		`input[name="${ contract.PARAM_REDIRECT }[]"]:checked`
+	);
+	if (
+		contract.ACTION_DELETE !== chosenAction( form ) ||
+		0 === checked.length
+	) {
 		return null;
 	}
 	return 1 === checked.length
-		? checked[ 0 ].getAttribute( 'data-hierarchy-guard-confirm-one' )
-		: form.getAttribute( 'data-hierarchy-guard-confirm' );
+		? checked[ 0 ].getAttribute( contract.DATA_CONFIRM_ONE )
+		: form.getAttribute( contract.DATA_CONFIRM );
 }
 
 /**

@@ -55,6 +55,8 @@ const team = {
 beforeAll( () => {
 	// Numbers print the same under any machine locale.
 	config.locale = 'en-US';
+	// The count cap, as the server prints it by default.
+	config.cap = 1000;
 } );
 
 describe( 'counts', () => {

@@ -207,11 +207,15 @@ final class List_Table {
 			return;
 		}
 
+		$data = [
+			Contract::DATA_ID       => (int) $post->ID,
+			Contract::DATA_CHILDREN => min( $count, $cap + 1 ),
+			Contract::DATA_STATUS   => (string) $post->post_status,
+		];
 		printf(
-			'<span class="hierarchy-guard-cell" data-id="%1$d" data-children="%2$d" data-status="%3$s">%4$s</span>',
-			(int) $post->ID,
-			(int) min( $count, $cap + 1 ),
-			esc_attr( (string) $post->post_status ),
+			'<span class="%1$s"%2$s>%3$s</span>',
+			esc_attr( Contract::CLASS_CELL ),
+			Contract::attributes( $data ), // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped by Contract::attributes().
 			[] !== $parts ? implode( '<span aria-hidden="true"> · </span>', $parts ) : '<span aria-hidden="true">—</span><span class="screen-reader-text">' . esc_html__( 'Top level, no subpages', 'hierarchy-guard' ) . '</span>' // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Every part was escaped as it was built.
 		);
 	}
@@ -276,7 +280,8 @@ final class List_Table {
 			array_unshift(
 				$parts,
 				sprintf(
-					'<a class="hierarchy-guard-toggle" href="%1$s"><span class="dashicons dashicons-arrow-%2$s-alt2" aria-hidden="true"></span><span class="screen-reader-text">%3$s</span></a>',
+					'<a class="%1$s" href="%2$s"><span class="dashicons dashicons-arrow-%3$s-alt2" aria-hidden="true"></span><span class="screen-reader-text">%4$s</span></a>',
+					esc_attr( Contract::CLASS_TOGGLE ),
 					esc_url( $href ),
 					// A closed toggle points along the line toward the title.
 					$open ? 'down' : ( is_rtl() ? 'left' : 'right' ),
@@ -289,19 +294,20 @@ final class List_Table {
 			);
 		}
 		if ( null !== $row && $row['hidden'] ) {
-			$parts[] = '<span class="hierarchy-guard-hidden">' . esc_html__( 'You can’t view these subpages.', 'hierarchy-guard' ) . '</span>';
+			$parts[] = '<span class="' . esc_attr( Contract::CLASS_HIDDEN ) . '">' . esc_html__( 'You can’t view these subpages.', 'hierarchy-guard' ) . '</span>';
 		}
 		if ( null !== $row && $row['more'] ) {
 			$parts[] = sprintf(
-				'<a class="hierarchy-guard-more" href="%1$s" data-page="%2$d" aria-label="%3$s">%4$s</a>',
+				'<a class="%1$s" href="%2$s"%3$s aria-label="%4$s">%5$s</a>',
+				esc_attr( Contract::CLASS_MORE ),
 				esc_url( Tree_View::place_url( $type, $id, $row['shown'] + 1 ) ),
-				$row['shown'] + 1,
+				Contract::attributes( [ Contract::DATA_PAGE => $row['shown'] + 1 ] ),
 				/* translators: %s: page title. */
 				esc_attr( sprintf( __( 'Show more subpages of “%s”', 'hierarchy-guard' ), $title ) ),
 				esc_html__( 'Show more', 'hierarchy-guard' )
 			);
 		} elseif ( null !== $row && $row['capped'] ) {
-			$parts[] = '<span class="hierarchy-guard-capped">' . esc_html(
+			$parts[] = '<span class="' . esc_attr( Contract::CLASS_CAPPED ) . '">' . esc_html(
 				sprintf(
 					/* translators: %s: the most subpages the tree shows, such as 1,000. */
 					_n( 'Only the %s oldest subpage is shown.', 'Only the %s oldest subpages are shown.', $cap, 'hierarchy-guard' ),
@@ -311,30 +317,27 @@ final class List_Table {
 		}
 
 		$data = [
-			'id'       => $id,
-			'children' => min( $count, $cap + 1 ),
-			'status'   => (string) $post->post_status,
-			'level'    => null !== $row ? $row['level'] : 0,
-			'parent'   => null !== $row ? $row['parent'] : (int) $post->post_parent,
-			'page'     => null !== $row ? $row['page'] : 1,
+			Contract::DATA_ID       => $id,
+			Contract::DATA_CHILDREN => min( $count, $cap + 1 ),
+			Contract::DATA_STATUS   => (string) $post->post_status,
+			Contract::DATA_LEVEL    => null !== $row ? $row['level'] : 0,
+			Contract::DATA_PARENT   => null !== $row ? $row['parent'] : (int) $post->post_parent,
+			Contract::DATA_PAGE     => null !== $row ? $row['page'] : 1,
 		];
 		if ( null !== $row && null !== $row['position'] ) {
-			$data['position'] = $row['position'];
+			$data[ Contract::DATA_POSITION ] = $row['position'];
 		}
 		if ( null !== $row && null !== $row['setsize'] ) {
-			$data['setsize'] = $row['setsize'];
+			$data[ Contract::DATA_SETSIZE ] = $row['setsize'];
 		}
 		if ( $open ) {
-			$data['open'] = $row['shown'];
-		}
-		$attributes = '';
-		foreach ( $data as $key => $value ) {
-			$attributes .= sprintf( ' data-%1$s="%2$s"', esc_attr( $key ), esc_attr( (string) $value ) );
+			$data[ Contract::DATA_OPEN ] = $row['shown'];
 		}
 
 		printf(
-			'<span class="hierarchy-guard-cell"%1$s>%2$s</span>',
-			$attributes, // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Every attribute was escaped as it was built.
+			'<span class="%1$s"%2$s>%3$s</span>',
+			esc_attr( Contract::CLASS_CELL ),
+			Contract::attributes( $data ), // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped by Contract::attributes().
 			[] !== $parts ? implode( '<span aria-hidden="true"> · </span>', $parts ) : '<span aria-hidden="true">—</span><span class="screen-reader-text">' . esc_html__( 'No subpages', 'hierarchy-guard' ) . '</span>' // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Every part was escaped as it was built.
 		);
 	}
@@ -381,7 +384,7 @@ final class List_Table {
 			return $actions;
 		}
 
-		$actions['hierarchy_guard_subpages'] = sprintf(
+		$actions[ Contract::ACTION_SUBPAGES ] = sprintf(
 			'<a href="%1$s" aria-label="%2$s">%3$s</a>',
 			esc_url( self::filter_url( (string) $post->post_type, (int) $post->ID ) ),
 			/* translators: %s: page title. */
@@ -450,7 +453,7 @@ final class List_Table {
 		$clear = remove_query_arg( [ self::QUERY_VAR, 'paged' ] );
 
 		printf( '<input type="hidden" name="%1$s" value="%2$d">', esc_attr( self::QUERY_VAR ), (int) $root );
-		echo '<span class="hierarchy-guard-under">';
+		echo '<span class="' . esc_attr( Contract::CLASS_UNDER ) . '">';
 		$trail = implode( '<span aria-hidden="true"> › </span>', $crumbs );
 		if ( $walk['capped'] ) {
 			printf(

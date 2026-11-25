@@ -5,7 +5,7 @@
  */
 import { fetchHierarchy } from '../common/api';
 import config from '../common/config';
-import { PER_PAGE } from './rows';
+import contract from '../common/contract.json';
 import { createTree } from './tree';
 
 /**
@@ -16,7 +16,7 @@ import { createTree } from './tree';
  * @return {Promise<Object>} The page's subpages.
  */
 const fetchChildren = ( id, page ) =>
-	fetchHierarchy( id, page, PER_PAGE, true );
+	fetchHierarchy( id, page, contract.TREE_PER_PAGE, true );
 
 /**
  * Sets up the Tree view, if the screen is one.
@@ -30,7 +30,7 @@ export default function bindTree(
 	loadKin = fetchChildren
 ) {
 	// A search in the Tree view: "Back to the tree" goes beside core's "Search results for".
-	const back = doc.querySelector( '.hierarchy-guard-back' );
+	const back = doc.querySelector( `.${ contract.CLASS_BACK }` );
 	const subtitle = doc.querySelector( '.wrap .subtitle' );
 	if ( back && subtitle ) {
 		const separator = doc.createElement( 'span' );
@@ -40,7 +40,7 @@ export default function bindTree(
 		back.remove();
 	}
 
-	const data = doc.querySelector( '.hierarchy-guard-tree' );
+	const data = doc.querySelector( `.${ contract.CLASS_TREE }` );
 	const body = doc.getElementById( 'the-list' );
 	if ( ! data || ! body ) {
 		return null;
@@ -55,11 +55,11 @@ export default function bindTree(
 		return null;
 	}
 
-	const collapse = doc.querySelector( 'a.hierarchy-guard-collapse' );
+	const collapse = doc.querySelector( `a.${ contract.CLASS_COLLAPSE }` );
 	if ( collapse ) {
 		const button = doc.createElement( 'button' );
 		button.type = 'button';
-		button.className = 'button-link hierarchy-guard-collapse';
+		button.className = `button-link ${ contract.CLASS_COLLAPSE }`;
 		button.textContent = collapse.textContent;
 		button.addEventListener( 'click', () => tree.collapseAll() );
 		collapse.replaceWith( button );

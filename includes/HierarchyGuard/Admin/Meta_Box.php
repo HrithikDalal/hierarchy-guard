@@ -79,13 +79,13 @@ final class Meta_Box {
 		$data        = $this->overview->describe( $post );
 		$descendants = (int) $data['descendants']['count'];
 
-		printf(
-			'<div class="hierarchy-guard-box" data-descendants="%1$d" data-capped="%2$d" data-status="%3$s" data-serving="%4$d">',
-			(int) $descendants,
-			$data['descendants']['capped'] ? 1 : 0,
-			esc_attr( (string) $data['status'] ),
-			$data['redirects']['serving'] ? 1 : 0
-		);
+		$facts = [
+			Contract::DATA_DESCENDANTS => $descendants,
+			Contract::DATA_CAPPED      => $data['descendants']['capped'] ? 1 : 0,
+			Contract::DATA_STATUS      => (string) $data['status'],
+			Contract::DATA_SERVING     => $data['redirects']['serving'] ? 1 : 0,
+		];
+		printf( '<div class="%1$s"%2$s>', esc_attr( Contract::CLASS_BOX ), Contract::attributes( $facts ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped by Contract::attributes().
 
 		// Headings in the look of core's Page Attributes labels, at the level under the box's own title.
 		echo '<p class="post-attributes-label-wrapper" role="heading" aria-level="3"><span class="post-attributes-label">' . esc_html__( 'Parent pages', 'hierarchy-guard' ) . '</span></p><p>';

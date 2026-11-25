@@ -14,7 +14,8 @@ import {
 	treeToggleLabel,
 	viewSubpagesLabel,
 } from '../common/copy';
-import { PER_PAGE, childRow, statusRow } from './rows';
+import contract from '../common/contract.json';
+import { childRow, statusRow } from './rows';
 
 const OPEN = 'dashicons-arrow-down-alt2';
 const RIGHT = 'dashicons-arrow-right-alt2';
@@ -160,7 +161,7 @@ export function createTree( { body, data, cap, fetchChildren } ) {
 
 	const setOpen = ( row, open ) => {
 		row.setAttribute( 'aria-expanded', open ? 'true' : 'false' );
-		const button = row.querySelector( 'button.hierarchy-guard-toggle' );
+		const button = row.querySelector( `button.${ contract.CLASS_TOGGLE }` );
 		if ( button ) {
 			button.setAttribute(
 				'aria-label',
@@ -186,7 +187,7 @@ export function createTree( { body, data, cap, fetchChildren } ) {
 		}
 		const button = doc.createElement( 'button' );
 		button.type = 'button';
-		button.className = 'button-link hierarchy-guard-toggle';
+		button.className = `button-link ${ contract.CLASS_TOGGLE }`;
 		button.dataset.title = title;
 		const icon = doc.createElement( 'span' );
 		icon.className = 'dashicons';
@@ -246,7 +247,7 @@ export function createTree( { body, data, cap, fetchChildren } ) {
 	const noticeOf = ( row ) =>
 		descendantsOf( row ).find(
 			( other ) =>
-				other.classList.contains( 'hierarchy-guard-hidden' ) &&
+				other.classList.contains( contract.CLASS_HIDDEN ) &&
 				other.dataset.parent === String( idOf( row ) )
 		);
 
@@ -264,7 +265,7 @@ export function createTree( { body, data, cap, fetchChildren } ) {
 			return said;
 		}
 		const status = addStatus( row );
-		status.row.classList.add( 'hierarchy-guard-hidden' );
+		status.row.classList.add( contract.CLASS_HIDDEN );
 		status.cell.textContent = __(
 			'You can’t view these subpages.',
 			'hierarchy-guard'
@@ -285,7 +286,7 @@ export function createTree( { body, data, cap, fetchChildren } ) {
 	const addMore = ( row, next, total, capped, hasMore ) => {
 		if ( hasMore ) {
 			const status = addStatus( row );
-			status.row.classList.add( 'hierarchy-guard-more' );
+			status.row.classList.add( contract.CLASS_MORE );
 			const button = doc.createElement( 'button' );
 			button.type = 'button';
 			button.className = 'button-link';
@@ -308,7 +309,7 @@ export function createTree( { body, data, cap, fetchChildren } ) {
 			status.cell.appendChild( line );
 		} else if ( capped ) {
 			const { row: end, cell } = addStatus( row );
-			end.classList.add( 'hierarchy-guard-capped' );
+			end.classList.add( contract.CLASS_CAPPED );
 			cell.textContent = treeCappedSentence( cap );
 		}
 	};
@@ -333,7 +334,7 @@ export function createTree( { body, data, cap, fetchChildren } ) {
 			( doc.activeElement === doc.body && started === doc.body );
 		const here = atStatus || row.contains( doc.activeElement );
 		status.row.removeAttribute( 'aria-busy' );
-		status.row.classList.remove( 'hierarchy-guard-more' );
+		status.row.classList.remove( contract.CLASS_MORE );
 		status.row.classList.add( 'hierarchy-guard-failed' );
 		status.cell.textContent = __(
 			'The subpages couldn’t be loaded.',
@@ -365,7 +366,7 @@ export function createTree( { body, data, cap, fetchChildren } ) {
 		} else if ( here ) {
 			setTabStop( row );
 			(
-				row.querySelector( 'button.hierarchy-guard-toggle' ) || row
+				row.querySelector( `button.${ contract.CLASS_TOGGLE }` ) || row
 			).focus();
 		}
 	};
@@ -376,7 +377,7 @@ export function createTree( { body, data, cap, fetchChildren } ) {
 	 * @param {HTMLTableRowElement} row Row.
 	 */
 	const place = ( row ) => {
-		const cell = row.querySelector( '.hierarchy-guard-cell' );
+		const cell = row.querySelector( `.${ contract.CLASS_CELL }` );
 		if ( ! cell ) {
 			return;
 		}
@@ -414,12 +415,14 @@ export function createTree( { body, data, cap, fetchChildren } ) {
 	 * @param {boolean}             capped Whether more than the cap exist.
 	 */
 	const recount = ( row, total, capped ) => {
-		const cell = row.querySelector( '.hierarchy-guard-cell' );
+		const cell = row.querySelector( `.${ contract.CLASS_CELL }` );
 		if ( ! cell ) {
 			return;
 		}
 		cell.dataset.children = String( capped ? total + 1 : total );
-		const count = cell.querySelector( 'a[href*="hierarchy_guard_under"]' );
+		const count = cell.querySelector(
+			`a[href*="${ contract.PARAM_UNDER }"]`
+		);
 		if ( count ) {
 			count.textContent = subpagesLabel( total, capped );
 			count.setAttribute(
@@ -439,16 +442,16 @@ export function createTree( { body, data, cap, fetchChildren } ) {
 	 * @param {boolean}             hadStop  Whether a row removed under it was the one Tab reached.
 	 */
 	const showEmpty = ( row, hadFocus, hadStop ) => {
-		const button = row.querySelector( 'button.hierarchy-guard-toggle' );
+		const button = row.querySelector( `button.${ contract.CLASS_TOGGLE }` );
 		const lost = hadFocus || ( !! button && button === doc.activeElement );
 		if ( button ) {
 			button.remove();
 		}
 		row.removeAttribute( 'aria-expanded' );
-		const cell = row.querySelector( '.hierarchy-guard-cell' );
+		const cell = row.querySelector( `.${ contract.CLASS_CELL }` );
 		// "View subpages" would lead to an empty subtree; core leaves no separator after the last action.
 		const subpages = row.querySelector(
-			'.row-actions .hierarchy_guard_subpages'
+			`.row-actions .${ contract.ACTION_SUBPAGES }`
 		);
 		if ( subpages ) {
 			const before = subpages.previousElementSibling;
@@ -507,7 +510,8 @@ export function createTree( { body, data, cap, fetchChildren } ) {
 		}
 		recount( row, total, result.children_capped );
 		// None left past the rows shown: subpages were deleted since, and the list just ends.
-		const noneLeft = ! children.length && total <= ( page - 1 ) * PER_PAGE;
+		const noneLeft =
+			! children.length && total <= ( page - 1 ) * contract.TREE_PER_PAGE;
 		const listed = new Set(
 			descendantsOf( row ).map( ( other ) => other.id )
 		);
@@ -717,9 +721,9 @@ export function createTree( { body, data, cap, fetchChildren } ) {
 	body.closest( 'table' ).setAttribute( 'role', 'treegrid' );
 
 	rows().forEach( ( row ) => {
-		const cell = row.querySelector( '.hierarchy-guard-cell' );
+		const cell = row.querySelector( `.${ contract.CLASS_CELL }` );
 		const toggleLink =
-			cell && cell.querySelector( 'a.hierarchy-guard-toggle' );
+			cell && cell.querySelector( `a.${ contract.CLASS_TOGGLE }` );
 		if ( toggleLink ) {
 			const separator = toggleLink.nextElementSibling;
 			if ( separator && separator.matches( '[aria-hidden="true"]' ) ) {
@@ -747,14 +751,14 @@ export function createTree( { body, data, cap, fetchChildren } ) {
 	rows()
 		.filter( ( row ) => 'true' === row.getAttribute( 'aria-expanded' ) )
 		.forEach( ( row ) => {
-			const cell = row.querySelector( '.hierarchy-guard-cell' );
-			const hidden = cell.querySelector( '.hierarchy-guard-hidden' );
+			const cell = row.querySelector( `.${ contract.CLASS_CELL }` );
+			const hidden = cell.querySelector( `.${ contract.CLASS_HIDDEN }` );
 			if ( hidden ) {
 				takeOut( hidden );
 				addHidden( row );
 			}
 			const more = cell.querySelector(
-				'a.hierarchy-guard-more, .hierarchy-guard-capped'
+				`a.${ contract.CLASS_MORE }, .${ contract.CLASS_CAPPED }`
 			);
 			if ( ! more ) {
 				return;
@@ -796,7 +800,7 @@ export function createTree( { body, data, cap, fetchChildren } ) {
 			! row ||
 			row.parentNode !== body ||
 			( event.target !== row &&
-				! event.target.classList.contains( 'hierarchy-guard-toggle' ) &&
+				! event.target.classList.contains( contract.CLASS_TOGGLE ) &&
 				! event.target.closest( '.hierarchy-guard-status' ) )
 		) {
 			return;

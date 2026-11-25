@@ -252,25 +252,26 @@ final class Assets {
 	}
 
 	/**
-	 * What every bundle needs to know about the site.
+	 * What every bundle needs to know about the site, keyed by the
+	 * Contract's CONFIG_ names.
 	 *
 	 * @return array<string,mixed>
 	 */
 	public function config(): array {
 		$provider = $this->providers->detect();
 		return [
-			'namespace'   => Hierarchy_Controller::NAMESPACE,
-			'serving'     => Settings::serve_redirects(),
-			'provider'    => Providers::described( $provider ),
-			'settingsUrl' => current_user_can( 'manage_options' ) ? Settings_Page::redirects_url() : '',
-			'policyUrl'   => current_user_can( 'manage_options' ) ? Settings_Page::policy_url() : '',
-			'policy'      => Settings::trash_policy(),
-			'policies'    => Settings::POLICIES,
-			'postTypes'   => Post_Types::supported(),
-			'cap'         => Subtree::count_cap(),
-			'locale'      => str_replace( '_', '-', get_user_locale() ),
-			'restNonce'   => wp_create_nonce( 'wp_rest' ),
-			'restUrl'     => esc_url_raw( rest_url() ),
+			Contract::CONFIG_NAMESPACE    => Hierarchy_Controller::NAMESPACE,
+			Contract::CONFIG_SERVING      => Settings::serve_redirects(),
+			Contract::CONFIG_PROVIDER     => Providers::described( $provider ),
+			Contract::CONFIG_SETTINGS_URL => current_user_can( 'manage_options' ) ? Settings_Page::redirects_url() : '',
+			Contract::CONFIG_POLICY_URL   => current_user_can( 'manage_options' ) ? Settings_Page::policy_url() : '',
+			Contract::CONFIG_POLICY       => Settings::trash_policy(),
+			Contract::CONFIG_POLICIES     => Settings::POLICIES,
+			Contract::CONFIG_POST_TYPES   => Post_Types::supported(),
+			Contract::CONFIG_CAP          => Subtree::count_cap(),
+			Contract::CONFIG_LOCALE       => str_replace( '_', '-', get_user_locale() ),
+			Contract::CONFIG_REST_NONCE   => wp_create_nonce( 'wp_rest' ),
+			Contract::CONFIG_REST_URL     => esc_url_raw( rest_url() ),
 		];
 	}
 }

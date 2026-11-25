@@ -11,10 +11,9 @@ import bindBulkEdit from './bulk-edit';
 import bindQuickEdit from './quick-edit';
 import TrashDialog, { MAX_PREVIEW } from './trash-dialog';
 import { rowTitle } from './trash-choice';
+import contract from '../common/contract.json';
 import '../common/modal.scss';
 import './list-table.scss';
-
-const POLICY_PARAM = 'hierarchy_guard_policy';
 
 /**
  * A row's live child count, from the Hierarchy column's cell.
@@ -24,7 +23,7 @@ const POLICY_PARAM = 'hierarchy_guard_policy';
  */
 function childCount( id ) {
 	const cell = window.document.querySelector(
-		`#post-${ id } .hierarchy-guard-cell`
+		`#post-${ id } .${ contract.CLASS_CELL }`
 	);
 	return cell ? Number( cell.dataset.children || 0 ) : 0;
 }
@@ -35,12 +34,12 @@ function childCount( id ) {
  */
 function arrangeHeader() {
 	const end = window.document.querySelector( '.wp-header-end' );
-	const under = window.document.querySelector( '.hierarchy-guard-under' );
+	const under = window.document.querySelector( `.${ contract.CLASS_UNDER }` );
 	if ( under && end ) {
 		under.classList.add( 'subtitle' );
 		end.parentNode.insertBefore( under, end );
 	}
-	const urls = window.document.querySelector( '.hierarchy-guard-urls' );
+	const urls = window.document.querySelector( `.${ contract.CLASS_URLS }` );
 	const message = window.document.getElementById( 'message' );
 	if ( urls && message ) {
 		message.after( urls );
@@ -74,7 +73,7 @@ function bindRowTrash() {
 				onConfirm={ ( policy ) => {
 					const url = new window.URL( link.href );
 					if ( policy ) {
-						url.searchParams.set( POLICY_PARAM, policy );
+						url.searchParams.set( contract.PARAM_POLICY, policy );
 					}
 					window.location.href = url.toString();
 				} }
@@ -130,7 +129,7 @@ function bindBulkTrash() {
 					if ( policy ) {
 						const input = window.document.createElement( 'input' );
 						input.type = 'hidden';
-						input.name = POLICY_PARAM;
+						input.name = contract.PARAM_POLICY;
 						input.value = policy;
 						form.appendChild( input );
 					}
@@ -146,11 +145,11 @@ function bindBulkTrash() {
  */
 function bindViewRedirects() {
 	window.document
-		.querySelectorAll( 'a.hierarchy-guard-view-redirects' )
+		.querySelectorAll( `a.${ contract.CLASS_VIEW_REDIRECTS }` )
 		.forEach( ( link ) => {
 			const button = window.document.createElement( 'button' );
 			button.type = 'button';
-			button.className = 'button-link hierarchy-guard-view-redirects';
+			button.className = `button-link ${ contract.CLASS_VIEW_REDIRECTS }`;
 			button.setAttribute( 'aria-haspopup', 'dialog' );
 			button.textContent = link.dataset.label || link.textContent;
 			const source = { change: link.dataset.change };
@@ -169,7 +168,7 @@ function bindViewRedirects() {
 function bindNudge() {
 	window.document.addEventListener( 'click', ( event ) => {
 		if (
-			event.target.closest( '.hierarchy-guard-nudge .notice-dismiss' )
+			event.target.closest( `.${ contract.CLASS_NUDGE } .notice-dismiss` )
 		) {
 			dismissNudge().catch( () => {} );
 		}

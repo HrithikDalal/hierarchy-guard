@@ -10,8 +10,7 @@ import {
 	treeRowLabels,
 	viewSubpagesLabel,
 } from '../common/copy';
-
-export const PER_PAGE = 50;
+import contract from '../common/contract.json';
 
 /**
  * An element with a class and text.
@@ -84,8 +83,8 @@ export function placeUrl( place, parent, page = 1 ) {
 		return place;
 	}
 	return addQueryArgs( place, {
-		hierarchy_guard_open: parent,
-		...( page > 1 ? { hierarchy_guard_children_page: page } : {} ),
+		[ contract.PARAM_OPEN ]: parent,
+		...( page > 1 ? { [ contract.PARAM_CHILDREN_PAGE ]: page } : {} ),
 	} );
 }
 
@@ -101,7 +100,7 @@ export function placeUrl( place, parent, page = 1 ) {
 function subtreeUrl( place, type, id ) {
 	return addQueryArgs( place.split( '?' )[ 0 ] || 'edit.php', {
 		post_type: type,
-		hierarchy_guard_under: id,
+		[ contract.PARAM_UNDER ]: id,
 	} );
 }
 
@@ -236,7 +235,7 @@ function titleContent( doc, child, context, labels ) {
 	}
 	if ( child.children_count > 0 ) {
 		actions.push( [
-			'hierarchy_guard_subpages',
+			contract.ACTION_SUBPAGES,
 			link(
 				doc,
 				subtreeUrl( context.place, context.type, child.id ),
@@ -269,25 +268,25 @@ function titleContent( doc, child, context, labels ) {
  * @return {HTMLElement} Cell content.
  */
 function hierarchyContent( doc, child, context, labels ) {
-	const cell = el( doc, 'span', 'hierarchy-guard-cell' );
+	const cell = el( doc, 'span', contract.CLASS_CELL );
 	const count = child.children_count;
 	const data = {
-		id: child.id,
-		children: child.children_capped ? count + 1 : count,
-		status: child.status,
-		level: context.level,
-		parent: context.parent,
-		page: context.page,
+		[ contract.DATA_ID ]: child.id,
+		[ contract.DATA_CHILDREN ]: child.children_capped ? count + 1 : count,
+		[ contract.DATA_STATUS ]: child.status,
+		[ contract.DATA_LEVEL ]: context.level,
+		[ contract.DATA_PARENT ]: context.parent,
+		[ contract.DATA_PAGE ]: context.page,
 	};
 	// A place left out or null is not printed, as the server leaves it off.
 	if ( undefined !== context.position && null !== context.position ) {
-		data.position = context.position;
+		data[ contract.DATA_POSITION ] = context.position;
 	}
 	if ( undefined !== context.setsize && null !== context.setsize ) {
-		data.setsize = context.setsize;
+		data[ contract.DATA_SETSIZE ] = context.setsize;
 	}
-	Object.entries( data ).forEach( ( [ key, value ] ) => {
-		cell.dataset[ key ] = String( value );
+	Object.entries( data ).forEach( ( [ name, value ] ) => {
+		cell.setAttribute( name, String( value ) );
 	} );
 	if ( count > 0 ) {
 		cell.appendChild(
@@ -322,7 +321,7 @@ function hierarchyContent( doc, child, context, labels ) {
 function fill( doc, cell, column, child, context, labels ) {
 	if ( 'title' === column ) {
 		cell.appendChild( titleContent( doc, child, context, labels ) );
-	} else if ( 'hierarchy_guard' === column ) {
+	} else if ( contract.COLUMN_HIERARCHY === column ) {
 		cell.appendChild( hierarchyContent( doc, child, context, labels ) );
 	} else if ( 'author' === column ) {
 		if ( child.author ) {
