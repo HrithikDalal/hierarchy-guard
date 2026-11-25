@@ -103,6 +103,9 @@ describe( 'the Bulk Edit warning', () => {
 		expect(
 			box().parentNode.classList.contains( 'inline-edit-save' )
 		).toBe( true );
+		expect( box().className ).toBe(
+			'notice notice-warning notice-alt inline hierarchy-guard-bulk-edit'
+		);
 	} );
 
 	it( 'says nothing while the parent is left unchanged, or no selected page has subpages', () => {
