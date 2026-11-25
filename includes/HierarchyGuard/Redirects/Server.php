@@ -254,6 +254,16 @@ final class Server {
 	}
 
 	/**
+	 * Whether a redirect status is temporary: 302 or 307.
+	 *
+	 * @param int $status A status from status_for().
+	 * @return bool
+	 */
+	public static function is_temporary( int $status ): bool {
+		return in_array( $status, [ Overrides::CODE_302, 307 ], true );
+	}
+
+	/**
 	 * Whether the server serves a post type's old URLs: built-in redirects
 	 * are on, permalinks aren't Plain, and the type is viewable. Every
 	 * warning before a save and every notice after one reads this.

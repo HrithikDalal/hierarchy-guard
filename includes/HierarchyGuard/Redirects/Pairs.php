@@ -350,18 +350,31 @@ final class Pairs {
 				];
 			}
 		}
-		return array_values(
-			array_map(
-				static function ( array $pair ) use ( $temporary, $chosen ): array {
-					$code = $chosen[ $pair['old'] ]['code'] ?? Overrides::CODE_AUTOMATIC;
-					return $pair + [
-						'temporary' => Overrides::CODE_AUTOMATIC !== $code ? Overrides::CODE_302 === $code : isset( $temporary[ $pair['old'] ] ),
-						'url'       => $chosen[ $pair['old'] ]['url'] ?? '',
-					];
-				},
-				array_diff_key( $pairs, $dropped )
-			)
-		);
+		$kept = array_diff_key( $pairs, $dropped );
+		_prime_post_caches( array_column( $kept, 'id' ), false, false );
+		return array_values( array_map( static fn( array $pair ): array => $pair + self::served_as( $pair, $post_type, $chosen[ $pair['old'] ] ?? [], isset( $temporary[ $pair['old'] ] ) ), $kept ) );
+	}
+
+	/**
+	 * How the server sends a pair: the URL target its record sets, if any,
+	 * and whether the status Server::status_for() gives it, through the
+	 * status filter, is temporary. The URL filter is not applied: it needs
+	 * the request it is sent for.
+	 *
+	 * @param array{old:string,id:int}  $pair      Pair.
+	 * @param string                    $post_type Post type name.
+	 * @param array{code?:int,url?:string} $chosen    What its record chose: a code, a URL target.
+	 * @param bool                      $temporary Whether a restore could still undo the move it follows.
+	 * @return array{temporary:bool,url:string}
+	 */
+	private static function served_as( array $pair, string $post_type, array $chosen, bool $temporary ): array {
+		$url    = (string) ( $chosen['url'] ?? '' );
+		$post   = '' === $url ? get_post( $pair['id'] ) : null;
+		$status = Server::status_for( (int) ( $chosen['code'] ?? Overrides::CODE_AUTOMATIC ), $temporary, $post instanceof WP_Post ? $post : null, Server::request_path( Paths::url( $post_type, $pair['old'] ) ) );
+		return [
+			'temporary' => Server::is_temporary( $status ),
+			'url'       => $url,
+		];
 	}
 
 	/**
