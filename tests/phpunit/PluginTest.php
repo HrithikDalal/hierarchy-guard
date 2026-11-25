@@ -248,11 +248,11 @@ final class PluginTest extends WP_UnitTestCase {
 
 		$this->assertSame(
 			[
-				'Overrides::CODE_301 301'                => 1,
-				'Overrides::CODE_302 302'                => 1,
+				'Overrides::CODE_301 301' => 1,
+				'Overrides::CODE_302 302' => 1,
 				// The statuses the server takes from its status filter, and the one it falls back to.
-				'Server::target_for_current_request 301' => 2,
-				'Server::target_for_current_request 302' => 1,
+				'Server::status_for 301'  => 2,
+				'Server::status_for 302'  => 1,
 			],
 			$found,
 			'Overrides names the codes; the Edit view, the Code column, the resolver, the pairs, the CSV and the server read its constants.'
@@ -487,6 +487,7 @@ final class PluginTest extends WP_UnitTestCase {
 			[ Change_Log::class, 'ACTION_', false ],
 			[ Change_Log::class, 'ORIGIN_', false ],
 			[ Records::class, 'STATUS_', false ],
+			[ Server::class, 'REFUSAL_', false ],
 			[ Pairs::class, 'REASON_', false ],
 			[ Tree_View::class, 'MODE_', false ],
 			[ Settings_Page::class, 'TAB_', false ],

@@ -14,7 +14,6 @@ use HierarchyGuard\Paths;
 use HierarchyGuard\Post_Types;
 use HierarchyGuard\Recent_Records;
 use HierarchyGuard\Root_List;
-use HierarchyGuard\Settings;
 use HierarchyGuard\Subtree;
 use WP_Error;
 use WP_Post;
@@ -39,11 +38,15 @@ final class Records {
 	public const STATUS_ACTIVE      = 'active';
 	public const STATUS_IN_USE      = 'in_use';
 	public const STATUS_UNPUBLISHED = 'unpublished';
-	public const STATUS_TOO_DEEP    = 'too_deep';
-	public const STATUS_LOOP        = 'loop';
-	public const STATUS_CHAINED     = 'chained';
-	public const STATUS_OFF         = 'off';
-	public const STATUS_PLAIN       = 'plain';
+
+	/**
+	 * What the server refuses, as Server::refusal() names it.
+	 */
+	public const STATUS_TOO_DEEP = Server::REFUSAL_TOO_DEEP;
+	public const STATUS_LOOP     = Server::REFUSAL_LOOP;
+	public const STATUS_CHAINED  = Server::REFUSAL_CHAINED;
+	public const STATUS_OFF      = Server::REFUSAL_OFF;
+	public const STATUS_PLAIN    = Server::REFUSAL_PLAIN;
 
 	/**
 	 * Every status a row can have. Redirects_Table::status_label() words
@@ -108,31 +111,7 @@ final class Records {
 	 * @return string
 	 */
 	public static function old_url( string $post_type, string $path ): string {
-		$url = Paths::url( $post_type, $path );
-		if ( '' !== $url ) {
-			return rawurldecode( Paths::relative( $url ) );
-		}
-		$prefix = self::prefix( $post_type );
-		return rawurldecode( '/' . ( '' !== $prefix ? $prefix . '/' : '' ) . $path . '/' );
-	}
-
-	/**
-	 * The rewrite prefix a type's old URLs are read with: the server's, or
-	 * under plain permalinks, where the type has no permastruct, its
-	 * rewrite slug, so a row reads and is found as it would with pretty
-	 * permalinks.
-	 *
-	 * @param string $post_type Post type name.
-	 * @return string
-	 */
-	private static function prefix( string $post_type ): string {
-		$prefix = Server::prefix( $post_type );
-		if ( '' !== $prefix || 'page' === $post_type || '' !== (string) get_option( 'permalink_structure' ) ) {
-			return $prefix;
-		}
-		$object  = get_post_type_object( $post_type );
-		$rewrite = null !== $object && is_array( $object->rewrite ) ? $object->rewrite : [];
-		return Paths::normalize( (string) ( $rewrite['slug'] ?? '' ) );
+		return rawurldecode( Paths::relative( Server::old_url( $post_type, $path ) ) );
 	}
 
 	/**
@@ -231,14 +210,10 @@ final class Records {
 	 * - unpublished: the page the record points to is not published, or its
 	 *   holder is in the Trash, which the resolver passes over. A row whose
 	 *   own holder is in the Trash reads so before anything else;
-	 * - too deep, loop, chained: the server can't send it, whether built-in
-	 *   redirects are on or off: a path deeper than its segment cap, which it
-	 *   refuses before it looks, counting for a top-level root-list entry the
-	 *   segment of the URLs under it; a URL target at the old URL itself; or
-	 *   a URL target that is another old URL this plugin redirects, which the
-	 *   server never sends (Server::redirected());
-	 * - off: built-in redirects are off;
-	 * - plain: the site has plain permalinks, under which nothing is served;
+	 * - what the server refuses, Server::refusal(): too deep, loop and
+	 *   chained whether built-in redirects are on or off and whatever the
+	 *   permalinks, counting for a top-level root-list entry the segment of
+	 *   the URLs under it; then off; then plain;
 	 * - active: otherwise.
 	 *
 	 * The checks run for these rows only, one page at most: one lookup of
@@ -248,35 +223,29 @@ final class Records {
 	 * @return array<string,string> One of the STATUS_ constants by row ID.
 	 */
 	public function statuses( array $rows ): array {
-		$resolver = new Resolver( $this->ledger );
 		Batch_Resolver::prime_with_ancestors( array_values( array_filter( array_column( $rows, 'holder' ) ) ) );
-		$serving = Settings::serve_redirects();
-		$plain   = '' === (string) get_option( 'permalink_structure' );
 
 		$out = [];
 		foreach ( $rows as $row ) {
-			$out[ $row['id'] ] = $this->status_of( $row, $resolver, $serving, $plain );
+			$out[ $row['id'] ] = self::status_of( $row );
 		}
 		return $out;
 	}
 
 	/**
-	 * One row's status: the first check of statuses() that applies, from
-	 * three groups of reasons in order: what the page's state says, what the
-	 * server refuses, then the built-in redirects and permalinks switches.
+	 * One row's status: the first check of statuses() that applies, what the
+	 * page's state says, then what the server refuses.
 	 *
 	 * @param array{id:string,holder:int,post_type:string,path:string,old:string,target:array{url:string,code:int}|null} $row Row.
-	 * @param Resolver $resolver Resolver, shared by the page of rows.
-	 * @param bool     $serving  Whether built-in redirects are on.
-	 * @param bool     $plain    Whether the site has plain permalinks.
 	 * @return string One of the STATUS_ constants.
 	 */
-	private function status_of( array $row, Resolver $resolver, bool $serving, bool $plain ): string {
+	private static function status_of( array $row ): string {
 		$holder = $row['holder'] > 0 ? get_post( $row['holder'] ) : null;
 		$url    = null !== $row['target'] ? $row['target']['url'] : '';
 		return self::page_reason( $row, $holder, $url )
-			?? self::refusal( $row, $url, $resolver )
-			?? self::switch_reason( $serving, $plain );
+			// A top-level root-list entry serves only the URLs one segment under it.
+			?? Server::refusal( $row['post_type'], $row['path'], $url, self::is_top_level( $row ) ? 1 : 0 )
+			?? self::STATUS_ACTIVE;
 	}
 
 	/**
@@ -304,61 +273,6 @@ final class Records {
 	}
 
 	/**
-	 * Why the server refuses a row, whether built-in redirects are on or
-	 * off: too many levels, a URL target at its own old URL, or one that is
-	 * another redirected URL.
-	 *
-	 * @param array{holder:int,post_type:string,path:string} $row      Row.
-	 * @param string                                         $url      The URL target, or ''.
-	 * @param Resolver                                       $resolver Resolver, shared by the page of rows.
-	 * @return string|null A STATUS_ constant, or null when the server would send it.
-	 */
-	private static function refusal( array $row, string $url, Resolver $resolver ): ?string {
-		// A top-level root-list entry serves only the URLs one segment under it.
-		if ( self::too_deep( $row['post_type'], $row['path'], self::is_top_level( $row ) ? 1 : 0 ) ) {
-			return self::STATUS_TOO_DEEP;
-		}
-		if ( self::loops( $row['post_type'], $row['path'], $url ) ) {
-			return self::STATUS_LOOP;
-		}
-		if ( '' !== $url && Server::is_here( $url ) && Server::redirected( $resolver, $url ) ) {
-			return self::STATUS_CHAINED;
-		}
-		return null;
-	}
-
-	/**
-	 * A row's status by the switches alone: built-in redirects off, then
-	 * plain permalinks, else active.
-	 *
-	 * @param bool $serving Whether built-in redirects are on.
-	 * @param bool $plain   Whether the site has plain permalinks.
-	 * @return string One of the STATUS_ constants.
-	 */
-	private static function switch_reason( bool $serving, bool $plain ): string {
-		if ( ! $serving ) {
-			return self::STATUS_OFF;
-		}
-		return $plain ? self::STATUS_PLAIN : self::STATUS_ACTIVE;
-	}
-
-	/**
-	 * Whether the server refuses a URL target as a loop: on this host, at
-	 * the old URL's own path, as Server::target_for_current_request() compares them.
-	 *
-	 * @param string $post_type Post type name.
-	 * @param string $path      Normalized old path.
-	 * @param string $url       The URL target.
-	 * @return bool
-	 */
-	private static function loops( string $post_type, string $path, string $url ): bool {
-		if ( '' === $url || ! Server::is_here( $url ) ) {
-			return false;
-		}
-		return Server::same_path( $url, self::full_old_url( $post_type, $path ) );
-	}
-
-	/**
 	 * A record's old URL in full, with the home URL's own scheme whatever
 	 * the request's; under plain permalinks, the URL the old path has with
 	 * pretty ones.
@@ -368,23 +282,7 @@ final class Records {
 	 * @return string
 	 */
 	private static function full_old_url( string $post_type, string $path ): string {
-		$old = Paths::url( $post_type, $path );
-		return Paths::home_absolute( '' !== $old ? Paths::relative( $old ) : self::old_url( $post_type, $path ) );
-	}
-
-	/**
-	 * Whether an old path is deeper than the server looks: its segments and
-	 * its type's rewrite prefix's, and any it serves only under it, past
-	 * Server::max_segments().
-	 *
-	 * @param string $post_type Post type name.
-	 * @param string $path      Normalized old path.
-	 * @param int    $under     Segments every URL it serves has past the path: 1 for a top-level root-list entry.
-	 * @return bool
-	 */
-	private static function too_deep( string $post_type, string $path, int $under = 0 ): bool {
-		$prefix = self::prefix( $post_type );
-		return substr_count( $path, '/' ) + 1 + $under + ( '' !== $prefix ? substr_count( $prefix, '/' ) + 1 : 0 ) > Server::max_segments();
+		return Paths::home_absolute( Paths::relative( Server::old_url( $post_type, $path ) ) );
 	}
 
 	/**
@@ -491,11 +389,12 @@ final class Records {
 	 * @return true|WP_Error
 	 */
 	private function set_url( array $record, string $url, int $code ) {
-		if ( self::loops( $record['post_type'], $record['path'], $url ) ) {
+		$refusal = Server::url_refusal( $record['post_type'], $record['path'], $url );
+		if ( Server::REFUSAL_LOOP === $refusal ) {
 			return self::refused( self::ERROR_OWN_URL, __( 'That URL is the old URL itself.', 'hierarchy-guard' ) );
 		}
 		// Redirects that send each other round would loop.
-		if ( Server::is_here( $url ) && Server::redirected( new Resolver( $this->ledger ), $url ) ) {
+		if ( Server::REFUSAL_CHAINED === $refusal ) {
 			return self::refused( self::ERROR_REDIRECTED, __( 'That URL is another old URL this plugin recorded.', 'hierarchy-guard' ) );
 		}
 		$this->ledger->set_target( $record['post_type'], $record['path'], $record['holder'], $url, $code );
@@ -616,7 +515,7 @@ final class Records {
 		$path = Paths::normalize( (string) wp_parse_url( Paths::relative( $search ), PHP_URL_PATH ) );
 		$keys = [];
 		foreach ( $types as $type ) {
-			$prefix = self::prefix( $type );
+			$prefix = Server::old_prefix( $type );
 			if ( '' === $prefix ) {
 				$keys[] = Ledger::key( $type, $path );
 			} elseif ( str_starts_with( $path, $prefix . '/' ) ) {

@@ -707,6 +707,6 @@ final class Operations {
 	 * @return bool
 	 */
 	private function recording(): bool {
-		return '' !== (string) get_option( 'permalink_structure' );
+		return Paths::pretty();
 	}
 }
