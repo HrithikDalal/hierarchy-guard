@@ -16,7 +16,6 @@ use HierarchyGuard\Redirects\Providers;
 use DOMDocument;
 use DOMXPath;
 use ReflectionClass;
-use ReflectionMethod;
 use WP_UnitTestCase;
 
 /**
@@ -76,16 +75,13 @@ final class ContractTest extends WP_UnitTestCase {
 			]
 		);
 		set_current_screen( 'edit-page' );
-		$table   = _get_list_table( 'WP_Posts_List_Table', [ 'screen' => 'edit-page' ] );
-		$actions = new ReflectionMethod( $table, 'handle_row_actions' );
-		$actions->setAccessible( true );
+		$table = _get_list_table( 'WP_Posts_List_Table', [ 'screen' => 'edit-page' ] );
 
-		// Core's Quick Edit and Bulk Edit forms, a row's hidden data and its row actions, as the list prints them, after its rows' loop.
-		$GLOBALS['post'] = get_post( $about ); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- The list's loop leaves its last row there.
+		// A row as the list prints it, with its hidden data and its row actions, then core's Quick Edit and Bulk Edit forms after the rows' loop.
 		ob_start();
+		$table->single_row( get_post( $about ) );
+		$GLOBALS['post'] = get_post( $about ); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- The list's loop leaves its last row there.
 		$table->inline_edit();
-		get_inline_data( get_post( $about ) );
-		echo $actions->invoke( $table, get_post( $about ), 'title', 'title' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Core's markup, read by the test.
 		$html = (string) ob_get_clean();
 		set_current_screen( 'front' );
 		unset( $GLOBALS['post'] );
@@ -97,7 +93,15 @@ final class ContractTest extends WP_UnitTestCase {
 		$xpath   = new DOMXPath( $doc );
 		$class   = static fn( string $name ): string => "contains(concat(' ', normalize-space(@class), ' '), ' " . $name . " ')";
 		$actions = '//div[' . $class( Contract::CORE_ROW_ACTIONS ) . ']';
+		$row     = '//tr[@id="' . Contract::CORE_ROW_ID . $about . '"]';
 		$queries = [
+			// The row: its id, its checkbox, and its Title cell with the title link.
+			'CORE_ROW_ID'           => $row,
+			'CORE_ROW_BOX'          => $row . '//input[@type="checkbox"][@name="' . Contract::CORE_ROW_BOX . '"][@value="' . $about . '"]',
+			'CORE_TITLE_COLUMN'     => $row . '/*[' . $class( Contract::CORE_TITLE_COLUMN ) . ']',
+			'CORE_ROW_TITLE'        => $row . '/*[' . $class( Contract::CORE_TITLE_COLUMN ) . ']//a[' . $class( Contract::CORE_ROW_TITLE ) . '][.="About"]',
+			// Each cell but the checkbox's names its column for small screens: Title, Author, Comments and Date. The Tree view copies them onto its rows.
+			'CORE_COLUMN_NAME'      => $row . '/td[@' . Contract::CORE_COLUMN_NAME . '] | ' . $row . '/th[@' . Contract::CORE_COLUMN_NAME . ']',
 			// The Bulk Edit form, its Parent field and its save bar.
 			'CORE_BULK_EDIT'        => '//*[@id="' . Contract::CORE_BULK_EDIT . '"]//select[@name="' . Contract::CORE_PARENT_FIELD . '"]',
 			// The Quick Edit form core's script copies for each row: its Slug, its Parent and its save bar.
@@ -119,6 +123,11 @@ final class ContractTest extends WP_UnitTestCase {
 
 		$this->assertSame(
 			[
+				'CORE_ROW_ID'           => 1,
+				'CORE_ROW_BOX'          => 1,
+				'CORE_TITLE_COLUMN'     => 1,
+				'CORE_ROW_TITLE'        => 1,
+				'CORE_COLUMN_NAME'      => 4,
 				'CORE_BULK_EDIT'        => 1,
 				'CORE_SLUG_FIELD'       => 1,
 				'CORE_PARENT_FIELD'     => 1,

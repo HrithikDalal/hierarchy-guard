@@ -52,7 +52,9 @@ export function levelOf( row ) {
  * @return {number} Post ID.
  */
 function idOf( row ) {
-	return row.id.startsWith( 'post-' ) ? Number( row.id.slice( 5 ) ) : 0;
+	return row.id.startsWith( contract.CORE_ROW_ID )
+		? Number( row.id.slice( contract.CORE_ROW_ID.length ) )
+		: 0;
 }
 
 /**
@@ -102,7 +104,7 @@ export function parentOf( row ) {
  * @return {string} Title.
  */
 function titleOf( row ) {
-	const title = row.querySelector( '.row-title' );
+	const title = row.querySelector( `.${ contract.CORE_ROW_TITLE }` );
 	if ( ! title ) {
 		return '';
 	}
@@ -181,7 +183,7 @@ export function createTree( { body, data, cap, fetchChildren } ) {
 	 * @param {boolean}             open  Whether the row is open.
 	 */
 	const addToggle = ( row, title, open ) => {
-		const cell = row.querySelector( '.column-title' );
+		const cell = row.querySelector( `.${ contract.CORE_TITLE_COLUMN }` );
 		if ( ! cell ) {
 			return;
 		}
@@ -523,7 +525,7 @@ export function createTree( { body, data, cap, fetchChildren } ) {
 		let anchor = lastOf( row );
 		let first = null;
 		children.forEach( ( child ) => {
-			if ( listed.has( `post-${ child.id }` ) ) {
+			if ( listed.has( `${ contract.CORE_ROW_ID }${ child.id }` ) ) {
 				// Already shown: a page added since moved it onto this page too.
 				return;
 			}

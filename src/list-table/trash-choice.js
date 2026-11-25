@@ -170,6 +170,8 @@ export function rowTitle( doc, id ) {
 		// would also decode a legacy name with no semicolon, and HTML5's names.
 		return decodeReferences( stored );
 	}
-	const link = doc.querySelector( `#post-${ id } .row-title` );
+	const link = doc.querySelector(
+		`#${ contract.CORE_ROW_ID }${ id } .${ contract.CORE_ROW_TITLE }`
+	);
 	return link ? plainTitle( link.textContent ) : '';
 }
