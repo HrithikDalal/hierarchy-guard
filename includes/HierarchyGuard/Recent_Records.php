@@ -93,8 +93,10 @@ final class Recent_Records {
 	 * no entry schedules nothing; its first entry schedules the run (add()).
 	 * Until a first build has completed, the list reads as being built and
 	 * the rebuild runs on the next cron run. A type supported later is built
-	 * by the next daily run, with no notice: the run stays scheduled while
-	 * the ledger holds a record of any type. It never runs in a web request.
+	 * by the next daily run, with no notice: the run stays scheduled while a
+	 * post of any type holds an entry. Whether it is needed is one question,
+	 * Ledger::has_any_entry(), here and in the rebuild: root-list entries
+	 * never reach the list. It never runs in a web request.
 	 */
 	public static function schedule_rebuild(): void {
 		$state = (string) get_option( self::STATE );
@@ -183,11 +185,11 @@ final class Recent_Records {
 	 * queries ran is kept. Running it again changes nothing. It first
 	 * schedules the next daily run. The first build marks the list as
 	 * built, for those types; when a query fails, that type's list is left
-	 * as it was and the list is not marked built. When the ledger holds no
-	 * record of any type, nothing is scheduled after it: the next entry
-	 * recorded schedules the run again. Records of a type not supported now
-	 * keep it scheduled, so they are listed by the next run after the type
-	 * is supported again.
+	 * as it was and the list is not marked built. When no post of any type
+	 * holds an entry, nothing is scheduled after it: the next entry recorded
+	 * schedules the run again. Entries of a type not supported now keep it
+	 * scheduled, so they are listed by the next run after the type is
+	 * supported again.
 	 */
 	public static function rebuild(): void {
 		self::schedule_next();
@@ -199,7 +201,7 @@ final class Recent_Records {
 		if ( count( $found ) === count( $types ) ) {
 			update_option( self::STATE, self::done_state( $types ), true );
 		}
-		if ( ! Ledger::has_any_record() ) {
+		if ( ! Ledger::has_any_entry() ) {
 			wp_clear_scheduled_hook( self::REBUILD_HOOK );
 		}
 	}
