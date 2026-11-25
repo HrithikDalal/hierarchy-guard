@@ -406,6 +406,18 @@ final class Records {
 	}
 
 	/**
+	 * The page a page target points to while the server can't serve it
+	 * there: not published, not viewable by anyone, under the Trash or in it.
+	 *
+	 * @param array{holder:int,target:array{url:string,code:int}|null} $record Record.
+	 * @return WP_Post|null Null for a page served, or a URL target or a root-list entry.
+	 */
+	public static function unpublished_page( array $record ): ?WP_Post {
+		$page = $record['holder'] > 0 && ( null === $record['target'] || '' === $record['target']['url'] ) ? get_post( $record['holder'] ) : null;
+		return $page instanceof WP_Post && ! self::reachable( $page, '' ) ? $page : null;
+	}
+
+	/**
 	 * Whether a record is a root-list entry whose subpages are top level: no
 	 * holder, and no URL target.
 	 *

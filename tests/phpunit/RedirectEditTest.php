@@ -188,6 +188,38 @@ final class RedirectEditTest extends WP_UnitTestCase {
 		$this->assertMatchesRegularExpression( '#value="302"\s+checked=\'checked\'#', $html );
 	}
 
+	public function test_the_view_of_a_page_target_that_is_not_served_names_the_page_and_why(): void {
+		wp_update_post(
+			[
+				'ID'          => $this->ids['about'],
+				'post_status' => 'draft',
+			]
+		);
+		$this->follow( Redirect_Edit::edit_url( $this->id ) );
+
+		$this->assertStringContainsString( '<p id="hierarchy-guard-target-now">This redirect points to About, which isn’t published, so it isn’t served.</p>', $this->view(), 'A draft.' );
+
+		wp_update_post(
+			[
+				'ID'          => $this->ids['about'],
+				'post_status' => 'publish',
+				'post_title'  => '<i>Lab</i> Co',
+			]
+		);
+		wp_trash_post( $this->ids['about'] );
+
+		$this->assertStringContainsString( '<p id="hierarchy-guard-target-now">This redirect points to &lt;i&gt;Lab&lt;/i&gt; Co, which isn’t published, so it isn’t served.</p>', $this->view(), 'In the Trash, its title escaped.' );
+
+		wp_untrash_post( $this->ids['about'] );
+		wp_update_post(
+			[
+				'ID'          => $this->ids['about'],
+				'post_status' => 'publish',
+			]
+		);
+		$this->assertStringContainsString( '<p id="hierarchy-guard-target-now">This redirect now points to <code>', $this->view(), 'Published again, it is served.' );
+	}
+
 	public function test_the_view_without_its_nonce_or_without_manage_options_is_refused(): void {
 		$this->follow( Redirect_Edit::edit_url( $this->id ) );
 		$_REQUEST['_wpnonce'] = wp_create_nonce( Redirect_Edit::NONCE_EDIT . Records::id( 0, 'page', 'old-about' ) );

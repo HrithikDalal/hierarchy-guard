@@ -257,13 +257,19 @@ final class Redirect_Edit {
 	/**
 	 * Where the redirect points now, as one sentence: for a top-level
 	 * root-list entry, where the URLs under it go, with an example built
-	 * from its own old URL; otherwise the URL it points to.
+	 * from its own old URL; for a page target the server can't serve, the
+	 * page by its title and why; otherwise the URL it points to.
 	 *
 	 * @param array<string,mixed> $record  Record.
 	 * @param string              $in_code The old URL, escaped, in <code>.
 	 * @return string HTML.
 	 */
 	private static function now( array $record, string $in_code ): string {
+		$page = Records::unpublished_page( $record );
+		if ( null !== $page ) {
+			/* translators: %s: the title of the page the redirect points to. */
+			return sprintf( esc_html__( 'This redirect points to %s, which isn’t published, so it isn’t served.', 'hierarchy-guard' ), esc_html( Redirects_Table::title( $page ) ) );
+		}
 		if ( ! Records::is_top_level( $record ) ) {
 			/* translators: %s: where the redirect points now, a URL such as https://example.org/about/team/. */
 			return sprintf( esc_html__( 'This redirect now points to %s.', 'hierarchy-guard' ), '<code>' . esc_html( Records::target_url( $record ) ) . '</code>' );

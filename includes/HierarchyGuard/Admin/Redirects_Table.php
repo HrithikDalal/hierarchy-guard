@@ -343,13 +343,23 @@ final class Redirects_Table extends WP_List_Table {
 		if ( ! $post instanceof WP_Post ) {
 			return '';
 		}
-		$title = get_the_title( $post );
-		// As _draft_or_post_title(): a title of "0" is no title either.
-		$title = ! empty( $title ) ? $title : __( '(no title)', 'hierarchy-guard' );
+		$title = self::title( $post );
 		$link  = get_edit_post_link( $post );
 		$name  = null !== $link ? sprintf( '<a href="%1$s">%2$s</a>', esc_url( $link ), esc_html( $title ) ) : esc_html( $title );
 		$now   = get_permalink( $post );
 		return $name . _post_states( $post, false ) . ( is_string( $now ) ? '<br><span dir="ltr">' . esc_html( Paths::relative( $now ) ) . '</span>' : '' );
+	}
+
+	/**
+	 * A page's title as the tab names it; as _draft_or_post_title(), a title
+	 * of "0" is no title either.
+	 *
+	 * @param WP_Post $post Page.
+	 * @return string Not escaped.
+	 */
+	public static function title( WP_Post $post ): string {
+		$title = get_the_title( $post );
+		return ! empty( $title ) ? $title : __( '(no title)', 'hierarchy-guard' );
 	}
 
 	/**
