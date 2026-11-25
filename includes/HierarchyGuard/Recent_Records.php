@@ -31,6 +31,13 @@ final class Recent_Records {
 	public const REBUILD_HOOK = 'hierarchy_guard_rebuild_recent';
 
 	/**
+	 * The build state: a first build is under way, or one has completed,
+	 * followed by the post types it was built for, such as done:page.
+	 */
+	private const STATE_BUILDING = 'building';
+	private const STATE_DONE     = 'done:';
+
+	/**
 	 * Entries recorded while the ledger's writes are held, meta IDs by post
 	 * type, oldest first: they join the list in its one write at the end.
 	 *
@@ -100,7 +107,7 @@ final class Recent_Records {
 	 */
 	public static function schedule_rebuild(): void {
 		$state = (string) get_option( self::STATE );
-		if ( str_starts_with( $state, 'done' ) ) {
+		if ( str_starts_with( $state, self::STATE_DONE ) ) {
 			if ( false === wp_next_scheduled( self::REBUILD_HOOK ) && Ledger::has_any_entry() ) {
 				wp_schedule_single_event( time() + DAY_IN_SECONDS, self::REBUILD_HOOK );
 			}
@@ -109,8 +116,8 @@ final class Recent_Records {
 		if ( ! Ledger::has_any_entry() ) {
 			return;
 		}
-		if ( 'building' !== $state ) {
-			update_option( self::STATE, 'building', true );
+		if ( self::STATE_BUILDING !== $state ) {
+			update_option( self::STATE, self::STATE_BUILDING, true );
 		}
 		self::rebuild_soon();
 	}
@@ -149,7 +156,7 @@ final class Recent_Records {
 	private static function done_state( array $types ): string {
 		$types = array_map( 'strval', $types );
 		sort( $types );
-		return 'done:' . implode( ',', $types );
+		return self::STATE_DONE . implode( ',', $types );
 	}
 
 	/**
@@ -158,7 +165,7 @@ final class Recent_Records {
 	 */
 	public static function unschedule_rebuild(): void {
 		wp_clear_scheduled_hook( self::REBUILD_HOOK );
-		if ( 'building' === get_option( self::STATE ) ) {
+		if ( self::STATE_BUILDING === get_option( self::STATE ) ) {
 			delete_option( self::STATE );
 		}
 	}
@@ -170,7 +177,7 @@ final class Recent_Records {
 	 * @return bool
 	 */
 	public static function building(): bool {
-		return 'building' === get_option( self::STATE );
+		return self::STATE_BUILDING === get_option( self::STATE );
 	}
 
 	/**
