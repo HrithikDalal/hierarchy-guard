@@ -368,12 +368,12 @@ final class Settings_Page {
 				esc_html( Post_Types::label( $type, 'name', $type ) )
 			);
 		}
-		$help = __( 'Public hierarchical post types appear here automatically.', 'hierarchy-guard' );
+		$help = __( 'Public hierarchical post types appear here automatically.', 'hierarchy-guard' ) . ' ' . __( 'While every type is ticked, post types added later are included too.', 'hierarchy-guard' );
 		if ( [] !== array_diff( $types, [ 'page' ] ) ) {
 			// Sentences can't take a type's own words; the type's labels appear where core has them.
 			$help .= ' ' . __( 'Hierarchy Guard’s messages say “page” and “subpage” for every post type.', 'hierarchy-guard' );
 		}
-		echo '<p class="description">' . esc_html( $help ) . '</p>';
+		echo '<p class="description">' . esc_html( $help . self::overridden( Settings::KEY_POST_TYPES ) ) . '</p>';
 		echo '</fieldset>';
 	}
 
@@ -415,8 +415,19 @@ final class Settings_Page {
 		if ( ! EMPTY_TRASH_DAYS ) {
 			$help .= ' ' . __( 'The Trash is turned off on this site, so deleted pages skip it and their subpages always move up one level.', 'hierarchy-guard' );
 		}
-		echo '<p class="description">' . esc_html( $help ) . '</p>';
+		echo '<p class="description">' . esc_html( $help . self::overridden( Settings::KEY_TRASH_POLICY ) ) . '</p>';
 		echo '</fieldset>';
+	}
+
+	/**
+	 * A field's last sentence while a filter makes its setting act otherwise
+	 * than the choice it shows, which stays the saved one.
+	 *
+	 * @param string $key One of the Settings::KEY_ constants.
+	 * @return string The sentence with a space before it, or nothing.
+	 */
+	private static function overridden( string $key ): string {
+		return Settings::overridden( $key ) ? ' ' . __( 'Code on this site changes this setting.', 'hierarchy-guard' ) : '';
 	}
 
 	/**

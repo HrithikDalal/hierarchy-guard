@@ -300,6 +300,52 @@ final class SettingsTest extends WP_UnitTestCase {
 		);
 	}
 
+	public function test_a_setting_is_overridden_while_a_filter_makes_it_act_otherwise_than_saved(): void {
+		$this->register_docs();
+		register_post_type(
+			'hg_later',
+			[
+				'public'       => true,
+				'hierarchical' => true,
+			]
+		);
+		update_option(
+			Settings::OPTION,
+			[
+				'post_types'      => [ 'page', 'hg_docs' ],
+				'trash_policy'    => 'keep',
+				'serve_redirects' => true,
+			]
+		);
+		$this->assertFalse( Settings::overridden( Settings::KEY_POST_TYPES ), 'No filter: two of the three types, as saved.' );
+		$this->assertFalse( Settings::overridden( Settings::KEY_TRASH_POLICY ), 'No filter: keep, as saved.' );
+		$this->assertFalse( Settings::overridden( Settings::KEY_SERVE_REDIRECTS ), 'No filter changes it.' );
+
+		$same   = static fn(): string => 'keep';
+		$policy = static fn(): string => 'trash_children';
+		$order  = static fn( array $types ): array => array_reverse( $types );
+		$types  = static fn( array $types ): array => array_merge( $types, [ 'hg_later' ] );
+		add_filter( 'hierarchy_guard_default_trash_policy', $same );
+		add_filter( 'hierarchy_guard_post_types', $order );
+		Post_Types::reset();
+		$this->assertFalse( Settings::overridden( Settings::KEY_TRASH_POLICY ), 'A filter that answers as saved.' );
+		$this->assertFalse( Settings::overridden( Settings::KEY_POST_TYPES ), 'The same types in another order.' );
+		add_filter( 'hierarchy_guard_default_trash_policy', $policy, 20 );
+		add_filter( 'hierarchy_guard_post_types', $types, 20 );
+		Post_Types::reset();
+		$this->assertTrue( Settings::overridden( Settings::KEY_TRASH_POLICY ) );
+		$this->assertTrue( Settings::overridden( Settings::KEY_POST_TYPES ) );
+		remove_filter( 'hierarchy_guard_default_trash_policy', $same );
+		remove_filter( 'hierarchy_guard_default_trash_policy', $policy, 20 );
+		remove_filter( 'hierarchy_guard_post_types', $order );
+		remove_filter( 'hierarchy_guard_post_types', $types, 20 );
+	}
+
+	public function test_asking_whether_an_unknown_setting_is_overridden_fails_loudly(): void {
+		$this->expectException( \UnhandledMatchError::class );
+		Settings::overridden( 'post_type' );
+	}
+
 	public function test_default_trash_policy_filter(): void {
 		$filter = static fn(): string => Settings::POLICY_KEEP;
 		add_filter( 'hierarchy_guard_default_trash_policy', $filter );

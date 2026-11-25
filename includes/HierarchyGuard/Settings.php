@@ -105,6 +105,23 @@ final class Settings {
 	}
 
 	/**
+	 * Whether code on the site makes a setting act otherwise than saved,
+	 * through its filter: hierarchy_guard_post_types for the post types,
+	 * hierarchy_guard_default_trash_policy for the policy. Built-in redirects
+	 * have no such filter.
+	 *
+	 * @param string $key One of the KEY_ constants.
+	 * @return bool
+	 */
+	public static function overridden( string $key ): bool {
+		return match ( $key ) {
+			self::KEY_POST_TYPES      => self::sorted( Post_Types::chosen() ) !== self::sorted( Post_Types::supported() ),
+			self::KEY_TRASH_POLICY    => self::saved_trash_policy() !== self::trash_policy(),
+			self::KEY_SERVE_REDIRECTS => false,
+		};
+	}
+
+	/**
 	 * Registers the option with its sanitize callback and defaults. Hooked on
 	 * init, so the callback also covers WP-CLI and REST writes.
 	 */
@@ -173,6 +190,17 @@ final class Settings {
 	private static function read_policy( $policy ): ?string {
 		$policy = is_string( $policy ) ? sanitize_key( $policy ) : '';
 		return in_array( $policy, self::POLICIES, true ) ? $policy : null;
+	}
+
+	/**
+	 * Names in one order, to compare as sets.
+	 *
+	 * @param string[] $names Names.
+	 * @return string[]
+	 */
+	private static function sorted( array $names ): array {
+		sort( $names );
+		return $names;
 	}
 
 	/**
