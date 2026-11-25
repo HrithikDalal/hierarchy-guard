@@ -148,6 +148,7 @@ final class Plugin {
 		add_action( 'add_option_' . Settings::OPTION, [ Post_Types::class, 'reset' ] );
 		add_action( 'delete_option_' . Settings::OPTION, [ Post_Types::class, 'reset' ] );
 		add_action( 'switch_blog', [ Post_Types::class, 'reset' ] );
+		add_action( 'switch_blog', [ Redirects\Providers::class, 'reset' ] );
 
 		// The newest-records list drops an entry whenever its row goes, however it goes: a post deleted for good writes it once, its entries and the paths moved off it together.
 		add_action( 'deleted_post_meta', [ Recent_Records::class, 'on_deleted_meta' ], 10, 3 );
