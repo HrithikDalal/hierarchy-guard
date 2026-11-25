@@ -40,7 +40,7 @@ final class OverridesTest extends WP_UnitTestCase {
 	/**
 	 * Values a form, a stored row or an import can carry for a code.
 	 *
-	 * @return array<string,array{0:mixed,1:int}>
+	 * @return array<string,array{0:mixed,1:int|null}>
 	 */
 	public static function codes(): array {
 		return [
@@ -50,27 +50,27 @@ final class OverridesTest extends WP_UnitTestCase {
 			'"0" as a form posts'   => [ '0', 0 ],
 			'"301" as a form posts' => [ '301', 301 ],
 			'"302" as a form posts' => [ '302', 302 ],
-			'301abc'                => [ '301abc', 0 ],
-			'minus 301'             => [ '-301', 0 ],
-			'a space before 301'    => [ ' 301', 0 ],
-			'a leading zero'        => [ '0301', 0 ],
-			'307, not offered'      => [ '307', 0 ],
-			'307 as a number'       => [ 307, 0 ],
-			'301.0'                 => [ 301.0, 0 ],
-			'an array'              => [ [ '302' ], 0 ],
-			'empty'                 => [ '', 0 ],
-			'null'                  => [ null, 0 ],
-			'true'                  => [ true, 0 ],
+			'301abc'                => [ '301abc', null ],
+			'minus 301'             => [ '-301', null ],
+			'a space before 301'    => [ ' 301', null ],
+			'a leading zero'        => [ '0301', null ],
+			'307, not offered'      => [ '307', null ],
+			'307 as a number'       => [ 307, null ],
+			'301.0'                 => [ 301.0, null ],
+			'an array'              => [ [ '302' ], null ],
+			'empty'                 => [ '', null ],
+			'null'                  => [ null, null ],
+			'true'                  => [ true, null ],
 		];
 	}
 
 	/**
 	 * @dataProvider codes
 	 *
-	 * @param mixed $value Value.
-	 * @param int   $code  The code it names.
+	 * @param mixed    $value Value.
+	 * @param int|null $code  The code it names, or null for none.
 	 */
-	public function test_a_code_is_one_of_the_three_written_exactly_or_else_automatic( $value, int $code ): void {
+	public function test_a_code_is_one_of_the_three_written_exactly_or_none( $value, ?int $code ): void {
 		$this->assertSame( $code, Overrides::code( $value ) );
 	}
 
@@ -107,6 +107,11 @@ final class OverridesTest extends WP_UnitTestCase {
 	 */
 	public function test_only_an_http_url_typed_so_and_naming_a_host_can_be_sent( string $url, string $sent ): void {
 		$this->assertSame( $sent, Overrides::sendable( $url ) );
+	}
+
+	public function test_what_was_entered_is_read_without_the_spaces_around_it(): void {
+		$this->assertSame( '', Overrides::entered( " \t\n\r\0\x0B" ) );
+		$this->assertSame( '/a b/', Overrides::entered( "\t /a b/ \n" ) );
 	}
 
 	public function test_a_path_typed_or_stored_is_read_against_the_home_url_in_its_own_scheme(): void {

@@ -53,10 +53,11 @@ final class Redirect_Edit {
 	private Records $records;
 
 	/**
-	 * A save the records refused: the record, what was entered, why, and
-	 * whether what was entered is at fault.
+	 * A save the records refused: the record's ID, what was entered, the
+	 * code posted or null for none it could read, why, and whether what was
+	 * entered is at fault.
 	 *
-	 * @var array{record:array<string,mixed>,url:string,code:int,message:string,invalid:bool}|null
+	 * @var array{id:string,url:string,code:int|null,message:string,invalid:bool}|null
 	 */
 	private ?array $refused = null;
 
@@ -236,21 +237,21 @@ final class Redirect_Edit {
 	}
 
 	/**
-	 * What the Edit view shows: the record, what the field holds and the
-	 * code. After a refused save, what was entered; otherwise an empty field,
-	 * which keeps where the redirect points, and the code it has.
+	 * What the Edit view shows: the record as stored now, what the field
+	 * holds and the code. After a refused save, what was entered and the
+	 * code posted; otherwise an empty field, which keeps where the redirect
+	 * points, and the code it has.
 	 *
 	 * @return array{0:array<string,mixed>,1:string,2:int}|null Null when there is no view to print.
 	 */
 	private function shown(): ?array {
-		if ( null !== $this->refused ) {
-			return [ $this->refused['record'], $this->refused['url'], $this->refused['code'] ];
-		}
-		$record = self::ACTION_EDIT === self::action() ? $this->records->find( self::requested_id() ) : null;
+		$id     = null !== $this->refused ? $this->refused['id'] : ( self::ACTION_EDIT === self::action() ? self::requested_id() : null );
+		$record = null !== $id ? $this->records->find( $id ) : null;
 		if ( null === $record ) {
 			return null;
 		}
-		return [ $record, '', null !== $record['target'] ? $record['target']['code'] : Overrides::CODE_AUTOMATIC ];
+		$code = null !== $record['target'] ? $record['target']['code'] : Overrides::CODE_AUTOMATIC;
+		return null !== $this->refused ? [ $record, $this->refused['url'], $this->refused['code'] ?? $code ] : [ $record, '', $code ];
 	}
 
 	/**
@@ -349,22 +350,21 @@ final class Redirect_Edit {
 	 */
 	private function save( string $id ): ?string {
 		check_admin_referer( self::NONCE_SAVE . $id );
-		$record = $this->records->find( $id );
-		if ( null === $record ) {
-			return $this->gone();
-		}
 		// phpcs:disable WordPress.Security.NonceVerification.Missing -- handle() checked the save's nonce.
-		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- A URL or a path, as typed; Records::save() trims it and reads it through Overrides::url(), and sanitize_text_field() would strip its percent-encoding.
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- A URL or a path, as typed; Records::save() reads it through Overrides::entered() and Overrides::url(), and sanitize_text_field() would strip its percent-encoding.
 		$url = isset( $_POST['target'] ) && is_string( $_POST['target'] ) ? wp_unslash( $_POST['target'] ) : '';
-		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Overrides::code() keeps one of its codes, or the automatic one.
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Overrides::code() keeps one of its codes, or null for none, which keeps the record's code.
 		$code = Overrides::code( isset( $_POST['code'] ) ? wp_unslash( $_POST['code'] ) : null );
 		// phpcs:enable WordPress.Security.NonceVerification.Missing
 
-		$result = $this->records->save( $record, $url, $code );
+		$result = $this->records->save( $id, $url, $code );
+		if ( null === $result ) {
+			return $this->gone();
+		}
 		if ( is_wp_error( $result ) ) {
 			add_settings_error( 'hierarchy_guard', $result->get_error_code(), esc_html( $result->get_error_message() ), 'error' );
 			$this->refused = [
-				'record'  => $record,
+				'id'      => $id,
 				'url'     => $url,
 				'code'    => $code,
 				'message' => (string) $result->get_error_message(),

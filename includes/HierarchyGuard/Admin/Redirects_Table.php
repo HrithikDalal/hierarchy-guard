@@ -359,7 +359,7 @@ final class Redirects_Table extends WP_List_Table {
 	 * @return string
 	 */
 	protected function column_http_code( $item ): string {
-		$code = null !== $item['target'] ? (int) $item['target']['code'] : Overrides::CODE_AUTOMATIC;
+		$code = null !== $item['target'] ? $item['target']['code'] : Overrides::CODE_AUTOMATIC;
 		return match ( $code ) {
 			Overrides::CODE_AUTOMATIC => esc_html_x( 'Automatic', 'redirect code', 'hierarchy-guard' ),
 			Overrides::CODE_301, Overrides::CODE_302 => (string) $code,
