@@ -63,6 +63,8 @@ final class PairsTest extends WP_UnitTestCase {
 
 	public function tear_down(): void {
 		$this->set_permalink_structure( '' );
+		// The test base keeps post types registered between tests; this one's would reach the next class.
+		unregister_post_type( 'hg_docs' );
 		parent::tear_down();
 	}
 
