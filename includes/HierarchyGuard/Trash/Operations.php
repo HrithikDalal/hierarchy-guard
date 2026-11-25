@@ -207,7 +207,7 @@ final class Operations {
 		}
 
 		$to = (int) $job['to'];
-		if ( $to > 0 && in_array( Subtree::status( $to ), [ '', 'trash' ], true ) ) {
+		if ( $to > 0 && ! Subtree::is_live( Subtree::status( $to ) ) ) {
 			// The target went to the trash or away since the last step: move up past it.
 			$post           = get_post( $root );
 			$to             = $post instanceof WP_Post ? Subtree::nearest_live_ancestor( $post ) : 0;

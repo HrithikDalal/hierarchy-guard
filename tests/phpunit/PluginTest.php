@@ -230,6 +230,29 @@ final class PluginTest extends WP_UnitTestCase {
 		$this->assertSame( [ 'Post_Types::candidates calls get_post_types' => 1 ], self::calls( [ 'get_post_types' ] ), 'The Settings tab, its save and the supported list all ask Post_Types::candidates().' );
 	}
 
+	public function test_which_statuses_are_live_is_written_once(): void {
+		$found = [];
+		self::each_token(
+			static function ( array $tokens, int $i, string $owner, string $method ) use ( &$found ): void {
+				$token = $tokens[ $i ];
+				if ( is_array( $token ) && in_array( $token[0], [ T_CONSTANT_ENCAPSED_STRING, T_ENCAPSED_AND_WHITESPACE ], true ) && 1 === preg_match( '/auto-draft|\binherit\b|NOT IN/i', $token[1] ) ) {
+					$found[] = $method . ' ' . $token[1];
+				}
+			}
+		);
+
+		$this->assertSame(
+			[
+				"Yoast::with_children  c WHERE c.post_parent = p.ID AND c.post_type <> 'revision' AND c.post_status <> 'auto-draft' )",
+				"Subtree 'auto-draft'",
+				"Subtree 'inherit'",
+				"Subtree::live_sql \"post_status NOT IN ( '\"",
+			],
+			$found,
+			'Subtree::NOT_LIVE names the statuses, and Subtree::live_sql() is the one SQL condition built from them; the queries, the pairs\' rows and is_live() read those. The one exception is Yoast\'s own rule, not liveness: which children it keeps indexables for.'
+		);
+	}
+
 	public function test_each_closed_set_s_values_are_written_only_where_its_constants_are_declared(): void {
 		$this->assertSame(
 			[
