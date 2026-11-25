@@ -32,6 +32,12 @@ final class Settings_Page {
 	public const SECTION = 'hierarchy_guard';
 
 	/**
+	 * The page's tabs, as its tab argument names them.
+	 */
+	public const TAB_SETTINGS  = 'settings';
+	public const TAB_REDIRECTS = 'redirects';
+
+	/**
 	 * Providers.
 	 *
 	 * @var Providers
@@ -74,14 +80,14 @@ final class Settings_Page {
 	}
 
 	/**
-	 * The page's URL, on a tab.
+	 * The page's URL, on a tab. The Settings tab is the page itself.
 	 *
-	 * @param string $tab Tab, '' for the Settings tab.
+	 * @param string $tab One of the TAB_ constants.
 	 * @return string
 	 */
-	public static function url( string $tab = '' ): string {
+	public static function url( string $tab = self::TAB_SETTINGS ): string {
 		$args = [ 'page' => self::SLUG ];
-		if ( '' !== $tab ) {
+		if ( self::TAB_SETTINGS !== $tab ) {
 			$args['tab'] = $tab;
 		}
 		return add_query_arg( $args, admin_url( 'options-general.php' ) );
@@ -108,11 +114,11 @@ final class Settings_Page {
 	/**
 	 * The tab the request asks for.
 	 *
-	 * @return string `redirects` or `settings`.
+	 * @return string One of the TAB_ constants; the Settings tab for any other.
 	 */
 	public static function current_tab(): string {
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Which tab to show; it changes nothing.
-		return isset( $_GET['tab'] ) && 'redirects' === sanitize_key( wp_unslash( $_GET['tab'] ) ) ? 'redirects' : 'settings';
+		return isset( $_GET['tab'] ) && self::TAB_REDIRECTS === sanitize_key( wp_unslash( $_GET['tab'] ) ) ? self::TAB_REDIRECTS : self::TAB_SETTINGS;
 	}
 
 	/**
@@ -131,7 +137,7 @@ final class Settings_Page {
 	 * browser title. Assets enqueues the tab's script, which asks before a Delete.
 	 */
 	public function load(): void {
-		if ( 'redirects' !== self::current_tab() ) {
+		if ( self::TAB_REDIRECTS !== self::current_tab() ) {
 			return;
 		}
 		$url = $this->edit->handle();
@@ -196,7 +202,7 @@ final class Settings_Page {
 		}
 		$tab = self::current_tab();
 		// The search heading belongs to the list, not the Edit view, whose links carry the list's search.
-		$listing = 'redirects' === $tab && ! $this->edit->is_editing();
+		$listing = self::TAB_REDIRECTS === $tab && ! $this->edit->is_editing();
 		$search  = $listing ? Redirects_Table::search() : '';
 		// A search sanitizing empties, as one of tags only, says what was searched, escaped.
 		$search = '' === $search && $listing ? Redirects_Table::searched() : $search;
@@ -211,16 +217,22 @@ final class Settings_Page {
 		$this->render_tabs( $tab );
 		// Core moves notices to just after this, below the tabs.
 		echo '<hr class="wp-header-end">';
-		if ( 'redirects' === $tab ) {
-			$this->render_redirects();
-		} else {
-			echo '<form action="options.php" method="post">';
-			settings_fields( Settings::GROUP );
-			do_settings_sections( self::SLUG );
-			submit_button();
-			echo '</form>';
-		}
+		match ( $tab ) {
+			self::TAB_SETTINGS  => $this->render_settings(),
+			self::TAB_REDIRECTS => $this->render_redirects(),
+		};
 		echo '</div>';
+	}
+
+	/**
+	 * The Settings tab: its fields in a Settings API form.
+	 */
+	private function render_settings(): void {
+		echo '<form action="options.php" method="post">';
+		settings_fields( Settings::GROUP );
+		do_settings_sections( self::SLUG );
+		submit_button();
+		echo '</form>';
 	}
 
 	/**
@@ -282,7 +294,7 @@ final class Settings_Page {
 		$bulk = __( 'Delete the selected redirects?', 'hierarchy-guard' ) . ' ' . __( 'This can’t be undone.', 'hierarchy-guard' );
 		printf( '<form method="get" id="hierarchy-guard-redirects" data-hierarchy-guard-confirm="%s">', esc_attr( $bulk ) );
 		printf( '<input type="hidden" name="page" value="%s">', esc_attr( self::SLUG ) );
-		echo '<input type="hidden" name="tab" value="redirects">';
+		printf( '<input type="hidden" name="tab" value="%s">', esc_attr( self::TAB_REDIRECTS ) );
 		$table->search_box( __( 'Search Redirects', 'hierarchy-guard' ), 'hierarchy-guard-search' );
 		$table->display();
 		echo '</form>';
@@ -322,8 +334,8 @@ final class Settings_Page {
 	 */
 	private function tabs(): array {
 		return [
-			'settings'  => __( 'Settings', 'hierarchy-guard' ),
-			'redirects' => _x( 'Redirects', 'settings tab', 'hierarchy-guard' ),
+			self::TAB_SETTINGS  => __( 'Settings', 'hierarchy-guard' ),
+			self::TAB_REDIRECTS => _x( 'Redirects', 'settings tab', 'hierarchy-guard' ),
 		];
 	}
 
@@ -338,7 +350,7 @@ final class Settings_Page {
 			$active = $tab === $current;
 			printf(
 				'<a href="%1$s" class="nav-tab%2$s"%3$s>%4$s</a>',
-				esc_url( self::url( 'settings' === $tab ? '' : $tab ) ),
+				esc_url( self::url( $tab ) ),
 				$active ? ' nav-tab-active' : '',
 				$active ? ' aria-current="page"' : '',
 				esc_html( $label )

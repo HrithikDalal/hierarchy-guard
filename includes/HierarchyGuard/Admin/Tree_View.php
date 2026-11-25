@@ -39,6 +39,13 @@ final class Tree_View {
 	public const SCRIPT            = 'hierarchy_guard_tree_script';
 
 	/**
+	 * Which Tree view a list shows: the tree, a search in it, or none.
+	 */
+	public const MODE_TREE   = 'tree';
+	public const MODE_SEARCH = 'search';
+	public const MODE_NONE   = '';
+
+	/**
 	 * What the screen knows about each tree row, by post ID: its level, its
 	 * parent, its place among its siblings, for an opened row the page of
 	 * subpages shown, whether more follow, and whether that page holds
@@ -74,25 +81,25 @@ final class Tree_View {
 	}
 
 	/**
-	 * Which Tree view the request asks for on a post type's list: 'tree', a
-	 * search in it ('search'), or none (''). The subtree filter and the Trash
-	 * are views of their own.
+	 * Which Tree view the request asks for on a post type's list: the tree,
+	 * a search in it, or none. The subtree filter and the Trash are views of
+	 * their own.
 	 *
 	 * @param string $post_type Post type of the list.
-	 * @return string
+	 * @return string One of the MODE_ constants.
 	 */
 	public function mode( string $post_type ): string {
 		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- Read-only list views, like core's own.
 		if ( ! self::on_list() || ! Post_Types::is_supported( $post_type ) ) {
-			return '';
+			return self::MODE_NONE;
 		}
 		$view   = isset( $_GET[ self::QUERY_VAR ] ) ? sanitize_key( wp_unslash( $_GET[ self::QUERY_VAR ] ) ) : '';
 		$status = isset( $_GET['post_status'] ) ? sanitize_key( wp_unslash( $_GET['post_status'] ) ) : '';
 		// phpcs:enable WordPress.Security.NonceVerification.Recommended
 		if ( self::VIEW !== $view || List_Table::under() > 0 || ! in_array( $status, [ '', 'all' ], true ) ) {
-			return '';
+			return self::MODE_NONE;
 		}
-		return '' !== self::searched() ? 'search' : 'tree';
+		return '' !== self::searched() ? self::MODE_SEARCH : self::MODE_TREE;
 	}
 
 	/**
@@ -118,7 +125,7 @@ final class Tree_View {
 		}
 		add_filter( "views_edit-{$type}", [ $this, 'views' ] );
 		$mode = $this->mode( $type );
-		if ( '' === $mode ) {
+		if ( self::MODE_NONE === $mode ) {
 			return;
 		}
 		add_filter( "manage_{$type}_posts_columns", [ $this, 'columns' ], 20 );
@@ -128,7 +135,7 @@ final class Tree_View {
 		add_filter( 'quick_edit_dropdown_pages_args', [ $this, 'no_parent_pages' ] );
 		add_action( 'restrict_manage_posts', [ $this, 'controls' ], 10, 2 );
 		add_action( 'manage_posts_extra_tablenav', [ $this, 'collapse_all' ] );
-		if ( 'tree' === $mode ) {
+		if ( self::MODE_TREE === $mode ) {
 			add_filter( 'admin_body_class', [ $this, 'body_class' ] );
 			// A search's rows are core's, and the browser's referrer already returns to the results.
 			add_filter( 'page_row_actions', [ $this, 'row_actions' ], 20, 2 );
@@ -164,7 +171,7 @@ final class Tree_View {
 		$views['hierarchy_guard_tree'] = sprintf(
 			'<a href="%1$s"%2$s>%3$s</a>',
 			esc_url( self::url( $type ) ),
-			'' !== $this->mode( $type ) ? ' class="current" aria-current="page"' : '',
+			self::MODE_NONE !== $this->mode( $type ) ? ' class="current" aria-current="page"' : '',
 			esc_html_x( 'Tree', 'list view', 'hierarchy-guard' )
 		);
 		return $views;
@@ -185,15 +192,13 @@ final class Tree_View {
 		}
 		$type = isset( $vars['post_type'] ) && is_string( $vars['post_type'] ) ? $vars['post_type'] : '';
 		$mode = $this->mode( $type );
-		if ( '' === $mode ) {
+		if ( self::MODE_NONE === $mode ) {
 			return $vars;
 		}
-		if ( 'tree' === $mode ) {
-			$vars['post_parent'] = 0;
-		} elseif ( '' === wp_strip_all_tags( wp_pre_kses_less_than( self::searched() ) ) ) {
-			// Markup alone leaves nothing to search for: no page matches it, as on the Redirects tab. Text such as "%20" is searched as the list searches it.
-			$vars['post__in'] = [ 0 ];
-		}
+		$vars = match ( $mode ) {
+			self::MODE_TREE   => [ 'post_parent' => 0 ] + $vars,
+			self::MODE_SEARCH => self::search_vars( $vars ),
+		};
 		if ( 'menu_order title' === ( $vars['orderby'] ?? '' ) ) {
 			$vars['orderby'] = [
 				'menu_order' => 'ASC',
@@ -201,6 +206,21 @@ final class Tree_View {
 			];
 			unset( $vars['fields'], $vars['posts_per_archive_page'] );
 			$vars['posts_per_page'] = List_Table::per_page( $type );
+		}
+		return $vars;
+	}
+
+	/**
+	 * A search's query vars. Markup alone leaves nothing to search for: no
+	 * page matches it, as on the Redirects tab. Text such as "%20" is
+	 * searched as the list searches it.
+	 *
+	 * @param array<string,mixed> $vars Query vars.
+	 * @return array<string,mixed>
+	 */
+	private static function search_vars( array $vars ): array {
+		if ( '' === wp_strip_all_tags( wp_pre_kses_less_than( self::searched() ) ) ) {
+			$vars['post__in'] = [ 0 ];
 		}
 		return $vars;
 	}
@@ -223,8 +243,8 @@ final class Tree_View {
 			return $posts;
 		}
 		$type = $query->get( 'post_type' );
-		$mode = is_string( $type ) ? $this->mode( $type ) : '';
-		if ( '' === $mode ) {
+		$mode = is_string( $type ) ? $this->mode( $type ) : self::MODE_NONE;
+		if ( self::MODE_NONE === $mode ) {
 			return $posts;
 		}
 		if ( [] === $posts && (int) $query->get( 'paged' ) > 1 ) {
@@ -247,7 +267,7 @@ final class Tree_View {
 			$query->max_num_pages = $per_page > 0 ? (int) ceil( $query->found_posts / $per_page ) : 1;
 			return $posts;
 		}
-		if ( 'tree' !== $mode ) {
+		if ( self::MODE_TREE !== $mode ) {
 			return $posts;
 		}
 
@@ -364,7 +384,7 @@ final class Tree_View {
 	public function controls( $post_type, $which = 'top' ): void {
 		$type = (string) $post_type;
 		$mode = $this->mode( $type );
-		if ( 'top' !== $which || '' === $mode ) {
+		if ( 'top' !== $which || self::MODE_NONE === $mode ) {
 			return;
 		}
 		/** This action is documented in includes/HierarchyGuard/Admin/List_Table.php */
@@ -377,16 +397,10 @@ final class Tree_View {
 		do_action( self::SCRIPT ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.DynamicHooknameFound -- The plugin's own hook, by its constant: hierarchy_guard_tree_script.
 
 		printf( '<input type="hidden" name="%1$s" value="%2$s">', esc_attr( self::QUERY_VAR ), esc_attr( self::VIEW ) );
-		if ( 'search' === $mode ) {
-			printf( '<span class="hierarchy-guard-back"><a href="%1$s">%2$s</a></span>', esc_url( self::url( $type ) ), esc_html__( 'Back to the tree', 'hierarchy-guard' ) );
-			return;
-		}
-
-		printf(
-			'<span class="hierarchy-guard-tree" hidden data-type="%1$s" data-place="%2$s"></span>',
-			esc_attr( $type ),
-			esc_url( self::place_url( $type ) )
-		);
+		echo match ( $mode ) { // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Each arm escapes its parts.
+			self::MODE_SEARCH => sprintf( '<span class="hierarchy-guard-back"><a href="%1$s">%2$s</a></span>', esc_url( self::url( $type ) ), esc_html__( 'Back to the tree', 'hierarchy-guard' ) ),
+			self::MODE_TREE   => sprintf( '<span class="hierarchy-guard-tree" hidden data-type="%1$s" data-place="%2$s"></span>', esc_attr( $type ), esc_url( self::place_url( $type ) ) ),
+		};
 	}
 
 	/**
@@ -397,7 +411,7 @@ final class Tree_View {
 	 */
 	public function collapse_all( $which ): void {
 		$type = self::screen_type();
-		if ( 'top' !== $which || 'tree' !== $this->mode( $type ) ) {
+		if ( 'top' !== $which || self::MODE_TREE !== $this->mode( $type ) ) {
 			return;
 		}
 		printf(
