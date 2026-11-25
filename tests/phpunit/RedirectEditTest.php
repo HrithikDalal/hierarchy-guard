@@ -107,6 +107,16 @@ final class RedirectEditTest extends WP_UnitTestCase {
 	}
 
 	/**
+	 * The notice kept for the tab's next load, or '' for none.
+	 *
+	 * @return string
+	 */
+	private function said(): string {
+		$kept = get_transient( 'settings_errors' );
+		return is_array( $kept ) && [] !== $kept ? (string) end( $kept )['message'] : '';
+	}
+
+	/**
 	 * The Edit view as it prints, or '' when it does not.
 	 *
 	 * @return string
@@ -149,15 +159,17 @@ final class RedirectEditTest extends WP_UnitTestCase {
 		$this->follow( Redirect_Edit::edit_url( $this->id ) );
 
 		$this->assertNull( $this->edit->handle(), 'The view prints on this load.' );
+		$home = static fn(): string => 'http://example.org';
+		add_filter( 'pre_option_home', $home );
 		$html = $this->view();
+		remove_filter( 'pre_option_home', $home );
 
 		$this->assertStringContainsString( '<h2>Edit redirect</h2>', $html );
 		$this->assertStringContainsString( '<form method="post" action="' . esc_url( Settings_Page::url( 'redirects' ) ) . '">', $html );
 		$this->assertStringContainsString( '<tr><th scope="row">Old URL</th><td><code>/old-about/</code> and the URLs under it</td></tr>', $html );
-		$this->assertStringContainsString( '<td><input type="text" class="regular-text code" id="hierarchy-guard-target" name="target" value="' . esc_attr( get_permalink( $this->ids['about'] ) ) . '" dir="ltr" aria-describedby="hierarchy-guard-target-description">', $html, 'A text field, so a path is not stopped by the browser; not marked invalid before a save.' );
-		$this->assertStringContainsString( '<div id="hierarchy-guard-target-description"><p class="description">If you enter a page on this site, the redirect follows that page when it moves, and URLs under <code>/old-about/</code> go to the matching URLs under that page.</p><p class="description">If you enter any other URL, only <code>/old-about/</code> itself redirects there, and this redirect no longer covers the URLs under it.</p><p class="description">You can enter a path on this site, such as <code>/about/team/</code>, instead of a full URL.</p></div>', $html, 'One sentence a line, for each kind of target.' );
+		$this->assertStringContainsString( '<td><p id="hierarchy-guard-target-now">This redirect now points to <code>http://example.org/company/about/</code>.</p><input type="text" class="regular-text code" id="hierarchy-guard-target" name="target" value="" dir="ltr" aria-describedby="hierarchy-guard-target-now hierarchy-guard-target-description">', $html, 'Where it points now, as text; the field starts empty. A text field, so a path is not stopped by the browser; not marked invalid before a save.' );
+		$this->assertStringContainsString( '<div id="hierarchy-guard-target-description"><p class="description">Leave this empty to keep where it points now.</p><p class="description">If you enter a page on this site, the redirect follows that page when it moves, and URLs under <code>/old-about/</code> go to the matching URLs under that page.</p><p class="description">If you enter any other URL, only <code>/old-about/</code> itself redirects there, and this redirect no longer covers the URLs under it.</p><p class="description">You can enter a path on this site, such as <code>/about/team/</code>, instead of a full URL.</p></div>', $html, 'One sentence a line, for each kind of target.' );
 		$this->assertStringContainsString( 'URLs under <code>/old-about/</code> go to', $html, 'The old URL prints in <code> in the help, so it reads left to right in a right-to-left admin.' );
-		$this->assertStringNotContainsString( 'Leave this empty', $html );
 		$this->assertMatchesRegularExpression( '#<input type="radio" name="code" value="0" aria-describedby="hierarchy-guard-code-automatic-description"\s+checked=\'checked\'> Automatic</label><p class="description" id="hierarchy-guard-code-automatic-description">Uses 301 \(permanent\), or 302 \(temporary\) while a restore from the Trash can still undo the move.</p>#', $html );
 		$this->assertStringContainsString( '301 (permanent)', $html );
 		$this->assertStringContainsString( '302 (temporary)', $html );
@@ -165,14 +177,14 @@ final class RedirectEditTest extends WP_UnitTestCase {
 		$this->assertMatchesRegularExpression( '#<input type="submit" name="submit" id="submit" class="button button-primary" value="Save"\s*/> <a class="button" href="[^"]+">Cancel</a> <span id="delete-link"><a class="delete" href="[^"]*action=delete[^"]*" data-hierarchy-guard-confirm="Delete the redirect from /old-about/\? This can’t be undone.">Delete</a></span>#', $html, 'Core’s red delete link, which asks first.' );
 	}
 
-	public function test_the_view_of_a_url_target_offers_its_url_and_its_code(): void {
+	public function test_the_view_of_a_url_target_says_where_it_points_and_its_code(): void {
 		$this->ledger->set_target( 'page', 'old-about', $this->ids['about'], 'https://jobs.example.org/', 302 );
 		$this->follow( Redirect_Edit::edit_url( $this->id ) );
 
 		$html = $this->view();
 
 		$this->assertStringContainsString( '<td><code>/old-about/</code></td>', $html, 'A URL target covers the exact old URL only.' );
-		$this->assertStringContainsString( 'value="https://jobs.example.org/"', $html );
+		$this->assertStringContainsString( '<p id="hierarchy-guard-target-now">This redirect now points to <code>https://jobs.example.org/</code>.</p><input type="text" class="regular-text code" id="hierarchy-guard-target" name="target" value=""', $html );
 		$this->assertMatchesRegularExpression( '#value="302"\s+checked=\'checked\'#', $html );
 	}
 
@@ -225,7 +237,7 @@ final class RedirectEditTest extends WP_UnitTestCase {
 		$this->assertSame( [ 'Enter a URL that starts with http:// or https://, or a path on this site that starts with /.' ], array_column( get_settings_errors( 'hierarchy_guard' ), 'message' ) );
 		$this->assertStringContainsString( '<h2>Edit redirect</h2>', $html );
 		$this->assertStringContainsString( '<span class="screen-reader-text" id="hierarchy-guard-target-error">Enter a URL that starts with http:// or https://, or a path on this site that starts with /.</span><input', $html, 'Why, without the notice’s Dismiss button.' );
-		$this->assertStringContainsString( 'value="ftp://example.org/" dir="ltr" aria-describedby="hierarchy-guard-target-error hierarchy-guard-target-description" aria-invalid="true" autofocus>', $html, 'Marked invalid, described by why, and focused.' );
+		$this->assertStringContainsString( 'value="ftp://example.org/" dir="ltr" aria-describedby="hierarchy-guard-target-error hierarchy-guard-target-now hierarchy-guard-target-description" aria-invalid="true" autofocus>', $html, 'Marked invalid, described by why, and focused.' );
 		$this->assertMatchesRegularExpression( '#value="301"\s+checked=\'checked\'#', $html );
 		$this->assertStringNotContainsString( 'wp-list-table', $html );
 		$this->assertNull( $this->ledger->target( 'page', 'old-about', $this->ids['about'] ) );
@@ -247,7 +259,7 @@ final class RedirectEditTest extends WP_UnitTestCase {
 
 		$this->assertSame( [ 'The redirect could not be saved.' ], array_column( get_settings_errors( 'hierarchy_guard' ), 'message' ) );
 		$this->assertStringContainsString( '<span class="screen-reader-text" id="hierarchy-guard-target-error">The redirect could not be saved.</span><input', $html );
-		$this->assertStringContainsString( 'dir="ltr" aria-describedby="hierarchy-guard-target-error hierarchy-guard-target-description" autofocus>', $html, 'What was entered is not at fault: described by why and focused, not marked invalid.' );
+		$this->assertStringContainsString( 'dir="ltr" aria-describedby="hierarchy-guard-target-error hierarchy-guard-target-now hierarchy-guard-target-description" autofocus>', $html, 'What was entered is not at fault: described by why and focused, not marked invalid.' );
 		$this->assertStringNotContainsString( 'aria-invalid', $html );
 	}
 
@@ -394,6 +406,112 @@ final class RedirectEditTest extends WP_UnitTestCase {
 		$this->assertFalse( metadata_exists( 'post', $this->ids['about'], Ledger::target_key( 'page', 'old-about' ) ), 'No override without its record.' );
 		$kept = get_transient( 'settings_errors' );
 		$this->assertSame( 'This redirect no longer exists.', end( $kept )['message'] );
+	}
+
+	public function test_a_form_left_open_while_the_page_is_renamed_saves_the_code_and_keeps_the_page(): void {
+		$this->ledger->record( $this->ids['history'], 'old-history' );
+		$this->id = Records::id( $this->ids['history'], 'page', 'old-history' );
+		$this->follow( Redirect_Edit::edit_url( $this->id ) );
+		$this->assertStringContainsString( 'name="target" value=""', $this->view(), 'The form opens with the field empty.' );
+		// In another tab, History is renamed, and a new page takes its old URL.
+		wp_update_post(
+			[
+				'ID'        => $this->ids['history'],
+				'post_name' => 'our-history',
+			]
+		);
+		$this->page( 'history', $this->ids['about'] );
+
+		// Only the code was changed.
+		$this->submit( '', '301' );
+
+		$this->assertSame( admin_url( 'options-general.php?page=hierarchy-guard&tab=redirects&settings-updated=true' ), $this->edit->handle() );
+		$this->assertSame( 'Redirect updated.', $this->said() );
+		$this->assertSame( [ 'old-history' ], $this->ledger->paths_for( $this->ids['history'] ), 'Still on the renamed page.' );
+		$this->assertSame(
+			[
+				'url'  => '',
+				'code' => 301,
+			],
+			$this->ledger->target( 'page', 'old-history', $this->ids['history'] )
+		);
+	}
+
+	/**
+	 * Posts the Edit view's Save can receive that its form never sends, and
+	 * what each does to /old-about/, held by About with a URL target and 302.
+	 *
+	 * @return array<string,array{0:array<string,mixed>,1:string,2:array{url:string,code:int}|null}>
+	 */
+	public static function crafted_posts(): array {
+		$kept = [
+			'url'  => 'https://jobs.example.org/',
+			'code' => 302,
+		];
+		return [
+			'the target as an array keeps where it points' => [
+				[
+					'target' => [ 'https://evil.example/' ],
+					'code'   => '301',
+				],
+				'Redirect updated.',
+				[
+					'url'  => 'https://jobs.example.org/',
+					'code' => 301,
+				],
+			],
+			'the target slashed as WordPress adds slashes' => [
+				[ 'target' => "https://careers.example.org/o'neil" ],
+				'Redirect updated.',
+				[
+					'url'  => "https://careers.example.org/o'neil",
+					'code' => 302,
+				],
+			],
+			'the action in capitals'                       => [ [ 'action' => 'SAVE' ], 'Redirect updated.', $kept ],
+			'the record as an array'                       => [ [ 'redirect' => [ 'x' ] ], 'refused', $kept ],
+			'another record’s ID with this nonce'          => [ [ 'redirect' => '0.' . str_repeat( 'a', 32 ) ], 'refused', $kept ],
+		];
+	}
+
+	/**
+	 * @dataProvider crafted_posts
+	 *
+	 * @param array<string,mixed>              $fields  Fields that differ from the form's own, which keeps the target with 302.
+	 * @param string                           $outcome The notice kept for the tab, or refused when the request dies.
+	 * @param array{url:string,code:int}|null $target  The override after.
+	 */
+	public function test_a_save_the_form_never_sends_does_only_what_it_says( array $fields, string $outcome, ?array $target ): void {
+		$this->ledger->set_target( 'page', 'old-about', $this->ids['about'], 'https://jobs.example.org/', 302 );
+		$this->submit( '', '302' );
+		foreach ( $fields as $key => $value ) {
+			$_POST[ $key ]    = wp_slash( $value );
+			$_REQUEST[ $key ] = wp_slash( $value );
+		}
+
+		try {
+			$this->edit->handle();
+			$said = $this->said();
+		} catch ( WPDieException $refused ) {
+			$said = 'refused';
+		}
+
+		$this->assertSame( $outcome, $said );
+		$this->assertSame( [ 'old-about' ], $this->ledger->paths_for( $this->ids['about'] ) );
+		$this->assertSame( $target, $this->ledger->target( 'page', 'old-about', $this->ids['about'] ) );
+	}
+
+	public function test_a_save_sent_twice_after_the_first_moved_the_record_says_it_no_longer_exists(): void {
+		$this->submit( '/company/about/history/', '301' );
+		$this->assertStringContainsString( 'settings-updated=true', $this->edit->handle() );
+		delete_transient( 'settings_errors' );
+
+		$this->submit( '/company/about/history/', '302' );
+		$this->edit->handle();
+
+		$this->assertSame( 'This redirect no longer exists.', $this->said() );
+		$this->assertSame( [ 'old-about' ], $this->ledger->paths_for( $this->ids['history'] ) );
+		$this->assertSame( 301, $this->ledger->target( 'page', 'old-about', $this->ids['history'] )['code'], 'The second save changed nothing.' );
 	}
 
 	public function test_a_top_level_entry_s_view_says_where_it_leads_and_keeps_it_when_left_empty(): void {

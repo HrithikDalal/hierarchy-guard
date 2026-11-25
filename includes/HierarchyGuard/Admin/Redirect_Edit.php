@@ -177,46 +177,27 @@ final class Redirect_Edit {
 
 	/**
 	 * Prints the Edit view when the request asks for it, or when a save was
-	 * refused: the old URL, read only; one field for a URL or a path; the
-	 * code; Save, Cancel and Delete. A top-level root-list entry says where
-	 * it leads and starts with the field empty. It works without JavaScript;
-	 * with it, Delete asks first.
+	 * refused: the old URL, read only; where the redirect points now, as
+	 * text; one field for a URL or a path, empty to keep where it points,
+	 * or after a refused save holding what was entered; the code; Save,
+	 * Cancel and Delete. It works without JavaScript; with it, Delete asks
+	 * first.
 	 *
 	 * @return bool Whether it printed.
 	 */
 	public function render(): bool {
-		if ( null !== $this->refused ) {
-			$record = $this->refused['record'];
-			$url    = $this->refused['url'];
-			$code   = $this->refused['code'];
-		} else {
-			$record = self::ACTION_EDIT === self::action() ? $this->records->find( self::requested_id() ) : null;
-			if ( null === $record ) {
-				return false;
-			}
-			$url  = Records::target_url( $record );
-			$code = null !== $record['target'] ? $record['target']['code'] : Overrides::CODE_AUTOMATIC;
+		$shown = $this->shown();
+		if ( null === $shown ) {
+			return false;
 		}
-		$old     = (string) $record['old'];
-		$in_code = '<code>' . esc_html( $old ) . '</code>';
-		$help    = [];
+		[ $record, $url, $code ] = $shown;
+		$old                     = (string) $record['old'];
+		$in_code                 = '<code>' . esc_html( $old ) . '</code>';
 		// A refused save: the field is described by why and focused, and marked invalid when what was
 		// entered is at fault. Core's notice says it too, but describing the field by the notice would
 		// read its Dismiss button as well.
 		$invalid = null !== $this->refused ? ( $this->refused['invalid'] ? ' aria-invalid="true"' : '' ) . ' autofocus' : '';
 		$why     = null !== $this->refused ? '<span class="screen-reader-text" id="hierarchy-guard-target-error">' . esc_html( $this->refused['message'] ) . '</span>' : '';
-		if ( Records::is_top_level( $record ) ) {
-			/* translators: "them" are the URLs under the old URL, which go to the same pages at the top level. */
-			$help[] = esc_html__( 'Leave this empty to keep sending them to the same page at the top level.', 'hierarchy-guard' );
-			/* translators: "them" are the URLs under the old URL. */
-			$help[] = esc_html__( 'Or enter a URL to send them somewhere else.', 'hierarchy-guard' );
-		}
-		/* translators: %s: the old URL, such as /about/team/. */
-		$help[] = sprintf( esc_html__( 'If you enter a page on this site, the redirect follows that page when it moves, and URLs under %s go to the matching URLs under that page.', 'hierarchy-guard' ), $in_code );
-		/* translators: %s: the old URL, such as /about/team/. */
-		$help[] = sprintf( esc_html__( 'If you enter any other URL, only %s itself redirects there, and this redirect no longer covers the URLs under it.', 'hierarchy-guard' ), $in_code );
-		/* translators: %s: an example path, /about/team/. */
-		$help[] = sprintf( esc_html__( 'You can enter a path on this site, such as %s, instead of a full URL.', 'hierarchy-guard' ), '<code>/about/team/</code>' );
 
 		echo '<h2>' . esc_html__( 'Edit redirect', 'hierarchy-guard' ) . '</h2>';
 		printf( '<form method="post" action="%s">', esc_url( Settings_Page::url( Settings_Page::TAB_REDIRECTS ) ) );
@@ -229,19 +210,15 @@ final class Redirect_Edit {
 		wp_nonce_field( self::NONCE_SAVE . $record['id'] );
 		echo '<table class="form-table" role="presentation"><tbody>';
 		printf( '<tr><th scope="row">%1$s</th><td>%2$s</td></tr>', esc_html__( 'Old URL', 'hierarchy-guard' ), Redirects_Table::old_label( $record ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- old_label() escapes its parts.
-		$example = trailingslashit( $old ) . 'example/';
-		// The same page at the top level, under the type's own prefix, if it has one.
-		$top = Records::old_url( (string) $record['post_type'], 'example' );
-		/* translators: 1: the old URL, such as /about/; 2: a URL under it, such as /about/example/; 3: where that one leads, such as /example/. */
-		$now = Records::is_top_level( $record ) ? '<p id="hierarchy-guard-target-now">' . sprintf( esc_html__( 'URLs under %1$s now go to the same page at the top level, for example %2$s to %3$s.', 'hierarchy-guard' ), $in_code, '<code>' . esc_html( $example ) . '</code>', '<code>' . esc_html( $top ) . '</code>' ) . '</p>' : '';
 		printf(
-			'<tr><th scope="row"><label for="hierarchy-guard-target">%1$s</label></th><td>%2$s<input type="text" class="regular-text code" id="hierarchy-guard-target" name="target" value="%3$s" dir="ltr" aria-describedby="%5$shierarchy-guard-target-description"%6$s><div id="hierarchy-guard-target-description"><p class="description">%4$s</p></div></td></tr>',
+			'<tr><th scope="row"><label for="hierarchy-guard-target">%1$s</label></th><td><p id="hierarchy-guard-target-now">%2$s</p>%3$s<input type="text" class="regular-text code" id="hierarchy-guard-target" name="target" value="%4$s" dir="ltr" aria-describedby="%5$shierarchy-guard-target-now hierarchy-guard-target-description"%6$s><div id="hierarchy-guard-target-description"><p class="description">%7$s</p></div></td></tr>',
 			esc_html__( 'Redirect to', 'hierarchy-guard' ),
-			$now . $why, // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped above.
+			self::now( $record, $in_code ), // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- now() escapes its parts.
+			$why, // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped above.
 			esc_attr( $url ),
-			implode( '</p><p class="description">', $help ), // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Each sentence is escaped above; the old URL is escaped inside its <code>.
-			( '' !== $why ? 'hierarchy-guard-target-error ' : '' ) . ( '' !== $now ? 'hierarchy-guard-target-now ' : '' ),
-			$invalid // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped above.
+			'' !== $why ? 'hierarchy-guard-target-error ' : '',
+			$invalid, // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped above.
+			implode( '</p><p class="description">', self::help( $record, $in_code ) ) // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- help() escapes each sentence; the old URL is escaped inside its <code>.
 		);
 		echo '<tr><th scope="row">' . esc_html_x( 'Code', 'redirect code', 'hierarchy-guard' ) . '</th><td><fieldset><legend class="screen-reader-text"><span>' . esc_html_x( 'Code', 'redirect code', 'hierarchy-guard' ) . '</span></legend>';
 		foreach ( Overrides::CODES as $choice ) {
@@ -256,6 +233,75 @@ final class Redirect_Edit {
 		echo '</p>';
 		echo '</form>';
 		return true;
+	}
+
+	/**
+	 * What the Edit view shows: the record, what the field holds and the
+	 * code. After a refused save, what was entered; otherwise an empty field,
+	 * which keeps where the redirect points, and the code it has.
+	 *
+	 * @return array{0:array<string,mixed>,1:string,2:int}|null Null when there is no view to print.
+	 */
+	private function shown(): ?array {
+		if ( null !== $this->refused ) {
+			return [ $this->refused['record'], $this->refused['url'], $this->refused['code'] ];
+		}
+		$record = self::ACTION_EDIT === self::action() ? $this->records->find( self::requested_id() ) : null;
+		if ( null === $record ) {
+			return null;
+		}
+		return [ $record, '', null !== $record['target'] ? $record['target']['code'] : Overrides::CODE_AUTOMATIC ];
+	}
+
+	/**
+	 * Where the redirect points now, as one sentence: for a top-level
+	 * root-list entry, where the URLs under it go, with an example built
+	 * from its own old URL; otherwise the URL it points to.
+	 *
+	 * @param array<string,mixed> $record  Record.
+	 * @param string              $in_code The old URL, escaped, in <code>.
+	 * @return string HTML.
+	 */
+	private static function now( array $record, string $in_code ): string {
+		if ( ! Records::is_top_level( $record ) ) {
+			/* translators: %s: where the redirect points now, a URL such as https://example.org/about/team/. */
+			return sprintf( esc_html__( 'This redirect now points to %s.', 'hierarchy-guard' ), '<code>' . esc_html( Records::target_url( $record ) ) . '</code>' );
+		}
+		$example = trailingslashit( (string) $record['old'] ) . 'example/';
+		// The same page at the top level, under the type's own prefix, if it has one.
+		$top = Records::old_url( (string) $record['post_type'], 'example' );
+		/* translators: 1: the old URL, such as /about/; 2: a URL under it, such as /about/example/; 3: where that one leads, such as /example/. */
+		return sprintf( esc_html__( 'URLs under %1$s now go to the same page at the top level, for example %2$s to %3$s.', 'hierarchy-guard' ), $in_code, '<code>' . esc_html( $example ) . '</code>', '<code>' . esc_html( $top ) . '</code>' );
+	}
+
+	/**
+	 * The field's help, one sentence a line: what an empty field keeps, then
+	 * what a page on this site does, what any other URL does, and that a
+	 * path works instead of a full URL.
+	 *
+	 * @param array<string,mixed> $record  Record.
+	 * @param string              $in_code The old URL, escaped, in <code>.
+	 * @return string[] Escaped HTML.
+	 */
+	private static function help( array $record, string $in_code ): array {
+		if ( Records::is_top_level( $record ) ) {
+			$help = [
+				/* translators: "them" are the URLs under the old URL, which go to the same pages at the top level. */
+				esc_html__( 'Leave this empty to keep sending them to the same page at the top level.', 'hierarchy-guard' ),
+				/* translators: "them" are the URLs under the old URL. */
+				esc_html__( 'Or enter a URL to send them somewhere else.', 'hierarchy-guard' ),
+			];
+		} else {
+			/* translators: "it" is the redirect being edited. */
+			$help = [ esc_html__( 'Leave this empty to keep where it points now.', 'hierarchy-guard' ) ];
+		}
+		/* translators: %s: the old URL, such as /about/team/. */
+		$help[] = sprintf( esc_html__( 'If you enter a page on this site, the redirect follows that page when it moves, and URLs under %s go to the matching URLs under that page.', 'hierarchy-guard' ), $in_code );
+		/* translators: %s: the old URL, such as /about/team/. */
+		$help[] = sprintf( esc_html__( 'If you enter any other URL, only %s itself redirects there, and this redirect no longer covers the URLs under it.', 'hierarchy-guard' ), $in_code );
+		/* translators: %s: an example path, /about/team/. */
+		$help[] = sprintf( esc_html__( 'You can enter a path on this site, such as %s, instead of a full URL.', 'hierarchy-guard' ), '<code>/about/team/</code>' );
+		return $help;
 	}
 
 	/**

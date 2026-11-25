@@ -64,7 +64,6 @@ final class Records {
 	 * Why a save was refused, as the WP_Error's code. Its data says whether
 	 * what was entered is at fault: ['invalid' => bool].
 	 */
-	public const ERROR_NO_URL      = 'hierarchy_guard_no_url';
 	public const ERROR_NOT_HTTP    = 'hierarchy_guard_not_http';
 	public const ERROR_OWN_URL     = 'hierarchy_guard_own_url';
 	public const ERROR_REDIRECTED  = 'hierarchy_guard_redirected';
@@ -360,8 +359,9 @@ final class Records {
 	}
 
 	/**
-	 * A record's old URL in full; under plain permalinks, the URL the old
-	 * path has with pretty ones.
+	 * A record's old URL in full, with the home URL's own scheme whatever
+	 * the request's; under plain permalinks, the URL the old path has with
+	 * pretty ones.
 	 *
 	 * @param string $post_type Post type name.
 	 * @param string $path      Normalized old path.
@@ -369,7 +369,7 @@ final class Records {
 	 */
 	private static function full_old_url( string $post_type, string $path ): string {
 		$old = Paths::url( $post_type, $path );
-		return '' !== $old ? $old : home_url( self::old_url( $post_type, $path ) );
+		return Paths::home_absolute( '' !== $old ? Paths::relative( $old ) : self::old_url( $post_type, $path ) );
 	}
 
 	/**
@@ -388,23 +388,21 @@ final class Records {
 	}
 
 	/**
-	 * The URL the Edit view offers for a record: its URL target, or its
-	 * page's URL. A root-list entry without a URL target, whose subpages are
-	 * top level, offers nothing: the field starts empty.
+	 * Where a record points now, as the Edit view says: its URL target, or
+	 * its page's URL, with the home URL's own scheme whatever the request's.
+	 * A root-list entry without a URL target, whose subpages are top level,
+	 * points to no URL.
 	 *
 	 * @param array{holder:int,target:array{url:string,code:int}|null} $record Record.
 	 * @return string
 	 */
 	public static function target_url( array $record ): string {
 		$url = null !== $record['target'] ? $record['target']['url'] : '';
-		if ( '' !== $url ) {
+		if ( '' !== $url || 0 === $record['holder'] ) {
 			return $url;
 		}
-		if ( $record['holder'] > 0 ) {
-			$link = get_permalink( $record['holder'] );
-			return is_string( $link ) ? $link : '';
-		}
-		return '';
+		$link = get_permalink( $record['holder'] );
+		return is_string( $link ) ? Paths::home_absolute( Paths::relative( $link ) ) : '';
 	}
 
 	/**
@@ -419,68 +417,86 @@ final class Records {
 	}
 
 	/**
-	 * Saves an edit. A path starting with one slash is a URL on this site,
-	 * resolved against the home URL. The URL the Edit view offered, unchanged,
-	 * keeps the target and saves the code; so does an empty field for a
-	 * top-level root-list entry, whose field starts empty. A URL that
-	 * url_to_postid() resolves to a page of the record's own type makes a page
-	 * target: the record moves onto that page, out of the root list or off
-	 * its old holder, and its code goes with it, while the page is published
-	 * and anyone can view it, not under the Trash; a link to any other, a
-	 * draft's preview or a page in the Trash, is refused. The holder's own URL makes it
-	 * a page target again. Any other http(s) URL with a host makes a URL
-	 * target, stored beside the record, unless it is the old URL itself,
-	 * which the server would refuse as a loop, or another old URL this
-	 * plugin redirects, which the server never sends. Anything else is
-	 * refused and nothing is written.
+	 * Saves an edit. An empty field keeps where the record points now and
+	 * saves the code. Anything typed sets a new target: a path starting with
+	 * one slash is a URL on this site, read against the home URL. A URL
+	 * that url_to_postid() resolves to a page of the record's own type makes
+	 * a page target (set_page()); any other http(s) URL with a host makes a
+	 * URL target (set_url()). Anything else is refused and nothing is
+	 * written.
 	 *
 	 * @param array{id:string,holder:int,post_type:string,path:string,old:string,target:array{url:string,code:int}|null} $record Record from find().
-	 * @param string $url  The URL or path entered.
+	 * @param string $url  The URL or path entered, or '' to keep where it points.
 	 * @param int    $code One of Overrides::CODES.
 	 * @return true|WP_Error
 	 */
 	public function save( array $record, string $url, int $code ) {
-		$url  = trim( $url );
-		$type = $record['post_type'];
-		$path = $record['path'];
-		if ( '' === $url && self::is_top_level( $record ) ) {
-			$this->ledger->set_target( $type, $path, 0, '', $code );
+		if ( '' === trim( $url ) ) {
+			$this->ledger->set_target( $record['post_type'], $record['path'], $record['holder'], null !== $record['target'] ? $record['target']['url'] : '', $code );
 			return true;
-		}
-		if ( '' === $url ) {
-			return self::refused( self::ERROR_NO_URL, __( 'Enter the URL or path to redirect to.', 'hierarchy-guard' ) );
 		}
 		$clean = Overrides::url( $url );
-
-		$kept    = null !== $record['target'] ? $record['target']['url'] : '';
-		$offered = self::target_url( $record );
-		// An empty offer never matches.
-		if ( '' !== $clean && '' !== $offered && untrailingslashit( $clean ) === untrailingslashit( esc_url_raw( $offered ) ) ) {
-			$this->ledger->set_target( $type, $path, $record['holder'], $kept, $code );
-			return true;
-		}
 		if ( '' === $clean ) {
 			return self::refused( self::ERROR_NOT_HTTP, __( 'Enter a URL that starts with http:// or https://, or a path on this site that starts with /.', 'hierarchy-guard' ) );
 		}
+		$page = self::page_at( $clean, $record['post_type'] );
+		return null !== $page ? $this->set_page( $record, $page, $code ) : $this->set_url( $record, $clean, $code );
+	}
 
+	/**
+	 * The page of a type a URL names, as url_to_postid() reads it, whatever
+	 * its status.
+	 *
+	 * @param string $url       A URL.
+	 * @param string $post_type Post type name.
+	 * @return WP_Post|null
+	 */
+	private static function page_at( string $url, string $post_type ): ?WP_Post {
 		// phpcs:ignore WordPressVIPMinimum.Functions.RestrictedFunctions.url_to_postid_url_to_postid -- Once per save on an admin screen, never on the front end.
-		$id   = url_to_postid( $clean );
+		$id   = url_to_postid( $url );
 		$page = $id > 0 ? get_post( $id ) : null;
-		if ( ! $page instanceof WP_Post || $page->post_type !== $type ) {
-			// The server refuses a redirect to the URL being requested, as a loop.
-			if ( self::loops( $type, $path, $clean ) ) {
-				return self::refused( self::ERROR_OWN_URL, __( 'That URL is the old URL itself.', 'hierarchy-guard' ) );
-			}
-			// Nor to another old URL this plugin redirects: the server never sends that, as redirects that send each other round would loop.
-			if ( Server::is_here( $clean ) && Server::redirected( new Resolver( $this->ledger ), $clean ) ) {
-				return self::refused( self::ERROR_REDIRECTED, __( 'That URL is another old URL this plugin recorded.', 'hierarchy-guard' ) );
-			}
-			// Another type's page, or any other URL: the record stays where it is.
-			$this->ledger->set_target( $type, $path, $record['holder'], $clean, $code );
-			return true;
+		return $page instanceof WP_Post && $page->post_type === $post_type ? $page : null;
+	}
+
+	/**
+	 * Points a record at a URL: another type's page, or any other URL. The
+	 * record stays where it is. Refused at the old URL itself, which the
+	 * server would refuse as a loop, or at another old URL this plugin
+	 * redirects, which the server never sends.
+	 *
+	 * @param array{holder:int,post_type:string,path:string} $record Record from find().
+	 * @param string                                         $url    An http(s) URL with a host.
+	 * @param int                                            $code   One of Overrides::CODES.
+	 * @return true|WP_Error
+	 */
+	private function set_url( array $record, string $url, int $code ) {
+		if ( self::loops( $record['post_type'], $record['path'], $url ) ) {
+			return self::refused( self::ERROR_OWN_URL, __( 'That URL is the old URL itself.', 'hierarchy-guard' ) );
 		}
+		// Redirects that send each other round would loop.
+		if ( Server::is_here( $url ) && Server::redirected( new Resolver( $this->ledger ), $url ) ) {
+			return self::refused( self::ERROR_REDIRECTED, __( 'That URL is another old URL this plugin recorded.', 'hierarchy-guard' ) );
+		}
+		$this->ledger->set_target( $record['post_type'], $record['path'], $record['holder'], $url, $code );
+		return true;
+	}
+
+	/**
+	 * Points a record at a page of its own type. Its holder makes it a page
+	 * target again. Any other page takes the record: it moves onto that
+	 * page, out of the root list or off its old holder, and its code goes
+	 * with it, while the page is published and anyone can view it, not
+	 * under the Trash; a draft's preview or a page in the Trash is refused.
+	 *
+	 * @param array{id:string,holder:int,post_type:string,path:string,old:string,target:array{url:string,code:int}|null} $record Record from find().
+	 * @param WP_Post $page The page.
+	 * @param int     $code One of Overrides::CODES.
+	 * @return true|WP_Error
+	 */
+	private function set_page( array $record, WP_Post $page, int $code ) {
+		$path = $record['path'];
 		if ( (int) $page->ID === $record['holder'] ) {
-			$this->ledger->set_target( $type, $path, $record['holder'], '', $code );
+			$this->ledger->set_target( $record['post_type'], $path, $record['holder'], '', $code );
 			return true;
 		}
 		if ( Paths::uri( $page ) === $path ) {
@@ -497,7 +513,7 @@ final class Records {
 			return self::refused( self::ERROR_NOT_SAVED, __( 'The redirect could not be saved.', 'hierarchy-guard' ), false );
 		}
 		$this->delete( $record );
-		$this->ledger->set_target( $type, $path, (int) $page->ID, '', $code );
+		$this->ledger->set_target( $record['post_type'], $path, (int) $page->ID, '', $code );
 		return true;
 	}
 
