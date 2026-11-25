@@ -67,12 +67,12 @@ final class Settings {
 	}
 
 	/**
-	 * Whether the built-in redirect server is on. Reads the strings "false" and "0" as off.
+	 * Whether the built-in redirect server is on. A save stores a bool.
 	 *
 	 * @return bool
 	 */
 	public static function serve_redirects(): bool {
-		return rest_sanitize_boolean( self::stored()[ self::KEY_SERVE_REDIRECTS ] );
+		return true === self::stored()[ self::KEY_SERVE_REDIRECTS ];
 	}
 
 	/**
@@ -121,36 +121,58 @@ final class Settings {
 	}
 
 	/**
-	 * Sanitize callback for register_setting().
+	 * Sanitize callback for register_setting(): the one place a saved value
+	 * is read. A value it can't read keeps the one stored, or the default
+	 * when none is. An unticked box sends nothing, so a missing
+	 * serve_redirects is off.
 	 *
 	 * @param mixed $input Raw option value.
-	 * @return array<string,mixed>
+	 * @return array{post_types:string[]|null,trash_policy:string,serve_redirects:bool}
 	 */
 	public static function sanitize( $input ): array {
-		$input = is_array( $input ) ? $input : [];
-		// Absent or null keeps null: every public hierarchical type. The form always
-		// submits the key through a hidden input, so "none checked" arrives as [ '' ].
-		$types = null;
-		if ( isset( $input[ self::KEY_POST_TYPES ] ) ) {
-			$types = array_map( 'sanitize_key', (array) $input[ self::KEY_POST_TYPES ] );
-			$types = array_filter( $types, static fn( string $type ): bool => '' !== $type );
-			$types = array_values( array_intersect( $types, Post_Types::candidates() ) );
-			// Every box checked keeps the default: all types, including ones registered later.
-			if ( [] !== Post_Types::candidates() && [] === array_diff( Post_Types::candidates(), $types ) ) {
-				$types = null;
-			}
-		}
-
-		$policy = isset( $input[ self::KEY_TRASH_POLICY ] ) && is_string( $input[ self::KEY_TRASH_POLICY ] ) ? sanitize_key( $input[ self::KEY_TRASH_POLICY ] ) : self::POLICY_REPARENT;
-		if ( ! in_array( $policy, self::POLICIES, true ) ) {
-			$policy = self::POLICY_REPARENT;
-		}
+		$input  = is_array( $input ) ? $input : [];
+		$stored = self::stored();
+		$types  = array_key_exists( self::KEY_POST_TYPES, $input ) ? self::read_post_types( $input[ self::KEY_POST_TYPES ] ) : false;
+		$policy = self::read_policy( $input[ self::KEY_TRASH_POLICY ] ?? null );
+		$serve  = $input[ self::KEY_SERVE_REDIRECTS ] ?? false;
 
 		return [
-			self::KEY_POST_TYPES      => $types,
-			self::KEY_TRASH_POLICY    => $policy,
-			self::KEY_SERVE_REDIRECTS => rest_sanitize_boolean( $input[ self::KEY_SERVE_REDIRECTS ] ?? false ),
+			self::KEY_POST_TYPES      => false !== $types ? $types : $stored[ self::KEY_POST_TYPES ],
+			self::KEY_TRASH_POLICY    => $policy ?? $stored[ self::KEY_TRASH_POLICY ],
+			self::KEY_SERVE_REDIRECTS => rest_is_boolean( $serve ) ? rest_sanitize_boolean( $serve ) : $stored[ self::KEY_SERVE_REDIRECTS ],
 		];
+	}
+
+	/**
+	 * Post types as sent: null for every type, or a list of names, of which
+	 * those not on offer are dropped. Every type on offer ticked is null too,
+	 * so types registered later are included. The form always sends the key
+	 * through a hidden input, so "none ticked" arrives as [ '' ].
+	 *
+	 * @param mixed $types What arrives.
+	 * @return string[]|null|false False when it isn't null or a list of names.
+	 */
+	private static function read_post_types( $types ) {
+		if ( null === $types ) {
+			return null;
+		}
+		if ( ! is_array( $types ) || [] !== array_filter( $types, static fn( $type ): bool => ! is_string( $type ) ) ) {
+			return false;
+		}
+		$candidates = Post_Types::candidates();
+		$types      = array_values( array_intersect( array_unique( array_map( 'sanitize_key', $types ) ), $candidates ) );
+		return [] !== $candidates && [] === array_diff( $candidates, $types ) ? null : $types;
+	}
+
+	/**
+	 * A trash policy as sent, read as the key it spells.
+	 *
+	 * @param mixed $policy What arrives.
+	 * @return string|null One of Settings::POLICIES, or null when it is none.
+	 */
+	private static function read_policy( $policy ): ?string {
+		$policy = is_string( $policy ) ? sanitize_key( $policy ) : '';
+		return in_array( $policy, self::POLICIES, true ) ? $policy : null;
 	}
 
 	/**
