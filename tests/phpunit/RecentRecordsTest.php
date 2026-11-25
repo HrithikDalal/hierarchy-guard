@@ -23,6 +23,8 @@ use WP_UnitTestCase;
  */
 final class RecentRecordsTest extends WP_UnitTestCase {
 
+	use Error_Reports;
+
 	private Ledger $ledger;
 
 	private int $about;
@@ -140,6 +142,34 @@ final class RecentRecordsTest extends WP_UnitTestCase {
 
 		$this->assertFalse( Recent_Records::deleting() );
 		$this->assertSame( $older, $this->ledger->find( 'page', 'shared' ), 'The older holder answers once the newer one is gone.' );
+	}
+
+	public function test_a_list_write_that_fails_is_reported_and_brought_forward_not_fatal(): void {
+		global $wpdb;
+		$break = static fn( string $sql ): string => str_starts_with( $sql, 'SELECT option_value, autoload' ) && str_contains( $sql, Recent_Records::OPTION ) ? 'SELECT nope FROM nowhere' : $sql;
+		$this->ledger->record( $this->about, 'listed' );
+		wp_clear_scheduled_hook( Recent_Records::REBUILD_HOOK );
+		wp_schedule_single_event( time() + DAY_IN_SECONDS, Recent_Records::REBUILD_HOOK );
+		add_filter( 'query', $break );
+		$errors = $wpdb->suppress_errors( true );
+
+		$recorded = null;
+		$reports  = $this->reports(
+			function () use ( &$recorded ): void {
+				$recorded = $this->ledger->record( $this->about, 'unlisted' );
+			}
+		);
+		$wpdb->suppress_errors( $errors );
+		remove_filter( 'query', $break );
+
+		$this->assertTrue( $recorded, 'The save goes on: the entry is written.' );
+		$this->assertSame( 'unlisted', $this->ledger->paths_for( $this->about )[1] );
+		$this->assertLessThanOrEqual( time() + MINUTE_IN_SECONDS, wp_next_scheduled( Recent_Records::REBUILD_HOOK ), 'The rebuild that adds it to the list runs soon.' );
+		$this->assertCount( 1, self::rebuild_events() );
+		if ( null !== $reports ) {
+			$this->assertCount( 1, $reports );
+			$this->assertStringStartsWith( 'HierarchyGuard\\Recent_Records::write(): The list of the newest redirects on the Redirects tab could not be saved, so it will be rebuilt on the next cron run: hierarchy_guard_recent_records could not be written: ', $reports[0] );
+		}
 	}
 
 	public function test_a_delete_another_plugin_broke_off_is_closed_at_shutdown(): void {
