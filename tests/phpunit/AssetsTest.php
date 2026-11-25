@@ -10,9 +10,12 @@ declare( strict_types=1 );
 namespace HierarchyGuard\Tests;
 
 use HierarchyGuard\Admin\Assets;
+use HierarchyGuard\Admin\Settings_Page;
 use HierarchyGuard\Admin\Tree_View;
+use HierarchyGuard\Ledger;
 use HierarchyGuard\Post_Types;
 use HierarchyGuard\Redirects\Providers;
+use HierarchyGuard\Redirects\Records;
 use HierarchyGuard\Settings;
 use WP_UnitTestCase;
 
@@ -49,7 +52,21 @@ final class AssetsTest extends WP_UnitTestCase {
 		}
 		wp_dequeue_style( 'wp-components' );
 		set_current_screen( 'front' );
+		// The page as later tests find it: under Settings.
+		$this->add_page( 'settings' );
+		unset( $GLOBALS['admin_page_hooks']['options-general.php'], $GLOBALS['submenu']['options-general.php'], $GLOBALS['_parent_pages'][ Settings_Page::SLUG ] );
 		parent::tear_down();
+	}
+
+	/**
+	 * Adds the plugin's page as core does, with core's menu naming the
+	 * Settings menu: its screen is then {menu}_page_hierarchy-guard.
+	 *
+	 * @param string $menu The name core's menu gives the parent, settings for Settings.
+	 */
+	private function add_page( string $menu ): void {
+		$GLOBALS['admin_page_hooks']['options-general.php'] = $menu;
+		( new Settings_Page( new Providers(), new Records( new Ledger() ) ) )->add_page();
 	}
 
 	/**
@@ -241,6 +258,7 @@ final class AssetsTest extends WP_UnitTestCase {
 	public function test_the_redirects_tab_gets_the_bundle_that_asks_before_a_delete(): void {
 		$this->build( 'redirects', [ 'wp-dom-ready' ] );
 		$assets = new Assets( new Providers(), $this->dir );
+		$this->add_page( 'settings' );
 
 		$assets->enqueue_admin( 'settings_page_hierarchy-guard' );
 		$this->assertFalse( wp_script_is( 'hierarchy-guard-redirects', 'enqueued' ), 'Not on the Settings tab.' );
@@ -255,5 +273,19 @@ final class AssetsTest extends WP_UnitTestCase {
 		wp_dequeue_script( 'hierarchy-guard-redirects' );
 		$assets->enqueue_admin( 'options-general.php' );
 		$this->assertFalse( wp_script_is( 'hierarchy-guard-redirects', 'enqueued' ), 'Not on another settings page.' );
+	}
+
+	public function test_the_redirects_tab_s_bundle_loads_on_the_screen_core_gave_the_page(): void {
+		$this->build( 'redirects', [ 'wp-dom-ready' ] );
+		$assets      = new Assets( new Providers(), $this->dir );
+		$_GET['tab'] = 'redirects';
+		// The page added under another menu, such as Tools: core names its screen after that menu.
+		$this->add_page( 'tools' );
+
+		$assets->enqueue_admin( 'settings_page_hierarchy-guard' );
+		$this->assertFalse( wp_script_is( 'hierarchy-guard-redirects', 'enqueued' ), 'Not a screen the page has.' );
+
+		$assets->enqueue_admin( 'tools_page_hierarchy-guard' );
+		$this->assertTrue( wp_script_is( 'hierarchy-guard-redirects', 'enqueued' ), 'The page’s own screen asks before a Delete.' );
 	}
 }

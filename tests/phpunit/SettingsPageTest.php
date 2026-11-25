@@ -37,7 +37,7 @@ final class SettingsPageTest extends WP_UnitTestCase {
 
 	public function tear_down(): void {
 		// add_fields() and add_page() write core's globals; later tests must not see them.
-		unset( $GLOBALS['wp_settings_sections'][ Settings_Page::SLUG ], $GLOBALS['wp_settings_fields'][ Settings_Page::SLUG ], $GLOBALS['submenu']['options-general.php'], $GLOBALS['_registered_pages'][ 'settings_page_' . Settings_Page::SLUG ], $GLOBALS['_parent_pages'][ Settings_Page::SLUG ] );
+		unset( $GLOBALS['wp_settings_sections'][ Settings_Page::SLUG ], $GLOBALS['wp_settings_fields'][ Settings_Page::SLUG ], $GLOBALS['submenu']['options-general.php'], $GLOBALS['_registered_pages'][ Settings_Page::screen() ], $GLOBALS['_parent_pages'][ Settings_Page::SLUG ], $GLOBALS['admin_page_hooks']['options-general.php'] );
 		parent::tear_down();
 	}
 
@@ -103,6 +103,15 @@ final class SettingsPageTest extends WP_UnitTestCase {
 		$this->assertCount( 1, $entry );
 		$this->assertSame( [ 'Hierarchy Guard', 'manage_options' ], [ $entry[0][0], $entry[0][1] ] );
 		$this->assertStringEndsWith( '/wp-admin/options-general.php?page=hierarchy-guard', Settings_Page::url() );
+	}
+
+	public function test_the_page_s_screen_is_the_one_core_gave_it(): void {
+		// As core's menu names the Settings menu once it is built.
+		$GLOBALS['admin_page_hooks']['options-general.php'] = 'settings';
+
+		$this->page->add_page();
+
+		$this->assertSame( 'settings_page_hierarchy-guard', Settings_Page::screen() );
 		$this->assertStringEndsWith( '/wp-admin/options-general.php?page=hierarchy-guard&tab=redirects', Settings_Page::url( Settings_Page::TAB_REDIRECTS ) );
 		$this->assertStringEndsWith( '/wp-admin/options-general.php?page=hierarchy-guard', Settings_Page::url( Settings_Page::TAB_SETTINGS ), 'The Settings tab is the page itself.' );
 		$this->assertSame( [ 'settings', 'redirects' ], [ Settings_Page::TAB_SETTINGS, Settings_Page::TAB_REDIRECTS ], 'The tabs, as the tab argument names them.' );
@@ -330,6 +339,9 @@ final class SettingsPageTest extends WP_UnitTestCase {
 		$html = (string) ob_get_clean();
 
 		$this->assertStringContainsString( 'id="hierarchy-guard-redirects"', $html );
+		ob_start();
+		$this->page->render_trash_policy();
+		$this->assertStringContainsString( '<fieldset id="hierarchy-guard-trash-policy">', (string) ob_get_clean() );
 		$this->assertSame( admin_url( 'options-general.php?page=hierarchy-guard#hierarchy-guard-redirects' ), Settings_Page::redirects_url() );
 		$this->assertSame( admin_url( 'options-general.php?page=hierarchy-guard#hierarchy-guard-trash-policy' ), Settings_Page::policy_url() );
 	}
