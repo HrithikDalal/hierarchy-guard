@@ -66,7 +66,14 @@ final class ChangeLogTest extends WP_UnitTestCase {
 		set_transient( Change_Log::key( $this->admin ), $stored, Change_Log::TTL );
 
 		$this->assertNull( $this->log->latest( $this->admin ), 'Read at its edge, so no screen matches an action it has no arm for.' );
-		$this->assertSame( [ 'trash', 'restore', 'save' ], Change_Log::ACTIONS );
+		$declared = [];
+		foreach ( ( new \ReflectionClass( Change_Log::class ) )->getConstants() as $name => $value ) {
+			if ( str_starts_with( $name, 'ACTION_' ) ) {
+				$declared[] = $value;
+			}
+		}
+		$this->assertSame( $declared, Change_Log::ACTIONS, 'A new ACTION_ constant joins the list.' );
+		$this->assertSame( [ 'trash', 'restore', 'save' ], Change_Log::ACTIONS, 'The stored actions.' );
 	}
 
 	public function test_records_one_change_with_its_root(): void {
