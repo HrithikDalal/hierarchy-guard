@@ -95,10 +95,10 @@ final class SettingsTest extends WP_UnitTestCase {
 	/**
 	 * @dataProvider stored_serve_redirects_values
 	 *
-	 * @param mixed $stored   Raw stored value, as WP-CLI or a direct write leaves it.
+	 * @param mixed $stored   Raw stored value, as a filter on the option could hand it over.
 	 * @param bool  $expected Whether serving is on.
 	 */
-	public function test_serve_redirects_reads_stored_strings_as_booleans( $stored, bool $expected ): void {
+	public function test_serve_redirects_reads_the_stored_bool_as_it_is( $stored, bool $expected ): void {
 		$raw = static fn(): array => [ 'serve_redirects' => $stored ];
 		add_filter( 'pre_option_' . Settings::OPTION, $raw );
 		$this->assertSame( $expected, Settings::serve_redirects() );
@@ -106,44 +106,111 @@ final class SettingsTest extends WP_UnitTestCase {
 	}
 
 	/**
+	 * A save stores only true or false, so only true is on.
+	 *
 	 * @return array<string,array{0:mixed,1:bool}>
 	 */
 	public static function stored_serve_redirects_values(): array {
 		return [
-			'string false' => [ 'false', false ],
-			'string 0'     => [ '0', false ],
-			'string 1'     => [ '1', true ],
-			'boolean true' => [ true, true ],
+			'boolean true'  => [ true, true ],
+			'boolean false' => [ false, false ],
+			'string 1'      => [ '1', false ],
+			'string true'   => [ 'true', false ],
 		];
 	}
 
 	/**
-	 * Trash policies as they may arrive, the form's and others, and what is saved for each.
+	 * Values as a form, WP-CLI or a crafted request may send them, against a
+	 * stored choice of Pages only, Leave subpages where they are, and
+	 * built-in redirects off, with a second type registered.
 	 *
-	 * @return array<string,array{0:mixed,1:string}>
+	 * @return array<string,array{0:array<string,mixed>,1:string,2:mixed}> What arrives, the key looked at, what is saved for it.
 	 */
-	public static function trash_policy_inputs(): array {
+	public static function crafted_inputs(): array {
 		return [
-			'an array'       => [ [ 'keep' ], 'reparent' ],
-			'a nested array' => [ [ [ 'keep' ] ], 'reparent' ],
-			'empty'          => [ '', 'reparent' ],
-			'wrong case'     => [ 'KEEP', 'keep' ],
-			'slashed'        => [ 'k\\eep', 'keep' ],
-			'null'           => [ null, 'reparent' ],
-			'true'           => [ true, 'reparent' ],
-			'unknown'        => [ 'delete', 'reparent' ],
-			'a known one'    => [ 'trash_children', 'trash_children' ],
+			'types: a string'          => [ [ 'post_types' => 'hg_docs' ], 'post_types', [ 'page' ] ],
+			'types: true'              => [ [ 'post_types' => true ], 'post_types', [ 'page' ] ],
+			'types: a nested list'     => [ [ 'post_types' => [ [ 'hg_docs' ] ] ], 'post_types', [ 'page' ] ],
+			'types: a number in it'    => [ [ 'post_types' => [ 'hg_docs', 5 ] ], 'post_types', [ 'page' ] ],
+			'types: absent'            => [ [ 'trash_policy' => 'keep' ], 'post_types', [ 'page' ] ],
+			'types: wrong case'        => [ [ 'post_types' => [ 'HG_DOCS' ] ], 'post_types', [ 'hg_docs' ] ],
+			'types: slashed'           => [ [ 'post_types' => [ 'hg\\_docs' ] ], 'post_types', [ 'hg_docs' ] ],
+			'types: sent twice'        => [ [ 'post_types' => [ '', 'hg_docs', 'hg_docs' ] ], 'post_types', [ 'hg_docs' ] ],
+			'types: an unknown one'    => [ [ 'post_types' => [ '', 'hg_docs', 'bogus' ] ], 'post_types', [ 'hg_docs' ] ],
+			'types: an empty list'     => [ [ 'post_types' => [] ], 'post_types', [] ],
+			'types: none ticked'       => [ [ 'post_types' => [ '' ] ], 'post_types', [] ],
+			'types: every one ticked'  => [ [ 'post_types' => [ '', 'page', 'hg_docs' ] ], 'post_types', null ],
+			'types: null'              => [ [ 'post_types' => null ], 'post_types', null ],
+			'policy: unknown'          => [ [ 'trash_policy' => 'delete' ], 'trash_policy', 'keep' ],
+			'policy: a list'           => [ [ 'trash_policy' => [ 'trash_children' ] ], 'trash_policy', 'keep' ],
+			'policy: a nested list'    => [ [ 'trash_policy' => [ [ 'trash_children' ] ] ], 'trash_policy', 'keep' ],
+			'policy: empty'            => [ [ 'trash_policy' => '' ], 'trash_policy', 'keep' ],
+			'policy: null'             => [ [ 'trash_policy' => null ], 'trash_policy', 'keep' ],
+			'policy: true'             => [ [ 'trash_policy' => true ], 'trash_policy', 'keep' ],
+			'policy: absent'           => [ [ 'post_types' => [ '' ] ], 'trash_policy', 'keep' ],
+			'policy: wrong case'       => [ [ 'trash_policy' => 'TRASH_CHILDREN' ], 'trash_policy', 'trash_children' ],
+			'policy: slashed'          => [ [ 'trash_policy' => 'trash\\_children' ], 'trash_policy', 'trash_children' ],
+			'policy: a known one'      => [ [ 'trash_policy' => 'reparent' ], 'trash_policy', 'reparent' ],
+			'serving: off'             => [ [ 'serve_redirects' => 'off' ], 'serve_redirects', false ],
+			'serving: no'              => [ [ 'serve_redirects' => 'no' ], 'serve_redirects', false ],
+			'serving: yes'             => [ [ 'serve_redirects' => 'yes' ], 'serve_redirects', false ],
+			'serving: a list'          => [ [ 'serve_redirects' => [ '1' ] ], 'serve_redirects', false ],
+			'serving: an empty string' => [ [ 'serve_redirects' => '' ], 'serve_redirects', false ],
+			'serving: 2'               => [ [ 'serve_redirects' => 2 ], 'serve_redirects', false ],
+			'serving: the form\'s 1'   => [ [ 'serve_redirects' => '1' ], 'serve_redirects', true ],
+			'serving: wrong case'      => [ [ 'serve_redirects' => 'TRUE' ], 'serve_redirects', true ],
+			'serving: the number 1'    => [ [ 'serve_redirects' => 1 ], 'serve_redirects', true ],
+			'serving: true'            => [ [ 'serve_redirects' => true ], 'serve_redirects', true ],
+			'serving: false'           => [ [ 'serve_redirects' => 'false' ], 'serve_redirects', false ],
+			'serving: unticked'        => [ [ 'trash_policy' => 'keep' ], 'serve_redirects', false ],
 		];
 	}
 
 	/**
-	 * @dataProvider trash_policy_inputs
+	 * @dataProvider crafted_inputs
 	 *
-	 * @param mixed  $policy What arrives.
-	 * @param string $saved  What is saved.
+	 * @param array<string,mixed> $input What arrives.
+	 * @param string              $key   The setting looked at.
+	 * @param mixed               $saved What is saved for it.
 	 */
-	public function test_a_trash_policy_is_read_as_the_key_it_spells_or_replaced_by_the_default_without_a_warning( $policy, string $saved ): void {
-		$this->assertSame( $saved, Settings::sanitize( [ 'trash_policy' => $policy ] )['trash_policy'], 'Read as the key it spells, else replaced by the default; a PHP warning fails the test.' );
+	public function test_each_setting_is_read_at_the_save_and_a_value_it_cannot_read_keeps_the_stored_one( array $input, string $key, $saved ): void {
+		$this->register_docs();
+		update_option(
+			Settings::OPTION,
+			[
+				'post_types'      => [ 'page' ],
+				'trash_policy'    => 'keep',
+				'serve_redirects' => false,
+			]
+		);
+
+		$this->assertSame( $saved, Settings::sanitize( $input )[ $key ], 'A PHP warning fails the test too.' );
+	}
+
+	public function test_a_value_a_save_cannot_read_keeps_serving_on_when_it_is_on(): void {
+		update_option( Settings::OPTION, [ 'serve_redirects' => true ] );
+
+		$this->assertTrue( Settings::sanitize( [ 'serve_redirects' => 'off' ] )['serve_redirects'] );
+		$this->assertFalse( Settings::sanitize( [ 'serve_redirects' => '0' ] )['serve_redirects'], 'A value it can read turns it off.' );
+	}
+
+	public function test_with_nothing_stored_a_value_a_save_cannot_read_gets_the_default(): void {
+		$this->assertFalse( get_option( Settings::OPTION, false ), 'Precondition: the option was never saved.' );
+
+		$this->assertSame(
+			[
+				'post_types'      => null,
+				'trash_policy'    => 'reparent',
+				'serve_redirects' => false,
+			],
+			Settings::sanitize(
+				[
+					'post_types'      => 'page',
+					'trash_policy'    => 'delete',
+					'serve_redirects' => 'off',
+				]
+			)
+		);
 	}
 
 	public function test_sanitize_reads_the_string_false_as_off(): void {
