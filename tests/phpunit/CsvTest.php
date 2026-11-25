@@ -165,11 +165,6 @@ final class CsvTest extends WP_UnitTestCase {
 		);
 	}
 
-	public function test_an_unknown_layout_falls_back_to_generic(): void {
-		$this->assertSame( 'generic', Csv::layout( 'nope' ) );
-		$this->assertSame( "source,target,code\r\n/about/team/,/company/team/,301\r\n/about/team/leadership/,/company/team/leadership/,301\r\n", Csv::build( 'nope', $this->pairs() ) );
-	}
-
 	public function test_cells_are_quoted_only_when_they_need_it(): void {
 		$this->assertSame( '/a/,"/b,c/","say ""hi""",301', Csv::line( [ '/a/', '/b,c/', 'say "hi"', '301' ] ) );
 	}

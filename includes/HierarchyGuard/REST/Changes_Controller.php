@@ -107,7 +107,7 @@ final class Changes_Controller {
 					'format' => [
 						'type'    => 'string',
 						'enum'    => array_keys( Csv::LAYOUTS ),
-						'default' => 'generic',
+						'default' => Csv::GENERIC,
 					],
 				],
 			]

@@ -198,7 +198,7 @@ final class Notices {
 		}
 
 		$provider = $this->providers->detect();
-		$layout   = null !== $provider ? Csv::layout( (string) ( $provider['csv'] ?? 'generic' ) ) : 'generic';
+		$layout   = null !== $provider ? $provider['csv'] : Csv::GENERIC;
 		$view     = sprintf(
 			'<a href="%1$s" class="hierarchy-guard-view-redirects" data-change="%2$s" data-label="%3$s" download>%4$s</a>',
 			esc_url( self::change_csv_url( (string) $change['id'], $layout ) ),
@@ -209,7 +209,7 @@ final class Notices {
 		);
 
 		if ( null !== $provider ) {
-			$name = trim( (string) ( $provider['name'] ?? '' ) );
+			$name = $provider['name'];
 			/* translators: %s: number of URLs, such as 12 or 1,000+. */
 			$text  = sprintf( _n( '%s URL changed.', '%s URLs changed.', $n, 'hierarchy-guard' ), $shown ) . ' ';
 			$text .= '' !== $name

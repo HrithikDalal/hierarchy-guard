@@ -267,7 +267,7 @@ final class Settings_Page {
 		}
 		$provider = $this->providers->detect();
 		if ( null !== $provider ) {
-			$name = trim( (string) ( $provider['name'] ?? '' ) );
+			$name = $provider['name'];
 			if ( '' !== $name ) {
 				/* translators: %s: name of the detected redirect plugin. */
 				$active = sprintf( __( '%s is active.', 'hierarchy-guard' ), $name );
@@ -455,7 +455,7 @@ final class Settings_Page {
 			esc_html__( 'Redirect old URLs to their new pages', 'hierarchy-guard' )
 		);
 
-		$name = null !== $provider ? trim( (string) ( $provider['name'] ?? '' ) ) : '';
+		$name = null !== $provider ? $provider['name'] : '';
 		if ( null !== $provider && '' !== $name ) {
 			/* translators: %s: name of the detected redirect plugin. */
 			$help = sprintf( __( '%s is active and can redirect old URLs to their new pages instead.', 'hierarchy-guard' ), $name );

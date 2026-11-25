@@ -25,6 +25,15 @@ if ( ! defined( 'ABSPATH' ) ) {
  */
 final class Csv {
 
+	/**
+	 * The plain layout, for a plugin whose import format isn't documented.
+	 */
+	public const GENERIC = 'generic';
+
+	/**
+	 * The layouts, by name. A name reaches Csv checked: the CSV route's
+	 * format by its REST enum, a provider's by Providers::detect().
+	 */
 	public const LAYOUTS = [
 		'redirection' => [
 			'source' => 'old',
@@ -53,7 +62,7 @@ final class Csv {
 			'request'     => 'old',
 			'destination' => 'new',
 		],
-		'generic'     => [
+		self::GENERIC => [
 			'source' => 'old',
 			'target' => 'new',
 			'code'   => 'code',
@@ -78,26 +87,15 @@ final class Csv {
 	private const FULL_TARGETS = [ 'srm' ];
 
 	/**
-	 * A known layout name, falling back to generic.
-	 *
-	 * @param string $layout Requested layout.
-	 * @return string
-	 */
-	public static function layout( string $layout ): string {
-		return isset( self::LAYOUTS[ $layout ] ) ? $layout : 'generic';
-	}
-
-	/**
 	 * The whole file: a header row, then one row per pair. A protocol-relative
 	 * target gets the home URL's scheme, since Yoast SEO Premium and Simple
 	 * 301 Redirects would read it as a path.
 	 *
-	 * @param string                                                  $layout Layout name.
+	 * @param string                                                  $layout One of the LAYOUTS names.
 	 * @param array<int,array{old:string,new:string,temporary?:bool}> $pairs  Old URLs relative to the home URL, new ones relative too or a URL target as set, and whether each is temporary.
 	 * @return string
 	 */
 	public static function build( string $layout, array $pairs ): string {
-		$layout = self::layout( $layout );
 		// The home URL's scheme, not the request's, as Paths::home_absolute() decides it.
 		$home   = Paths::home_absolute( '/' );
 		$scheme = (string) wp_parse_url( $home, PHP_URL_SCHEME );
@@ -121,7 +119,7 @@ final class Csv {
 	/**
 	 * One pair's cells in a layout.
 	 *
-	 * @param string $layout    Layout name.
+	 * @param string $layout    One of the LAYOUTS names.
 	 * @param string $old_url   Old URL.
 	 * @param string $new_url   New URL.
 	 * @param bool   $temporary Whether a restore from the trash could still undo it.
@@ -135,7 +133,7 @@ final class Csv {
 			'code'   => $temporary ? '302' : '301',
 			'format' => 'plain',
 		];
-		return array_values( array_map( static fn( string $field ): string => $cells[ $field ], self::LAYOUTS[ self::layout( $layout ) ] ) );
+		return array_values( array_map( static fn( string $field ): string => $cells[ $field ], self::LAYOUTS[ $layout ] ) );
 	}
 
 	/**
@@ -166,10 +164,10 @@ final class Csv {
 	/**
 	 * The download's file name.
 	 *
-	 * @param string $layout Layout name.
+	 * @param string $layout One of the LAYOUTS names.
 	 * @return string
 	 */
 	public static function filename( string $layout ): string {
-		return sprintf( 'hierarchy-guard-redirects-%s-%s.csv', self::layout( $layout ), gmdate( 'Y-m-d' ) );
+		return sprintf( 'hierarchy-guard-redirects-%s-%s.csv', $layout, gmdate( 'Y-m-d' ) );
 	}
 }
