@@ -302,16 +302,17 @@ final class Recent_Records {
 	public static function add( string $post_type, array $meta_ids ): void {
 		self::schedule_next();
 		self::$added[ $post_type ] = array_merge( self::$added[ $post_type ] ?? [], $meta_ids );
-		if ( ! Ledger::held() ) {
-			self::flush();
-		}
+		Ledger::settle();
 	}
 
 	/**
-	 * Takes entries out of the list when their rows are deleted, by
-	 * forget(), prune() or claim(): hooked on deleted_post_meta. Other keys
-	 * cost a prefix check. The rows of a post being deleted for good leave
-	 * the list all at once, when the delete is done (begin_delete(),
+	 * Takes entries out of the list when their rows are deleted, however
+	 * that happens: hooked on deleted_post_meta. Other keys cost a prefix
+	 * check. An entry going changes what lookups answer, so the cached
+	 * lookups are dropped too, once per batch while the ledger's writes are
+	 * held: this also covers a post whose delete was closed early by a
+	 * delete started inside it. The rows of the post whose delete is open
+	 * leave the list all at once, when it is done (begin_delete(),
 	 * end_delete()).
 	 *
 	 * @param int[]  $meta_ids  Meta IDs deleted.
@@ -323,9 +324,8 @@ final class Recent_Records {
 			return;
 		}
 		self::drop( array_map( 'intval', (array) $meta_ids ) );
-		if ( ! Ledger::held() ) {
-			self::flush();
-		}
+		Ledger::invalidate();
+		Ledger::settle();
 	}
 
 	/**

@@ -122,6 +122,26 @@ final class RecentRecordsTest extends WP_UnitTestCase {
 		$this->assertSame( 'old-kept', $this->ledger->paths_for( $kept )[0] );
 	}
 
+	public function test_a_delete_started_inside_another_post_s_delete_still_drops_the_outer_post_s_lookups(): void {
+		[ $older ] = $this->holder( 'older', 'shared' );
+		[ $newer ] = $this->holder( 'newer', 'shared' );
+		$subpage   = self::factory()->post->create( [ 'post_type' => 'page' ] );
+		$this->assertSame( $newer, $this->ledger->find( 'page', 'shared' ), 'Precondition: the lookup is cached.' );
+		// Another plugin deletes a subpage with no entries along with its page, as cascade deletes do.
+		$cascade = static function ( $post_id ) use ( $newer, $subpage ): void {
+			if ( (int) $post_id === $newer ) {
+				wp_delete_post( $subpage, true );
+			}
+		};
+		add_action( 'before_delete_post', $cascade, 10 );
+
+		wp_delete_post( $newer, true );
+		remove_action( 'before_delete_post', $cascade, 10 );
+
+		$this->assertFalse( Recent_Records::deleting() );
+		$this->assertSame( $older, $this->ledger->find( 'page', 'shared' ), 'The older holder answers once the newer one is gone.' );
+	}
+
 	public function test_a_delete_another_plugin_broke_off_is_closed_at_shutdown(): void {
 		[ $first ]           = $this->holder( 'first', 'shared' );
 		[ $broken, $listed ] = $this->holder( 'broken', 'old-broken' );
