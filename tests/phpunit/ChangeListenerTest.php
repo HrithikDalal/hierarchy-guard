@@ -417,8 +417,8 @@ final class ChangeListenerTest extends WP_UnitTestCase {
 		$this->assertSame( [ 'list', true ], $made( fn() => $this->as_quick_edit( $rename( $this->about, 'a2' ) ) ), 'Quick Edit shows it in place.' );
 		$this->assertSame( [ 'list', false ], $made( fn() => $this->bulk_edit( [ $this->team ], $this->company ) ), 'The Pages list prints it when core redirects back.' );
 		$this->assertSame( [ 'editor', true ], $made( fn() => $this->assertSame( 200, $this->rest_save( $this->about, 'a3' ) ) ), 'The block editor shows it in place.' );
-		$this->assertSame( [ '', false ], $made( $rename( $this->about, 'a4' ) ), 'Code saves it nowhere in particular.' );
-		$this->assertSame( [ 'classic', 'list', 'editor', '' ], [ Change_Log::ORIGIN_CLASSIC, Change_Log::ORIGIN_LIST, Change_Log::ORIGIN_EDITOR, Change_Log::ORIGIN_OTHER ], 'The stored origins.' );
+		$this->assertSame( [ 'other', false ], $made( $rename( $this->about, 'a4' ) ), 'Code saves it nowhere in particular.' );
+		$this->assertSame( [ 'classic', 'list', 'editor', 'other' ], [ Change_Log::ORIGIN_CLASSIC, Change_Log::ORIGIN_LIST, Change_Log::ORIGIN_EDITOR, Change_Log::ORIGIN_OTHER ], 'The stored origins.' );
 	}
 
 	public function test_a_rest_save_that_changes_the_slug_records_a_change(): void {

@@ -57,7 +57,7 @@ final class Change_Log {
 	public const ORIGIN_CLASSIC = 'classic';
 	public const ORIGIN_LIST    = 'list';
 	public const ORIGIN_EDITOR  = 'editor';
-	public const ORIGIN_OTHER   = '';
+	public const ORIGIN_OTHER   = 'other';
 
 	/**
 	 * The fields of a root's entry a job's record holds.

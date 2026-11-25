@@ -305,11 +305,15 @@ final class PluginTest extends WP_UnitTestCase {
 				"Overview::describe 'trash_policy'"        => 1,
 				"Overview::lock_holder 'trash'"            => 1,
 				"Overview::ref 'trash'"                    => 1,
+				// Core's author-other row class.
+				"Overview::row_classes 'other'"            => 1,
 				"Overview::trash_link 'trash'"             => 1,
 				// The dropped pairs' blocks under the Trash, an array key.
 				"Pairs::dropped 'trashed'"                 => 1,
 				"Pairs_Blocks::live_target 'trash'"        => 1,
 				"Pairs_Blocks::trash_blocks 'trash'"       => 1,
+				// The route kind other.
+				"Prefetched_View::is_404 'other'"          => 1,
 				// Each redirect plugin's active field.
 				"Providers::all 'active'"                  => 7,
 				"Records::page_reason 'trash'"             => 1,
@@ -317,10 +321,12 @@ final class PluginTest extends WP_UnitTestCase {
 				// The Redirects tab's own Save action.
 				"Redirect_Edit::handle 'save'"             => 1,
 				"Request::core_ids 'trash'"                => 1,
-				// The route kind none.
+				// The route kinds none and other.
 				"Rules::is_404 'none'"                     => 1,
+				"Rules::kind 'other'"                      => 1,
 				"Rules::rewrite_once 'trash'"              => 1,
 				"Rules::route 'none'"                      => 1,
+				"Rules::route 'other'"                     => 1,
 				// Core's key for a plugin's Settings link.
 				"Settings_Page::action_links 'settings'"   => 1,
 				"Subtree::NOT_LIVE 'trash'"                => 1,
