@@ -9,6 +9,7 @@ declare( strict_types=1 );
 
 namespace HierarchyGuard\Admin;
 
+use HierarchyGuard\Overview;
 use HierarchyGuard\Post_Types;
 use HierarchyGuard\Subtree;
 use WP_Post;
@@ -35,8 +36,13 @@ final class Tree_View {
 	public const VIEW              = 'tree';
 	public const OPEN_VAR          = 'hierarchy_guard_open';
 	public const CHILDREN_PAGE_VAR = 'hierarchy_guard_children_page';
-	public const PER_PAGE          = 50;
 	public const SCRIPT            = 'hierarchy_guard_tree_script';
+
+	/**
+	 * Subpages shown under an opened page at a time, here and by the
+	 * script: as many as the hierarchy route reads at once.
+	 */
+	public const PER_PAGE = Overview::MAX_CHILDREN_PER_PAGE;
 
 	/**
 	 * Which Tree view a list shows: the tree, a search in it, or none.
@@ -398,9 +404,23 @@ final class Tree_View {
 
 		printf( '<input type="hidden" name="%1$s" value="%2$s">', esc_attr( self::QUERY_VAR ), esc_attr( self::VIEW ) );
 		echo match ( $mode ) { // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Each arm escapes its parts.
-			self::MODE_SEARCH => sprintf( '<span class="hierarchy-guard-back"><a href="%1$s">%2$s</a></span>', esc_url( self::url( $type ) ), esc_html__( 'Back to the tree', 'hierarchy-guard' ) ),
-			self::MODE_TREE   => sprintf( '<span class="hierarchy-guard-tree" hidden data-type="%1$s" data-place="%2$s"></span>', esc_attr( $type ), esc_url( self::place_url( $type ) ) ),
+			self::MODE_SEARCH => sprintf( '<span class="%1$s"><a href="%2$s">%3$s</a></span>', esc_attr( Contract::CLASS_BACK ), esc_url( self::url( $type ) ), esc_html__( 'Back to the tree', 'hierarchy-guard' ) ),
+			self::MODE_TREE   => sprintf( '<span class="%1$s" hidden%2$s></span>', esc_attr( Contract::CLASS_TREE ), Contract::attributes( self::tree_data( $type ) ) ), // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped by Contract::attributes().
 		};
+	}
+
+	/**
+	 * What the tree's script reads from the screen: the post type, and the
+	 * view at its current page and sort.
+	 *
+	 * @param string $type Post type name.
+	 * @return array<string,string> By data attribute.
+	 */
+	private static function tree_data( string $type ): array {
+		return [
+			Contract::DATA_TYPE  => $type,
+			Contract::DATA_PLACE => esc_url( self::place_url( $type ) ),
+		];
 	}
 
 	/**
@@ -415,7 +435,8 @@ final class Tree_View {
 			return;
 		}
 		printf(
-			'<div class="alignleft actions"><a class="hierarchy-guard-collapse" href="%1$s">%2$s</a></div>',
+			'<div class="alignleft actions"><a class="%1$s" href="%2$s">%3$s</a></div>',
+			esc_attr( Contract::CLASS_COLLAPSE ),
 			esc_url( self::place_url( $type ) ),
 			esc_html__( 'Collapse all', 'hierarchy-guard' )
 		);

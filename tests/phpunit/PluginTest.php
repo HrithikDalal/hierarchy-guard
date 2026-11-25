@@ -373,6 +373,68 @@ final class PluginTest extends WP_UnitTestCase {
 		);
 	}
 
+	public function test_each_name_the_scripts_read_is_written_only_in_the_contract(): void {
+		$this->assertContains( 'data-hierarchy-guard-confirm', self::contract_names(), 'The guard reads the names Contract declares.' );
+		$this->assertNotContains( 'inline-edit-save', self::contract_names(), 'Core’s own names are core’s.' );
+		$this->assertSame(
+			[],
+			self::contract_names_outside_the_contract(),
+			'Each class, data attribute and key the server prints for the scripts is written once, as a Contract constant, and printed through it.'
+		);
+	}
+
+	/**
+	 * Every string in includes/ outside Contract that spells a name Contract
+	 * itself declares, by the method it sits in: a whole literal, or a name
+	 * inside a longer string such as markup, with no letter, digit, - or _ on
+	 * either side. The names Contract takes from another class are guarded by
+	 * that class, and core's own names are core's.
+	 *
+	 * @return array<string,int> "Class::method 'name'" => uses.
+	 */
+	private static function contract_names_outside_the_contract(): array {
+		$names = self::contract_names();
+		$found = [];
+		self::each_token(
+			static function ( array $tokens, int $i, string $owner, string $method ) use ( $names, &$found ): void {
+				$token = $tokens[ $i ];
+				if ( 'Contract' === $owner || ! is_array( $token ) || ! in_array( $token[0], [ T_CONSTANT_ENCAPSED_STRING, T_ENCAPSED_AND_WHITESPACE ], true ) ) {
+					return;
+				}
+				foreach ( $names as $name ) {
+					if ( 1 === preg_match( '/(?<![\w-])' . preg_quote( $name, '/' ) . '(?![\w-])/', $token[1] ) ) {
+						$at           = $method . " '" . $name . "'";
+						$found[ $at ] = ( $found[ $at ] ?? 0 ) + 1;
+					}
+				}
+			}
+		);
+		ksort( $found );
+		return $found;
+	}
+
+	/**
+	 * The names Contract declares itself, as literals, that hold a - or an _
+	 * and so can be found inside a longer string; not core's CORE_ names.
+	 *
+	 * @return string[]
+	 */
+	private static function contract_names(): array {
+		$names = [];
+		self::each_token(
+			static function ( array $tokens, int $i, string $owner, string $method ) use ( &$names ): void {
+				$token = $tokens[ $i ];
+				if ( 'Contract' === $owner && is_array( $token ) && T_CONSTANT_ENCAPSED_STRING === $token[0] && '=' === $tokens[ $i - 1 ] && ! str_starts_with( $method, 'Contract::CORE_' ) ) {
+					$name = substr( $token[1], 1, -1 );
+					if ( 1 === preg_match( '/[-_]/', $name ) ) {
+						$names[] = $name;
+					}
+				}
+			}
+		);
+		return $names;
+	}
+
 	/**
 	 * The closed sets: each is the constants of a class that start with a
 	 * prefix, and whether its values are array keys, so a key or index

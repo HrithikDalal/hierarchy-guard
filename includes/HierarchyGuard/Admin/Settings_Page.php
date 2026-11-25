@@ -319,7 +319,7 @@ final class Settings_Page {
 		}
 
 		$bulk = __( 'Delete the selected redirects?', 'hierarchy-guard' ) . ' ' . __( 'This can’t be undone.', 'hierarchy-guard' );
-		printf( '<form method="get" id="hierarchy-guard-redirects-list" data-hierarchy-guard-confirm="%s">', esc_attr( $bulk ) );
+		printf( '<form method="get" id="hierarchy-guard-redirects-list"%s>', Contract::attributes( [ Contract::DATA_CONFIRM => $bulk ] ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped by Contract::attributes().
 		printf( '<input type="hidden" name="page" value="%s">', esc_attr( self::SLUG ) );
 		printf( '<input type="hidden" name="tab" value="%s">', esc_attr( self::TAB_REDIRECTS ) );
 		$table->search_box( __( 'Search Redirects', 'hierarchy-guard' ), 'hierarchy-guard-search' );

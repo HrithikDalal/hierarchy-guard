@@ -2,10 +2,11 @@
 /**
  * The tree grid on core's list table.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import apiFetch from '@wordpress/api-fetch';
 import { speak } from '@wordpress/a11y';
 import { setLocaleData } from '@wordpress/i18n';
+import config from '../../common/config';
 import bindTree from '..';
 import { child, coreRow, mountScreen, page } from './fixture';
 
@@ -51,6 +52,12 @@ const topLevel = () =>
 
 describe( 'the tree grid', () => {
 	let fetchChildren;
+
+	beforeAll( () => {
+		// As the server prints them by default.
+		config.cap = 1000;
+		config.namespace = 'hierarchy-guard/v1';
+	} );
 
 	beforeEach( () => {
 		fetchChildren = vi.fn( ( id, number ) =>

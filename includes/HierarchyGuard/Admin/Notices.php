@@ -200,11 +200,16 @@ final class Notices {
 		$provider = $this->providers->detect();
 		$layout   = null !== $provider ? $provider['csv'] : Csv::GENERIC;
 		$view     = sprintf(
-			'<a href="%1$s" class="hierarchy-guard-view-redirects" data-change="%2$s" data-label="%3$s" download>%4$s</a>',
+			'<a href="%1$s" class="%2$s"%3$s download>%4$s</a>',
 			esc_url( self::change_csv_url( (string) $change['id'], $layout ) ),
-			esc_attr( (string) $change['id'] ),
-			/* translators: %s: number of redirects, such as 12 or 1,000+. */
-			esc_attr( sprintf( __( 'View redirects (%s)', 'hierarchy-guard' ), $shown ) ),
+			esc_attr( Contract::CLASS_VIEW_REDIRECTS ),
+			Contract::attributes(
+				[
+					Contract::DATA_CHANGE => (string) $change['id'],
+					/* translators: %s: number of redirects, such as 12 or 1,000+. */
+					Contract::DATA_LABEL  => sprintf( __( 'View redirects (%s)', 'hierarchy-guard' ), $shown ),
+				]
+			),
 			esc_html__( 'Download redirects (CSV)', 'hierarchy-guard' )
 		);
 
@@ -306,7 +311,7 @@ final class Notices {
 				[
 					'type'               => 'info',
 					'dismissible'        => true,
-					'additional_classes' => [ 'hierarchy-guard-nudge' ],
+					'additional_classes' => [ Contract::CLASS_NUDGE ],
 				]
 			);
 		}
@@ -378,7 +383,7 @@ final class Notices {
 			[
 				'type'               => $notice['type'],
 				'dismissible'        => true,
-				'additional_classes' => [ 'hierarchy-guard-urls' ],
+				'additional_classes' => [ Contract::CLASS_URLS ],
 			]
 		);
 	}

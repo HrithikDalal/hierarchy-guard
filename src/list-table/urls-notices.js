@@ -3,6 +3,7 @@
  * change, and a later change replaces it, so a new notice takes the earlier
  * notices' links to theirs.
  */
+import contract from '../common/contract.json';
 
 /**
  * Removes the link to its change's redirects from every URLs notice on the
@@ -13,7 +14,7 @@
  */
 export function retireUrlsNotices( doc ) {
 	doc.querySelectorAll(
-		'.hierarchy-guard-urls .hierarchy-guard-view-redirects'
+		`.${ contract.CLASS_URLS } .${ contract.CLASS_VIEW_REDIRECTS }`
 	).forEach( ( link ) => {
 		const next = link.nextElementSibling;
 		if ( next && 'true' === next.getAttribute( 'aria-hidden' ) ) {

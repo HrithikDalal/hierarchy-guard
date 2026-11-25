@@ -13,6 +13,7 @@ import { useEffect, useRef, useState } from '@wordpress/element';
 import { __, _x, sprintf } from '@wordpress/i18n';
 import { csvUrl, fetchPairs } from './api';
 import config from './config';
+import contract from './contract.json';
 import { loadingText, speakLoading, waiting } from './loading';
 import {
 	copiedSentence,
@@ -140,7 +141,7 @@ export default function RedirectsModal( {
 
 	// The modal lists the pairs, which the server may redirect even when it does not redirect to the page itself.
 	const { serving, provider } = pairsRedirects( redirects );
-	const layout = provider ? provider.csv : 'generic';
+	const layout = provider ? provider.csv : contract.CSV_GENERIC;
 	const name = provider && provider.name ? provider.name : '';
 
 	const copyAll = () => {

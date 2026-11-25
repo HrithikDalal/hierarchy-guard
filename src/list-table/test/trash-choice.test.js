@@ -1,7 +1,8 @@
 /**
  * What the trash dialog sends and shows.
  */
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
+import config from '../../common/config';
 import {
 	confirmedPolicy,
 	dialogSentence,
@@ -10,6 +11,11 @@ import {
 	rowTitle,
 	showsDenied,
 } from '../trash-choice';
+
+beforeAll( () => {
+	// The count cap, as the server prints it by default.
+	config.cap = 1000;
+} );
 
 const page = ( policy, denied = false, deniedTrash = false ) => ( {
 	policy,

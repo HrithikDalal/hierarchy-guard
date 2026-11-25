@@ -7,6 +7,7 @@ import { __ } from '@wordpress/i18n';
 import { fetchHierarchy, fetchPairs } from '../common/api';
 import { changeNotice, newChange } from '../common/change-notice';
 import config from '../common/config';
+import contract from '../common/contract.json';
 import { open } from '../common/mount';
 import RedirectsModal from '../common/redirects-modal';
 import { speakAfterSave, warningText } from './quick-edit-words';
@@ -60,13 +61,13 @@ function printNotice( notice, source, redirects, postId ) {
 		return;
 	}
 	const box = window.document.createElement( 'div' );
-	box.className = `notice notice-${ notice.status } is-dismissible hierarchy-guard-urls`;
+	box.className = `notice notice-${ notice.status } is-dismissible ${ contract.CLASS_URLS }`;
 	const text = window.document.createElement( 'p' );
 	text.textContent = notice.sentence + ' ';
 	if ( source && notice.view ) {
 		const button = window.document.createElement( 'button' );
 		button.type = 'button';
-		button.className = 'button-link hierarchy-guard-view-redirects';
+		button.className = `button-link ${ contract.CLASS_VIEW_REDIRECTS }`;
 		button.setAttribute( 'aria-haspopup', 'dialog' );
 		button.textContent = notice.view;
 		button.addEventListener( 'click', () => {
@@ -154,7 +155,7 @@ function announce( postId, change, redirects ) {
  */
 function attach( postId ) {
 	const cell = window.document.querySelector(
-		`#post-${ postId } .hierarchy-guard-cell`
+		`#post-${ postId } .${ contract.CLASS_CELL }`
 	);
 	const form = window.document.getElementById( `edit-${ postId }` );
 	if (
