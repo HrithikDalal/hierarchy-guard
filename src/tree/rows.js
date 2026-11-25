@@ -272,7 +272,8 @@ function hierarchyContent( doc, child, context, labels ) {
 	const count = child.children_count;
 	const data = {
 		[ contract.DATA_ID ]: child.id,
-		[ contract.DATA_CHILDREN ]: child.children_capped ? count + 1 : count,
+		[ contract.DATA_CHILDREN ]: count,
+		[ contract.DATA_CAPPED ]: child.children_capped ? 1 : 0,
 		[ contract.DATA_STATUS ]: child.status,
 		[ contract.DATA_LEVEL ]: context.level,
 		[ contract.DATA_PARENT ]: context.parent,

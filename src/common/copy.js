@@ -171,26 +171,24 @@ function genericTail( policy ) {
 /**
  * The sentence shown while the dialog checks the subpages, from the row alone.
  *
- * @param {string} title    Page title.
- * @param {number} children Direct subpages, from the Hierarchy column.
- * @param {string} policy   Policy.
+ * @param {string}  title    Page title.
+ * @param {number}  children Direct subpages, from the Hierarchy column, at most the cap.
+ * @param {boolean} capped   Whether more than the cap exist.
+ * @param {string}  policy   Policy.
  * @return {string} Sentence.
  */
-export function initialSentence( title, children, policy ) {
+export function initialSentence( title, children, capped, policy ) {
 	return (
 		sprintf(
 			/* translators: 1: page title, 2: number of subpages. */
 			_n(
 				'“%1$s” has %2$s subpage.',
 				'“%1$s” has %2$s subpages.',
-				Math.min( children, config.cap ),
+				children,
 				'hierarchy-guard'
 			),
 			title,
-			formatCount(
-				Math.min( children, config.cap ),
-				children > config.cap
-			)
+			formatCount( children, capped )
 		) +
 		' ' +
 		genericTail( policy )

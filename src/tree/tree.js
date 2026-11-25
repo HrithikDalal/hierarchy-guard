@@ -419,7 +419,8 @@ export function createTree( { body, data, cap, fetchChildren } ) {
 		if ( ! cell ) {
 			return;
 		}
-		cell.dataset.children = String( capped ? total + 1 : total );
+		cell.dataset.children = String( total );
+		cell.dataset.capped = capped ? '1' : '0';
 		const count = cell.querySelector(
 			`a[href*="${ contract.PARAM_UNDER }"]`
 		);
@@ -468,6 +469,7 @@ export function createTree( { body, data, cap, fetchChildren } ) {
 		}
 		if ( cell ) {
 			cell.dataset.children = '0';
+			cell.dataset.capped = '0';
 			delete cell.dataset.open;
 			const dash = doc.createElement( 'span' );
 			dash.setAttribute( 'aria-hidden', 'true' );
@@ -764,12 +766,11 @@ export function createTree( { body, data, cap, fetchChildren } ) {
 				return;
 			}
 			takeOut( more );
-			const total = Number( cell.dataset.children || 0 );
 			addMore(
 				row,
 				Number( more.dataset.page || 0 ),
-				Math.min( total, cap ),
-				total > cap,
+				Number( cell.dataset.children || 0 ),
+				'1' === cell.dataset.capped,
 				more.matches( 'a' )
 			);
 		} );

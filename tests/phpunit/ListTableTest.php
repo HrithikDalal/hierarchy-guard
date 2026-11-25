@@ -242,7 +242,7 @@ final class ListTableTest extends WP_UnitTestCase {
 	public function test_a_cell_shows_the_parent_and_the_subpage_count(): void {
 		$cell = $this->cell( $this->ids['about'] );
 
-		$this->assertStringContainsString( 'data-children="2"', $cell );
+		$this->assertStringContainsString( 'data-id="' . $this->ids['about'] . '" data-children="2" data-capped="0" data-status="publish" data-parent="' . $this->ids['company'] . '"', $cell, 'The parent the row has now, which Bulk Edit compares with the one chosen.' );
 		$this->assertStringContainsString( '<span class="screen-reader-text">Parent Page: </span><a href="', $cell );
 		$this->assertStringContainsString( '>Company</a><span aria-hidden="true"> · </span><a href="' . esc_url( List_Table::filter_url( 'page', $this->ids['about'] ) ) . '" aria-label="View the 2 subpages of “About”">2 subpages</a>', $cell );
 	}
@@ -276,7 +276,7 @@ final class ListTableTest extends WP_UnitTestCase {
 		$cell = $this->cell( $this->ids['about'] );
 
 		$this->assertStringContainsString( '1+ subpage</a>', $cell );
-		$this->assertStringContainsString( 'data-children="2"', $cell );
+		$this->assertStringContainsString( 'data-children="1" data-capped="1"', $cell, 'The count shown, up to the cap, and whether more exist.' );
 	}
 
 	public function test_a_screen_of_rows_is_counted_in_one_query(): void {
@@ -633,7 +633,7 @@ final class ListTableTest extends WP_UnitTestCase {
 		$this->assertStringNotContainsString( 'Parent:', $cell, 'The indent shows the parent.' );
 		$this->assertStringContainsString( '<a class="hierarchy-guard-toggle" href="' . esc_url( Tree_View::place_url( 'page', $this->ids['team'] ) ) . '"><span class="dashicons dashicons-arrow-right-alt2" aria-hidden="true"></span><span class="screen-reader-text">Show the subpages of “Team”</span></a>', $cell, 'Without JavaScript the toggle reloads the view opened at the page.' );
 		$this->assertStringContainsString( 'aria-label="View the 1 subpage of “Team”">1 subpage</a>', $cell );
-		$this->assertStringContainsString( 'data-id="' . $this->ids['team'] . '" data-children="1" data-status="publish" data-level="2" data-parent="' . $this->ids['about'] . '" data-page="1" data-position="2" data-setsize="2"', $cell );
+		$this->assertStringContainsString( 'data-id="' . $this->ids['team'] . '" data-children="1" data-capped="0" data-status="publish" data-level="2" data-parent="' . $this->ids['about'] . '" data-page="1" data-position="2" data-setsize="2"', $cell );
 	}
 
 	public function test_an_opened_tree_row_closes_to_its_parent_and_says_what_it_shows(): void {
@@ -659,7 +659,10 @@ final class ListTableTest extends WP_UnitTestCase {
 		add_filter( 'hierarchy_guard_count_cap', static fn(): int => 1 );
 		$this->tree_table( [ $this->ids['company'] ], $this->ids['about'] );
 
-		$this->assertStringContainsString( '<span class="hierarchy-guard-capped">Only the 1 oldest subpage is shown.</span>', $this->cell( $this->ids['about'] ) );
+		$cell = $this->cell( $this->ids['about'] );
+
+		$this->assertStringContainsString( '<span class="hierarchy-guard-capped">Only the 1 oldest subpage is shown.</span>', $cell );
+		$this->assertStringContainsString( 'data-children="1" data-capped="1"', $cell, 'The script reads past the cap from its own attribute.' );
 	}
 
 	public function test_a_tree_row_the_user_may_not_edit_has_no_toggle_but_keeps_its_count(): void {

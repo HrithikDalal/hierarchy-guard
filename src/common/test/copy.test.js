@@ -106,7 +106,7 @@ describe( 'the trash dialog', () => {
 	} );
 
 	it( 'says something useful before the subpages are checked', () => {
-		expect( initialSentence( 'Team', 2, 'reparent' ) ).toBe(
+		expect( initialSentence( 'Team', 2, false, 'reparent' ) ).toBe(
 			'“Team” has 2 subpages. The subpages move up one level and get new URLs.'
 		);
 	} );
@@ -155,7 +155,7 @@ describe( 'the trash dialog', () => {
 
 	it( 'shows a capped direct count with a plus', () => {
 		expect(
-			initialSentence( 'Team', 1001, 'reparent' ).startsWith(
+			initialSentence( 'Team', 1000, true, 'reparent' ).startsWith(
 				'“Team” has 1,000+ subpages.'
 			)
 		).toBe( true );

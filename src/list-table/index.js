@@ -16,16 +16,34 @@ import '../common/modal.scss';
 import './list-table.scss';
 
 /**
- * A row's live child count, from the Hierarchy column's cell.
+ * A row's Hierarchy cell, or null.
+ *
+ * @param {number} id Post ID.
+ * @return {HTMLElement|null} Cell.
+ */
+const cellOf = ( id ) =>
+	window.document.querySelector( `#post-${ id } .${ contract.CLASS_CELL }` );
+
+/**
+ * A row's live child count, from the Hierarchy column's cell, at most the cap.
  *
  * @param {number} id Post ID.
  * @return {number} Count.
  */
 function childCount( id ) {
-	const cell = window.document.querySelector(
-		`#post-${ id } .${ contract.CLASS_CELL }`
-	);
+	const cell = cellOf( id );
 	return cell ? Number( cell.dataset.children || 0 ) : 0;
+}
+
+/**
+ * Whether a row has more children than the cap, from its Hierarchy cell.
+ *
+ * @param {number} id Post ID.
+ * @return {boolean} Whether capped.
+ */
+function childrenCapped( id ) {
+	const cell = cellOf( id );
+	return !! cell && '1' === cell.dataset.capped;
 }
 
 /**
@@ -69,6 +87,7 @@ function bindRowTrash() {
 				withChildren={ 1 }
 				title={ rowTitle( window.document, id ) }
 				children={ children }
+				capped={ childrenCapped( id ) }
 				onCancel={ close }
 				onConfirm={ ( policy ) => {
 					const url = new window.URL( link.href );
@@ -123,6 +142,9 @@ function bindBulkTrash() {
 				}
 				children={
 					1 === selected.length ? childCount( selected[ 0 ] ) : 0
+				}
+				capped={
+					1 === selected.length && childrenCapped( selected[ 0 ] )
 				}
 				onCancel={ close }
 				onConfirm={ ( policy ) => {

@@ -209,8 +209,10 @@ final class List_Table {
 
 		$data = [
 			Contract::DATA_ID       => (int) $post->ID,
-			Contract::DATA_CHILDREN => min( $count, $cap + 1 ),
+			Contract::DATA_CHILDREN => min( $count, $cap ),
+			Contract::DATA_CAPPED   => $count > $cap ? 1 : 0,
 			Contract::DATA_STATUS   => (string) $post->post_status,
+			Contract::DATA_PARENT   => (int) $post->post_parent,
 		];
 		printf(
 			'<span class="%1$s"%2$s>%3$s</span>',
@@ -318,7 +320,8 @@ final class List_Table {
 
 		$data = [
 			Contract::DATA_ID       => $id,
-			Contract::DATA_CHILDREN => min( $count, $cap + 1 ),
+			Contract::DATA_CHILDREN => min( $count, $cap ),
+			Contract::DATA_CAPPED   => $count > $cap ? 1 : 0,
 			Contract::DATA_STATUS   => (string) $post->post_status,
 			Contract::DATA_LEVEL    => null !== $row ? $row['level'] : 0,
 			Contract::DATA_PARENT   => null !== $row ? $row['parent'] : (int) $post->post_parent,

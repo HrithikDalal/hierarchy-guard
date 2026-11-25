@@ -253,7 +253,8 @@ describe( 'a loaded subpage’s row', () => {
 		);
 		expect( { ...cell.dataset } ).toEqual( {
 			id: '5',
-			children: '1001',
+			children: '1000',
+			capped: '1',
 			status: 'publish',
 			level: '1',
 			parent: '4',

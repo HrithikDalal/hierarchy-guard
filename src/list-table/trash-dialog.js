@@ -61,7 +61,8 @@ function Description( { policy, page } ) {
  * @param {number}                        props.selected     Pages selected in all.
  * @param {number}                        props.withChildren Selected pages with subpages, counted on the screen.
  * @param {string}                        props.title        The row's title, for a single page.
- * @param {number}                        props.children     The row's direct subpages, for a single page.
+ * @param {number}                        props.children     The row's direct subpages, for a single page, at most the cap.
+ * @param {boolean}                       props.capped       Whether the row has more than the cap.
  * @param {() => void}                    props.onCancel     Closes the dialog.
  * @param {(policy: string|null) => void} props.onConfirm    Trashes; null keeps the page's own policy.
  * @return {Element} Modal.
@@ -72,6 +73,7 @@ export default function TrashDialog( {
 	withChildren,
 	title,
 	children,
+	capped,
 	onCancel,
 	onConfirm,
 } ) {
@@ -115,6 +117,7 @@ export default function TrashDialog( {
 							previewed: ids.length,
 							title,
 							children,
+							capped,
 						} ),
 						showsDenied( result, own ) ? deniedSentence( own ) : '',
 					]
@@ -144,6 +147,7 @@ export default function TrashDialog( {
 		previewed: ids.length,
 		title,
 		children,
+		capped,
 	} );
 	const denied = showsDenied( preview, policy );
 

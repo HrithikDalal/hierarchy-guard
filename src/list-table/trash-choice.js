@@ -91,7 +91,8 @@ export function confirmedPolicy(
  * @param {number}      args.withChildren Selected pages with subpages.
  * @param {number}      args.previewed    How many of them the preview was asked about.
  * @param {string}      args.title        The row's title, for a single page.
- * @param {number}      args.children     The row's direct subpages, for a single page.
+ * @param {number}      args.children     The row's direct subpages, for a single page, at most the cap.
+ * @param {boolean}     args.capped       Whether the row has more than the cap.
  * @return {string} Sentence, or '' for a bulk selection not previewed.
  */
 export function dialogSentence( {
@@ -102,6 +103,7 @@ export function dialogSentence( {
 	previewed,
 	title,
 	children,
+	capped = false,
 } ) {
 	const single = singlePage( preview, selected );
 	if ( single ) {
@@ -119,7 +121,7 @@ export function dialogSentence( {
 		);
 	}
 	if ( 1 === selected ) {
-		return initialSentence( title, children, policy );
+		return initialSentence( title, children, capped, policy );
 	}
 	return '';
 }
