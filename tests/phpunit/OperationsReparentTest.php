@@ -198,6 +198,17 @@ final class OperationsReparentTest extends WP_UnitTestCase {
 		$this->assertSame( 0, $this->ledger->find( 'page', 'company/about' ), 'The alias follows the new target.' );
 	}
 
+	public function test_a_target_deleted_for_good_is_passed_for_the_next_live_ancestor(): void {
+		global $wpdb;
+		$wpdb->delete( $wpdb->posts, [ 'ID' => $this->ids['company'] ] );
+		clean_post_cache( $this->ids['company'] );
+
+		$job = $this->operations->run( $this->job() );
+
+		$this->assertSame( 0, $job['to'] );
+		$this->assertSame( 0, (int) get_post( $this->ids['team'] )->post_parent, 'Moved to the top level, not under a page that is gone.' );
+	}
+
 	public function test_children_core_is_about_to_trash_are_left_to_core(): void {
 		$this->start_core_bulk( 'trash', [ $this->ids['about'], $this->ids['team'] ] );
 

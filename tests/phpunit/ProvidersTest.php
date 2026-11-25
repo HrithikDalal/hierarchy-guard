@@ -120,6 +120,7 @@ final class ProvidersTest extends WP_UnitTestCase {
 			'a name that is a list'     => [ [ 'name' => [ 'x' ] ] + $good, array_merge( $kept, [ 'name' => '' ] ), true ],
 			'a layout it doesn\'t know' => [ [ 'csv' => 'rankmath' ] + $good, array_merge( $kept, [ 'csv' => 'generic' ] ), true ],
 			'a note that is a list'     => [ [ 'note' => [ 'not text' ] ] + $good, array_merge( $kept, [ 'note' => '' ] ), true ],
+			'a screen that is a script' => [ array_merge( $good, [ 'url' => 'javascript:alert(1)' ] ), array_merge( $kept, [ 'url' => '' ] ), false ],
 			'a screen that is a list'   => [ [ 'url' => [ 'x' ] ] + $good, array_merge( $kept, [ 'url' => '' ] ), true ],
 		];
 	}
