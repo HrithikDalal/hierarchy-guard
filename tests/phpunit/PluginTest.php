@@ -339,6 +339,7 @@ final class PluginTest extends WP_UnitTestCase {
 			[ Pairs::class, 'REASON_', false ],
 			[ Tree_View::class, 'MODE_', false ],
 			[ Settings_Page::class, 'TAB_', false ],
+			[ Recent_Records::class, 'STATE_', false ],
 		];
 	}
 
