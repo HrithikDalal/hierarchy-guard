@@ -56,5 +56,14 @@
 	"CONFIG_CAP": "cap",
 	"CONFIG_LOCALE": "locale",
 	"CONFIG_REST_NONCE": "restNonce",
-	"CONFIG_REST_URL": "restUrl"
+	"CONFIG_REST_URL": "restUrl",
+	"CORE_BULK_EDIT": "bulk-edit",
+	"CORE_SAVE_BAR": "inline-edit-save",
+	"CORE_SLUG_FIELD": "post_name",
+	"CORE_PARENT_FIELD": "post_parent",
+	"CORE_INLINE_DATA": "inline_",
+	"CORE_TITLE_DATA": "post_title",
+	"CORE_ROW_ACTIONS": "row-actions",
+	"CORE_TRASH_ACTION": "trash",
+	"CORE_ACTION_SEPARATOR": " | "
 }

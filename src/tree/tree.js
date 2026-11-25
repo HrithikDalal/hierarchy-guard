@@ -452,7 +452,7 @@ export function createTree( { body, data, cap, fetchChildren } ) {
 		const cell = row.querySelector( `.${ contract.CLASS_CELL }` );
 		// "View subpages" would lead to an empty subtree; core leaves no separator after the last action.
 		const subpages = row.querySelector(
-			`.row-actions .${ contract.ACTION_SUBPAGES }`
+			`.${ contract.CORE_ROW_ACTIONS } .${ contract.ACTION_SUBPAGES }`
 		);
 		if ( subpages ) {
 			const before = subpages.previousElementSibling;
@@ -461,7 +461,8 @@ export function createTree( { body, data, cap, fetchChildren } ) {
 				! subpages.nextElementSibling &&
 				separator &&
 				separator.nodeType === separator.TEXT_NODE &&
-				'|' === separator.textContent.trim()
+				contract.CORE_ACTION_SEPARATOR.trim() ===
+					separator.textContent.trim()
 			) {
 				separator.remove();
 			}

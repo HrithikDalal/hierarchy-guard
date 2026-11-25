@@ -69,7 +69,9 @@ function arrangeHeader() {
  */
 function bindRowTrash() {
 	window.document.addEventListener( 'click', ( event ) => {
-		const link = event.target.closest( '#the-list .row-actions .trash a' );
+		const link = event.target.closest(
+			`#the-list .${ contract.CORE_ROW_ACTIONS } .${ contract.CORE_TRASH_ACTION } a`
+		);
 		if ( ! link || event.defaultPrevented ) {
 			return;
 		}

@@ -72,7 +72,7 @@ const named = ( prefix ) =>
 		.map( ( [ , value ] ) => value );
 
 describe( 'the contract', () => {
-	it( 'is read for every name the server prints: no script spells one', () => {
+	it( 'is read for every name the server or core prints: no script spells one', () => {
 		const names = Object.values( contract ).filter(
 			( value ) => 'string' === typeof value && /[-_]/.test( value )
 		);
@@ -89,7 +89,12 @@ describe( 'the contract', () => {
 				),
 				() => true
 			)
-		).toEqual( {} );
+		).toEqual( {
+			// The classic editor's own Slug field, whose id is its name.
+			'classic/index.js post_name': 1,
+			// The module of the Bulk Edit warning, named for core's form.
+			'list-table/index.js bulk-edit': 1,
+		} );
 	} );
 
 	it( 'names every data attribute the scripts read or write', () => {

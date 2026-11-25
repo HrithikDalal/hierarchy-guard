@@ -112,12 +112,14 @@ function subtreeUrl( place, type, id ) {
  * @return {HTMLElement} The row actions.
  */
 function rowActions( doc, actions ) {
-	const box = el( doc, 'div', 'row-actions' );
+	const box = el( doc, 'div', contract.CORE_ROW_ACTIONS );
 	actions.forEach( ( [ name, node ], index ) => {
 		const item = el( doc, 'span', name );
 		item.appendChild( node );
 		if ( index < actions.length - 1 ) {
-			item.appendChild( doc.createTextNode( ' | ' ) );
+			item.appendChild(
+				doc.createTextNode( contract.CORE_ACTION_SEPARATOR )
+			);
 		}
 		box.appendChild( item );
 	} );
@@ -221,7 +223,7 @@ function titleContent( doc, child, context, labels ) {
 			labels.trashLabel
 		);
 		trash.className = 'submitdelete';
-		actions.push( [ 'trash', trash ] );
+		actions.push( [ contract.CORE_TRASH_ACTION, trash ] );
 	}
 	if ( child.view_link ) {
 		const view = link(
