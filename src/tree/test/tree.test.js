@@ -241,6 +241,27 @@ describe( 'the tree grid', () => {
 		expect(
 			document.querySelector( '.hierarchy-guard-capped' ).textContent
 		).toBe( 'Only the 1,000 oldest subpages are shown.' );
+		expect( {
+			...row( 9 ).querySelector( '.hierarchy-guard-cell' ).dataset,
+		} ).toMatchObject( { children: '1000', capped: '1' } );
+	} );
+
+	it( 'counts a row again from a load, no longer past the cap', async () => {
+		// As the server printed it while it had more than the cap.
+		const cell = row( 9 ).querySelector( '.hierarchy-guard-cell' );
+		cell.dataset.children = '1000';
+		cell.dataset.capped = '1';
+		const tree = bindTree( document, () =>
+			Promise.resolve( page( [ child( 30, 'Last' ) ], 128, true ) )
+		);
+
+		await tree.toggle( row( 9 ) );
+
+		expect( { ...cell.dataset } ).toMatchObject( {
+			children: '128',
+			capped: '0',
+		} );
+		expect( cell.textContent ).toBe( '128 subpages' );
 	} );
 
 	it( 'collapses every open row without a request', async () => {
@@ -789,6 +810,8 @@ describe( 'the tree grid', () => {
 		// Core's row actions, "Trash | View subpages", as the list prints them.
 		row( 4 ).querySelector( '.row-actions' ).innerHTML =
 			'<span class="trash"><a href="post.php?post=4&amp;action=trash" class="submitdelete">Trash</a> | </span><span class="hierarchy_guard_subpages"><a href="edit.php?post_type=page&amp;hierarchy_guard_under=4">View subpages</a></span>';
+		// As the server printed it while it had more than the cap.
+		row( 4 ).querySelector( '.hierarchy-guard-cell' ).dataset.capped = '1';
 		const tree = bindTree( document, () =>
 			Promise.resolve( page( [], 0 ) )
 		);
@@ -810,6 +833,7 @@ describe( 'the tree grid', () => {
 			'<span aria-hidden="true">—</span><span class="screen-reader-text">No subpages</span>'
 		);
 		expect( cell.dataset.children ).toBe( '0' );
+		expect( cell.dataset.capped ).toBe( '0' );
 		expect( row( 4 ).querySelector( '.row-actions' ).textContent ).toBe(
 			'Trash'
 		);
