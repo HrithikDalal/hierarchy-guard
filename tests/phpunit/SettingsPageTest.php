@@ -103,7 +103,9 @@ final class SettingsPageTest extends WP_UnitTestCase {
 		$this->assertCount( 1, $entry );
 		$this->assertSame( [ 'Hierarchy Guard', 'manage_options' ], [ $entry[0][0], $entry[0][1] ] );
 		$this->assertStringEndsWith( '/wp-admin/options-general.php?page=hierarchy-guard', Settings_Page::url() );
-		$this->assertStringEndsWith( '/wp-admin/options-general.php?page=hierarchy-guard&tab=redirects', Settings_Page::url( 'redirects' ) );
+		$this->assertStringEndsWith( '/wp-admin/options-general.php?page=hierarchy-guard&tab=redirects', Settings_Page::url( Settings_Page::TAB_REDIRECTS ) );
+		$this->assertStringEndsWith( '/wp-admin/options-general.php?page=hierarchy-guard', Settings_Page::url( Settings_Page::TAB_SETTINGS ), 'The Settings tab is the page itself.' );
+		$this->assertSame( [ 'settings', 'redirects' ], [ Settings_Page::TAB_SETTINGS, Settings_Page::TAB_REDIRECTS ], 'The tabs, as the tab argument names them.' );
 	}
 
 	public function test_the_fields_are_on_the_page_and_nothing_is_on_settings_writing(): void {

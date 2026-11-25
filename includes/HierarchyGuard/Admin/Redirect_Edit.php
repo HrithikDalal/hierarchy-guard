@@ -93,7 +93,7 @@ final class Redirect_Edit {
 			'action'   => $action,
 			'redirect' => $id,
 		];
-		return wp_nonce_url( add_query_arg( $args + ( $listing ?? Redirects_Table::list_args() ), Settings_Page::url( 'redirects' ) ), $nonce . $id );
+		return wp_nonce_url( add_query_arg( $args + ( $listing ?? Redirects_Table::list_args() ), Settings_Page::url( Settings_Page::TAB_REDIRECTS ) ), $nonce . $id );
 	}
 
 	/**
@@ -195,7 +195,7 @@ final class Redirect_Edit {
 		$help[] = sprintf( esc_html__( 'You can enter a path on this site, such as %s, instead of a full URL.', 'hierarchy-guard' ), '<code>/about/team/</code>' );
 
 		echo '<h2>' . esc_html__( 'Edit redirect', 'hierarchy-guard' ) . '</h2>';
-		printf( '<form method="post" action="%s">', esc_url( Settings_Page::url( 'redirects' ) ) );
+		printf( '<form method="post" action="%s">', esc_url( Settings_Page::url( Settings_Page::TAB_REDIRECTS ) ) );
 		echo '<input type="hidden" name="action" value="save">';
 		printf( '<input type="hidden" name="redirect" value="%s">', esc_attr( (string) $record['id'] ) );
 		// The list's search, filter and page, for Save to return to.
@@ -227,7 +227,7 @@ final class Redirect_Edit {
 		echo '</tbody></table>';
 		echo '<p class="submit">';
 		submit_button( __( 'Save', 'hierarchy-guard' ), 'primary', 'submit', false );
-		printf( ' <a class="button" href="%1$s">%2$s</a>', esc_url( add_query_arg( Redirects_Table::list_args(), Settings_Page::url( 'redirects' ) ) ), esc_html__( 'Cancel', 'hierarchy-guard' ) );
+		printf( ' <a class="button" href="%1$s">%2$s</a>', esc_url( add_query_arg( Redirects_Table::list_args(), Settings_Page::url( Settings_Page::TAB_REDIRECTS ) ) ), esc_html__( 'Cancel', 'hierarchy-guard' ) );
 		printf( ' <span id="delete-link"><a class="delete" href="%1$s" data-hierarchy-guard-confirm="%2$s">%3$s</a></span>', esc_url( self::delete_url( (string) $record['id'] ) ), esc_attr( self::confirm_one( $old ) ), esc_html__( 'Delete', 'hierarchy-guard' ) );
 		echo '</p>';
 		echo '</form>';
@@ -382,6 +382,6 @@ final class Redirect_Edit {
 	 */
 	private function tab_url( bool $notice ): string {
 		$args = Redirects_Table::list_args() + ( $notice ? [ 'settings-updated' => 'true' ] : [] );
-		return add_query_arg( $args, Settings_Page::url( 'redirects' ) );
+		return add_query_arg( $args, Settings_Page::url( Settings_Page::TAB_REDIRECTS ) );
 	}
 }

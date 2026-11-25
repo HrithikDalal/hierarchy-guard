@@ -173,29 +173,19 @@ final class List_Table {
 			return;
 		}
 
-		$type   = (string) $post->post_type;
-		$count  = $this->child_count( (int) $post->ID, $type );
-		$cap    = Subtree::count_cap();
-		$parts  = [];
-		$parent = (int) $post->post_parent;
-		$above  = $parent > 0 ? get_post( $parent ) : null;
-		$mode   = null !== $this->tree ? $this->tree->mode( $type ) : '';
-
-		if ( 'search' === $mode && $above instanceof WP_Post ) {
-			$ancestors = get_post_ancestors( $post );
-			// The type's own label names one parent; core has no plural label, so a trail of several takes the plugin's plural.
-			$label   = count( $ancestors ) > 1 ? _n( 'Parent page:', 'Parent pages:', count( $ancestors ), 'hierarchy-guard' ) : Post_Types::label( $type, 'parent_item_colon', __( 'Parent page:', 'hierarchy-guard' ) );
-			$parts[] = '<span class="screen-reader-text">' . esc_html( $label ) . ' </span>' . $this->trail( $type, $ancestors );
-		} elseif ( '' === $mode && $above instanceof WP_Post ) {
-			$title = _draft_or_post_title( $parent );
-			// Core refuses to edit a page in the Trash.
-			$link = 'trash' !== $above->post_status ? get_edit_post_link( $parent ) : null;
-			$name = is_string( $link ) && '' !== $link ? sprintf( '<a href="%s">%s</a>', esc_url( $link ), $title ) : $title;
-			if ( 'trash' === $above->post_status ) {
-				/* translators: %s: title of a parent page that is in the trash. */
-				$name = sprintf( esc_html__( '%s (in the Trash)', 'hierarchy-guard' ), $name );
-			}
-			$parts[] = '<span class="screen-reader-text">' . esc_html( Post_Types::label( $type, 'parent_item_colon', __( 'Parent page:', 'hierarchy-guard' ) ) ) . ' </span>' . $name;
+		$type  = (string) $post->post_type;
+		$count = $this->child_count( (int) $post->ID, $type );
+		$cap   = Subtree::count_cap();
+		$above = (int) $post->post_parent > 0 ? get_post( (int) $post->post_parent ) : null;
+		$mode  = null !== $this->tree ? $this->tree->mode( $type ) : Tree_View::MODE_NONE;
+		$parts = [];
+		if ( $above instanceof WP_Post ) {
+			$parts = match ( $mode ) {
+				Tree_View::MODE_SEARCH => [ $this->parent_trail( $post ) ],
+				Tree_View::MODE_NONE   => [ self::parent_cell( $type, $above ) ],
+				// The tree's indent shows the parent.
+				Tree_View::MODE_TREE   => [],
+			};
 		}
 		if ( $count > 0 ) {
 			$this->request_list_script();
@@ -212,7 +202,7 @@ final class List_Table {
 			$parts[] = esc_html( sprintf( _n( 'Restoring it brings back %s subpage.', 'Restoring it brings back %s subpages.', min( $back, $cap ), 'hierarchy-guard' ), Subtree::format_count( min( $back, $cap ), $back > $cap ) ) );
 		}
 
-		if ( 'tree' === $mode ) {
+		if ( Tree_View::MODE_TREE === $mode ) {
 			$this->render_tree_cell( $post, $count, $parts );
 			return;
 		}
@@ -224,6 +214,40 @@ final class List_Table {
 			esc_attr( (string) $post->post_status ),
 			[] !== $parts ? implode( '<span aria-hidden="true"> · </span>', $parts ) : '<span aria-hidden="true">—</span><span class="screen-reader-text">' . esc_html__( 'Top level, no subpages', 'hierarchy-guard' ) . '</span>' // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Every part was escaped as it was built.
 		);
+	}
+
+	/**
+	 * In a search in the Tree view, a row's whole parent path, each ancestor
+	 * a link to its own subtree.
+	 *
+	 * @param WP_Post $post Row's post, which has a parent.
+	 * @return string HTML.
+	 */
+	private function parent_trail( WP_Post $post ): string {
+		$type      = (string) $post->post_type;
+		$ancestors = get_post_ancestors( $post );
+		// The type's own label names one parent; core has no plural label, so a trail of several takes the plugin's plural.
+		$label = count( $ancestors ) > 1 ? _n( 'Parent page:', 'Parent pages:', count( $ancestors ), 'hierarchy-guard' ) : Post_Types::label( $type, 'parent_item_colon', __( 'Parent page:', 'hierarchy-guard' ) );
+		return '<span class="screen-reader-text">' . esc_html( $label ) . ' </span>' . $this->trail( $type, $ancestors );
+	}
+
+	/**
+	 * Outside the Tree view, a row's parent, linked to its edit screen.
+	 *
+	 * @param string  $type  Post type.
+	 * @param WP_Post $above The parent.
+	 * @return string HTML.
+	 */
+	private static function parent_cell( string $type, WP_Post $above ): string {
+		$title = _draft_or_post_title( $above->ID );
+		// Core refuses to edit a page in the Trash.
+		$link = 'trash' !== $above->post_status ? get_edit_post_link( $above->ID ) : null;
+		$name = is_string( $link ) && '' !== $link ? sprintf( '<a href="%s">%s</a>', esc_url( $link ), $title ) : $title;
+		if ( 'trash' === $above->post_status ) {
+			/* translators: %s: title of a parent page that is in the trash. */
+			$name = sprintf( esc_html__( '%s (in the Trash)', 'hierarchy-guard' ), $name );
+		}
+		return '<span class="screen-reader-text">' . esc_html( Post_Types::label( $type, 'parent_item_colon', __( 'Parent page:', 'hierarchy-guard' ) ) ) . ' </span>' . $name;
 	}
 
 	/**
@@ -512,7 +536,7 @@ final class List_Table {
 		}
 		$parents = array_values( array_unique( $parents ) );
 		_prime_post_caches( $parents, false, false );
-		if ( null !== $this->tree && 'search' === $this->tree->mode( $post_type ) ) {
+		if ( null !== $this->tree && Tree_View::MODE_SEARCH === $this->tree->mode( $post_type ) ) {
 			// A search shows each row's whole parent path: one query per level, whatever the rows.
 			for ( $depth = 0; [] !== $parents && $depth < Subtree::WALK_DEPTH; ++$depth ) {
 				$above = [];

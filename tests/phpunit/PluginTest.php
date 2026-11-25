@@ -9,6 +9,8 @@ declare( strict_types=1 );
 
 namespace HierarchyGuard\Tests;
 
+use HierarchyGuard\Admin\Settings_Page;
+use HierarchyGuard\Admin\Tree_View;
 use HierarchyGuard\Batch\Queue;
 use HierarchyGuard\Ledger;
 use HierarchyGuard\Meta_Guard;
@@ -259,9 +261,11 @@ final class PluginTest extends WP_UnitTestCase {
 	public function test_each_closed_set_s_values_are_written_only_where_its_constants_are_declared(): void {
 		$this->assertSame(
 			[
-				// The script bundles named editor and classic.
+				// The script bundles named classic, redirects, editor and tree.
 				"Assets::enqueue_admin 'classic'"          => 1,
+				"Assets::enqueue_admin 'redirects'"        => 1,
 				"Assets::enqueue_editor 'editor'"          => 1,
+				"Assets::enqueue_list_table 'tree'"        => 1,
 				// Core's own trash: a post status, or core's trash request.
 				"Batch_Resolver::ledger_facts 'trash'"     => 2,
 				"Change_Listener::on_post_updated 'trash'" => 2,
@@ -275,7 +279,8 @@ final class PluginTest extends WP_UnitTestCase {
 				"Hierarchy_Controller::trash_preview 'trash'" => 1,
 				"Ledger::answer 'trash'"                   => 1,
 				"Ledger::newest_in_trash 'trash'"          => 1,
-				"List_Table::render_column 'trash'"        => 3,
+				"List_Table::parent_cell 'trash'"          => 2,
+				"List_Table::render_column 'trash'"        => 1,
 				"List_Table::screen_counts 'trash'"        => 1,
 				"List_Table::trail 'trash'"                => 1,
 				// The editor model's trash_policy field, which Overview writes and the box reads.
@@ -306,6 +311,8 @@ final class PluginTest extends WP_UnitTestCase {
 				"Subtree 'trash'"                          => 1,
 				"Trash_Choice::chosen 'trash'"             => 2,
 				"Trash_Handler::on_transition 'trash'"     => 2,
+				// The Tree view's query value, Tree_View::VIEW.
+				"Tree_View 'tree'"                         => 1,
 				"Tree_View::chain 'trash'"                 => 1,
 			],
 			self::set_literals_outside_their_owners(),
@@ -330,6 +337,8 @@ final class PluginTest extends WP_UnitTestCase {
 			[ Change_Log::class, 'ORIGIN_', false ],
 			[ Records::class, 'STATUS_', false ],
 			[ Pairs::class, 'REASON_', false ],
+			[ Tree_View::class, 'MODE_', false ],
+			[ Settings_Page::class, 'TAB_', false ],
 		];
 	}
 

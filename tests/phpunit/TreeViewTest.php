@@ -123,6 +123,7 @@ final class TreeViewTest extends WP_UnitTestCase {
 	}
 
 	public function test_the_view_is_the_tree_only_when_asked_on_a_supported_list(): void {
+		$this->assertSame( [ 'tree', 'search', '' ], [ Tree_View::MODE_TREE, Tree_View::MODE_SEARCH, Tree_View::MODE_NONE ], 'The modes, as mode() returns them.' );
 		$this->assertSame( 'tree', $this->tree->mode( 'page' ) );
 
 		$_GET['s'] = 'team';
