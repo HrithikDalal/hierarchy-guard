@@ -9,6 +9,7 @@ declare( strict_types=1 );
 
 namespace HierarchyGuard;
 
+use RuntimeException;
 use WP_Post;
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -448,7 +449,9 @@ final class Recent_Records {
 	 * deleted ones leave it (merge()). With only deletes, nothing is read
 	 * past the cache or written unless the list names one. A full list that
 	 * deletes leave short has the rebuild brought forward, quietly: the tab
-	 * says nothing for it.
+	 * says nothing for it. A write that fails is reported under WP_DEBUG and
+	 * brings the rebuild forward, which writes the list again from the
+	 * entries; the save or delete that got here goes on.
 	 *
 	 * @param array<string,int[]> $added Meta IDs recorded, by post type, oldest first.
 	 * @param int[]               $gone  Meta IDs deleted.
@@ -461,23 +464,36 @@ final class Recent_Records {
 		$cap       = Subtree::count_cap();
 		$supported = Post_Types::supported();
 		$short     = false;
-		Option_Writer::apply(
-			self::OPTION,
-			static function ( array $all ) use ( $added, $gone, $cap, $supported, &$short ): array {
-				$short = false;
-				foreach ( array_keys( $all + $added ) as $type ) {
-					$list = is_array( $all[ $type ] ?? null ) ? $all[ $type ] : [];
-					$hit  = [] !== array_intersect( array_map( 'intval', (array) ( $list['ids'] ?? [] ) ), $gone );
-					if ( ! $hit && ! isset( $added[ $type ] ) ) {
-						continue;
+		try {
+			Option_Writer::apply(
+				self::OPTION,
+				static function ( array $all ) use ( $added, $gone, $cap, $supported, &$short ): array {
+					$short = false;
+					foreach ( array_keys( $all + $added ) as $type ) {
+						$list = is_array( $all[ $type ] ?? null ) ? $all[ $type ] : [];
+						$hit  = [] !== array_intersect( array_map( 'intval', (array) ( $list['ids'] ?? [] ) ), $gone );
+						if ( ! $hit && ! isset( $added[ $type ] ) ) {
+							continue;
+						}
+						$all[ $type ] = self::merge( $list, $added[ $type ] ?? [], $gone, $cap );
+						// Older entries left out of a list deletes took below the cap: the rebuild reads them back.
+						$short = $short || ( $hit && $all[ $type ]['more'] && count( $all[ $type ]['ids'] ) < $cap && in_array( (string) $type, $supported, true ) );
 					}
-					$all[ $type ] = self::merge( $list, $added[ $type ] ?? [], $gone, $cap );
-					// Older entries left out of a list deletes took below the cap: the rebuild reads them back.
-					$short = $short || ( $hit && $all[ $type ]['more'] && count( $all[ $type ]['ids'] ) < $cap && in_array( (string) $type, $supported, true ) );
+					return $all;
 				}
-				return $all;
-			}
-		);
+			);
+		} catch ( RuntimeException $e ) {
+			// The list is derived from the entries: the rebuild writes it again, so the save or delete that got here goes on.
+			wp_trigger_error(
+				__METHOD__,
+				sprintf(
+					/* translators: %s: the error's message. */
+					__( 'The list of the newest redirects on the Redirects tab could not be saved, so it will be rebuilt on the next cron run: %s', 'hierarchy-guard' ),
+					$e->getMessage()
+				)
+			);
+			$short = true;
+		}
 		if ( $short ) {
 			self::rebuild_soon();
 		}
