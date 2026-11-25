@@ -333,6 +333,17 @@ final class PairsTest extends WP_UnitTestCase {
 		$this->assertSame( [], Pairs_Blocks::change_blocks( $change ) );
 	}
 
+	public function test_every_reason_an_old_url_has_no_new_one_is_listed(): void {
+		$declared = [];
+		foreach ( ( new \ReflectionClass( Pairs::class ) )->getConstants() as $name => $value ) {
+			if ( str_starts_with( $name, 'REASON_' ) ) {
+				$declared[] = $value;
+			}
+		}
+		$this->assertSame( [ 'in_use', 'unpublished', 'trash', 'none' ], Pairs::REASONS, 'The codes the scripts word.' );
+		$this->assertSame( $declared, Pairs::REASONS, 'A new REASON_ constant joins the list.' );
+	}
+
 	public function test_trashes_and_saves_list_pairs_and_restores_do_not(): void {
 		$this->assertTrue( Pairs_Blocks::lists_pairs( Change_Log::ACTION_TRASH ) );
 		$this->assertTrue( Pairs_Blocks::lists_pairs( Change_Log::ACTION_SAVE ) );
@@ -754,7 +765,7 @@ final class PairsTest extends WP_UnitTestCase {
 				[
 					'old'      => 'company/about',
 					'head'     => $this->ids['about'],
-					'reason'   => '',
+					'reason'   => 'unpublished',
 					'base'     => 'company/about-us',
 					'from'     => $this->ids['about'],
 					'children' => [],

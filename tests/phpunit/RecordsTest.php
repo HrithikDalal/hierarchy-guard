@@ -1072,6 +1072,25 @@ final class RecordsTest extends WP_UnitTestCase {
 		foreach ( $words as $status => $label ) {
 			$this->assertSame( $label, \HierarchyGuard\Admin\Redirects_Table::status_label( $status ) );
 		}
+		$this->assertSame( array_keys( $words ), Records::STATUSES, 'Every status, in the order rows are checked for them.' );
+	}
+
+	public function test_every_status_constant_is_listed_and_labelled(): void {
+		$declared = [];
+		foreach ( ( new \ReflectionClass( Records::class ) )->getConstants() as $name => $value ) {
+			if ( str_starts_with( $name, 'STATUS_' ) ) {
+				$declared[] = $value;
+			}
+		}
+		$this->assertSame( $declared, Records::STATUSES, 'A new STATUS_ constant joins the list.' );
+		foreach ( Records::STATUSES as $status ) {
+			$this->assertNotSame( '', \HierarchyGuard\Admin\Redirects_Table::status_label( $status ), $status );
+		}
+	}
+
+	public function test_a_status_the_table_has_no_words_for_fails_loudly_rather_than_showing_a_blank_cell(): void {
+		$this->expectException( \UnhandledMatchError::class );
+		\HierarchyGuard\Admin\Redirects_Table::status_label( 'shadowed' );
 	}
 
 

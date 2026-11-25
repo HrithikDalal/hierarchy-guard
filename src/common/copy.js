@@ -851,54 +851,76 @@ export function trashNote( data ) {
 }
 
 /**
- * Why an old URL has no new one.
+ * Why an old URL has no new one, by the reason the pairs route gives:
+ * Pairs::REASONS. A reason this has no words for falls back to the plainest
+ * sentence, with a warning in development.
  *
  * @param {Object}  row   Unresolved row from the pairs route.
  * @param {boolean} lower Whether to say "trash" in lower case, as the block editor does.
  * @return {string} Sentence.
  */
 export function unresolvedSentence( row, lower = false ) {
-	if ( 'trash' === row.reason && lower ) {
-		return sprintf(
-			/* translators: %s: an old URL. */
-			__(
-				'%s is in the trash, so it has no new URL.',
-				'hierarchy-guard'
-			),
-			row.old
+	switch ( row.reason ) {
+		case 'trash':
+			return lower
+				? sprintf(
+						/* translators: %s: an old URL. */
+						__(
+							'%s is in the trash, so it has no new URL.',
+							'hierarchy-guard'
+						),
+						row.old
+					)
+				: sprintf(
+						/* translators: %s: an old URL. */
+						__(
+							'%s is in the Trash, so it has no new URL.',
+							'hierarchy-guard'
+						),
+						row.old
+					);
+		case 'in_use':
+			return sprintf(
+				/* translators: %s: an old URL. */
+				__(
+					'%s belongs to another page now, so it needs no redirect.',
+					'hierarchy-guard'
+				),
+				row.old
+			);
+		case 'unpublished':
+			return sprintf(
+				/* translators: %s: an old URL. */
+				__(
+					'%s leads to a page that isn’t published.',
+					'hierarchy-guard'
+				),
+				row.old
+			);
+		case 'none':
+			return noNewUrl( row.old );
+	}
+	// A development build only: the production build drops this.
+	if ( globalThis.SCRIPT_DEBUG ) {
+		// eslint-disable-next-line no-console
+		console.warn(
+			`Hierarchy Guard has no sentence for the reason "${ row.reason }".`
 		);
 	}
-	if ( 'trash' === row.reason ) {
-		return sprintf(
-			/* translators: %s: an old URL. */
-			__(
-				'%s is in the Trash, so it has no new URL.',
-				'hierarchy-guard'
-			),
-			row.old
-		);
-	}
-	if ( 'in_use' === row.reason ) {
-		return sprintf(
-			/* translators: %s: an old URL. */
-			__(
-				'%s belongs to another page now, so it needs no redirect.',
-				'hierarchy-guard'
-			),
-			row.old
-		);
-	}
-	if ( 'unpublished' === row.reason ) {
-		return sprintf(
-			/* translators: %s: an old URL. */
-			__( '%s leads to a page that isn’t published.', 'hierarchy-guard' ),
-			row.old
-		);
-	}
+	return noNewUrl( row.old );
+}
+
+/**
+ * An old URL that leads nowhere.
+ *
+ * @param {string} old The old URL.
+ * @return {string} Sentence.
+ */
+function noNewUrl( old ) {
 	return sprintf(
 		/* translators: %s: an old URL. */
 		__( '%s has no new URL.', 'hierarchy-guard' ),
-		row.old
+		old
 	);
 }
 

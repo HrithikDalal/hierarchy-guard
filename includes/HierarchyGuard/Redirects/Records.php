@@ -46,6 +46,21 @@ final class Records {
 	public const STATUS_PLAIN       = 'plain';
 
 	/**
+	 * Every status a row can have. Redirects_Table::status_label() words
+	 * each one, with no default.
+	 */
+	public const STATUSES = [
+		self::STATUS_ACTIVE,
+		self::STATUS_IN_USE,
+		self::STATUS_UNPUBLISHED,
+		self::STATUS_TOO_DEEP,
+		self::STATUS_LOOP,
+		self::STATUS_CHAINED,
+		self::STATUS_OFF,
+		self::STATUS_PLAIN,
+	];
+
+	/**
 	 * Ledger.
 	 *
 	 * @var Ledger

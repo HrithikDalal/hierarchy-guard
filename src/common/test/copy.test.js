@@ -1,7 +1,7 @@
 /**
  * The sentences the scripts show.
  */
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import config from '../config';
 import {
 	bulkEditWarning,
@@ -394,6 +394,29 @@ describe( 'warnings and outcomes', () => {
 		expect(
 			unresolvedSentence( { old: '/about/', reason: 'unpublished' } )
 		).toBe( '/about/ leads to a page that isn’t published.' );
+		expect( unresolvedSentence( { old: '/about/', reason: 'none' } ) ).toBe(
+			'/about/ has no new URL.'
+		);
+	} );
+
+	it( 'warns in development of a reason it has no words for', () => {
+		const warn = vi.spyOn( console, 'warn' ).mockImplementation( () => {} );
+		globalThis.SCRIPT_DEBUG = true;
+		try {
+			expect(
+				unresolvedSentence( { old: '/about/', reason: 'none' } )
+			).toBe( '/about/ has no new URL.' );
+			expect( warn ).not.toHaveBeenCalled();
+			expect(
+				unresolvedSentence( { old: '/about/', reason: 'cap' } )
+			).toBe( '/about/ has no new URL.' );
+			expect( warn ).toHaveBeenCalledWith(
+				'Hierarchy Guard has no sentence for the reason "cap".'
+			);
+		} finally {
+			delete globalThis.SCRIPT_DEBUG;
+			warn.mockRestore();
+		}
 	} );
 
 	it( 'says what it copied', () => {

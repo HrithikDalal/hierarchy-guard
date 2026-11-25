@@ -198,7 +198,6 @@ final class RedirectsTabTest extends WP_UnitTestCase {
 		$record = $this->records->find( Records::id( $this->ids['about'], 'page', 'old-about' ) );
 
 		$this->assertSame( '', $column->invoke( $table, $record ), 'Statuses were never read for this row: the cell stays empty.' );
-		$this->assertSame( '', Redirects_Table::status_label( 'unknown' ) );
 		$this->assertSame( 'Active', Redirects_Table::status_label( Records::STATUS_ACTIVE ) );
 	}
 

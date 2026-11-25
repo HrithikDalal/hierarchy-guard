@@ -370,7 +370,8 @@ final class Redirects_Table extends WP_List_Table {
 	 * @return string
 	 */
 	protected function column_status( $item ): string {
-		return esc_html( self::status_label( $this->statuses[ (string) $item['id'] ] ?? '' ) );
+		$status = $this->statuses[ (string) $item['id'] ] ?? null;
+		return null !== $status ? esc_html( self::status_label( $status ) ) : '';
 	}
 
 	/**
@@ -440,33 +441,24 @@ final class Redirects_Table extends WP_List_Table {
 	}
 
 	/**
-	 * The words for a status; none for anything else.
+	 * The words for a status.
 	 *
-	 * @param string $status One of the Records::STATUS_ constants.
+	 * @param string $status One of Records::STATUSES.
 	 * @return string
 	 */
 	public static function status_label( string $status ): string {
-		switch ( $status ) {
-			case Records::STATUS_IN_USE:
-				return __( 'Not active: a page uses this URL', 'hierarchy-guard' );
-			case Records::STATUS_UNPUBLISHED:
-				/* translators: "it" is the redirect. */
-				return __( 'Not active: the page it points to isn’t published', 'hierarchy-guard' );
-			case Records::STATUS_TOO_DEEP:
-				return __( 'Not active: the URL has too many levels', 'hierarchy-guard' );
-			case Records::STATUS_LOOP:
-				/* translators: "it" is the redirect. */
-				return __( 'Not active: it points back to its own old URL', 'hierarchy-guard' );
-			case Records::STATUS_CHAINED:
-				/* translators: "it" is the redirect. */
-				return __( 'Not active: it points to another redirected URL', 'hierarchy-guard' );
-			case Records::STATUS_OFF:
-				return __( 'Not active: built-in redirects are off', 'hierarchy-guard' );
-			case Records::STATUS_PLAIN:
-				return __( 'Not active: permalinks are set to Plain', 'hierarchy-guard' );
-			case Records::STATUS_ACTIVE:
-				return _x( 'Active', 'redirect status', 'hierarchy-guard' );
-		}
-		return '';
+		return match ( $status ) {
+			Records::STATUS_IN_USE      => __( 'Not active: a page uses this URL', 'hierarchy-guard' ),
+			/* translators: "it" is the redirect. */
+			Records::STATUS_UNPUBLISHED => __( 'Not active: the page it points to isn’t published', 'hierarchy-guard' ),
+			Records::STATUS_TOO_DEEP    => __( 'Not active: the URL has too many levels', 'hierarchy-guard' ),
+			/* translators: "it" is the redirect. */
+			Records::STATUS_LOOP        => __( 'Not active: it points back to its own old URL', 'hierarchy-guard' ),
+			/* translators: "it" is the redirect. */
+			Records::STATUS_CHAINED     => __( 'Not active: it points to another redirected URL', 'hierarchy-guard' ),
+			Records::STATUS_OFF         => __( 'Not active: built-in redirects are off', 'hierarchy-guard' ),
+			Records::STATUS_PLAIN       => __( 'Not active: permalinks are set to Plain', 'hierarchy-guard' ),
+			Records::STATUS_ACTIVE      => _x( 'Active', 'redirect status', 'hierarchy-guard' ),
+		};
 	}
 }
