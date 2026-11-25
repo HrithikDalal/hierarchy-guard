@@ -718,13 +718,15 @@ final class RecentRecordsTest extends WP_UnitTestCase {
 		$this->assertSame( [ $entry ], Recent_Records::newest( [ 'hg_docs' ] )['ids'], 'Ticked again, its records are listed.' );
 	}
 
-	public function test_a_rebuild_with_only_a_root_entry_left_keeps_the_next_run(): void {
+	public function test_a_rebuild_with_only_a_root_entry_left_schedules_nothing_after_it(): void {
 		$this->ledger->record_root( 'page', 'section' );
 		wp_clear_scheduled_hook( Recent_Records::REBUILD_HOOK );
 
 		self::run_rebuild();
 
-		$this->assertCount( 1, self::rebuild_events(), 'A root-list entry is a record too.' );
+		$this->assertSame( [], self::rebuild_events(), 'Root-list entries never reach the list, so there is nothing to rebuild.' );
+		Recent_Records::schedule_rebuild();
+		$this->assertSame( [], self::rebuild_events(), 'Setup asks the same question.' );
 	}
 
 	public function test_types_wp_cron_sees_differently_from_wp_admin_never_keep_the_notice_on(): void {
