@@ -121,13 +121,24 @@ final class Paths {
 	}
 
 	/**
+	 * Whether the site has pretty permalinks: under Plain ones a page's URL
+	 * is ?page_id=, which no move changes, so nothing is recorded and
+	 * nothing is served.
+	 *
+	 * @return bool
+	 */
+	public static function pretty(): bool {
+		return '' !== (string) get_option( 'permalink_structure' );
+	}
+
+	/**
 	 * Whether this post's URL is publicly reachable and worth recording.
 	 *
 	 * @param WP_Post $post Post object, usually the before-state.
 	 * @return bool
 	 */
 	public static function is_recordable( WP_Post $post ): bool {
-		if ( '' === (string) get_option( 'permalink_structure' ) ) {
+		if ( ! self::pretty() ) {
 			return false;
 		}
 		if ( ! Post_Types::is_supported( (string) $post->post_type ) ) {
@@ -190,7 +201,7 @@ final class Paths {
 	public static function url( string $post_type, string $path ): string {
 		global $wp_rewrite;
 
-		if ( ! $wp_rewrite instanceof WP_Rewrite || '' === (string) get_option( 'permalink_structure' ) ) {
+		if ( ! $wp_rewrite instanceof WP_Rewrite || ! self::pretty() ) {
 			return '';
 		}
 		$path = self::normalize( $path );

@@ -1377,6 +1377,44 @@ final class RecordsTest extends WP_UnitTestCase {
 		$this->assertSame( $both, array_values( self::olds( $this->records->page( '', '/café/', 1 ) ) ) );
 	}
 
+	public function test_a_custom_type_s_record_reads_too_deep_exactly_where_the_server_stops_counting_its_rewrite_prefix(): void {
+		update_option( Settings::OPTION, [ 'serve_redirects' => true ] );
+		$this->register_docs();
+		$this->set_permalink_structure( '/%postname%/' );
+		$guide = self::factory()->post->create(
+			[
+				'post_type' => 'hg_docs',
+				'post_name' => 'guide',
+			]
+		);
+		self::factory()->post->create(
+			[
+				'post_type' => 'hg_docs',
+				'post_name' => 'solo',
+			]
+		);
+		$this->ledger->record( $guide, 'a/b' );
+		$this->ledger->record( $guide, 'a/b/c' );
+		$this->ledger->record_root( 'hg_docs', 'x' );
+		$this->ledger->record_root( 'hg_docs', 'x/y' );
+		add_filter( 'hierarchy_guard_max_segments', static fn(): int => 3 );
+		wp_cache_flush();
+
+		$this->assertSame( home_url( '/docs/guide/' ), $this->served_at( '/docs/a/b/' )['url'] ?? null, 'Precondition: docs/a/b is three segments, at the cap.' );
+		$this->assertNull( $this->served_at( '/docs/a/b/c/' ), 'Precondition: four.' );
+		$this->assertSame( home_url( '/docs/solo/' ), $this->served_at( '/docs/x/solo/' )['url'] ?? null, 'Precondition: three.' );
+		$this->assertNull( $this->served_at( '/docs/x/y/solo/' ), 'Precondition: four.' );
+		$this->assertSame(
+			[
+				'/docs/a/b/'   => Records::STATUS_ACTIVE,
+				'/docs/a/b/c/' => Records::STATUS_TOO_DEEP,
+				'/docs/x/'     => Records::STATUS_ACTIVE,
+				'/docs/x/y/'   => Records::STATUS_TOO_DEEP,
+			],
+			$this->statuses_by_old()
+		);
+	}
+
 	public function test_a_top_level_entry_at_the_segment_cap_never_reads_active(): void {
 		update_option( Settings::OPTION, [ 'serve_redirects' => true ] );
 		$this->page( 'solo' );

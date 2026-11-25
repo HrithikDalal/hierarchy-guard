@@ -236,7 +236,7 @@ final class Change_Listener {
 		if ( ! Post_Types::is_supported( (string) $post->post_type ) ) {
 			return;
 		}
-		if ( '' === (string) get_option( 'permalink_structure' ) ) {
+		if ( ! Paths::pretty() ) {
 			return;
 		}
 		if ( ! $this->has_children( $post_id, (string) $post->post_type ) ) {

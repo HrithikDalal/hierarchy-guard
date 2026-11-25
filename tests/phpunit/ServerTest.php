@@ -927,4 +927,113 @@ final class ServerTest extends WP_UnitTestCase {
 		$ledger->set_target( 'page', 'old-about', $this->about, 'https://example.org/landing/?ref=hg#section', 0 );
 		$this->assertSame( 'https://example.org/landing/?ref=hg&utm_source=news#section', $this->server->target_for_current_request()['url'] );
 	}
+
+	/**
+	 * Registers a hierarchical type at /docs/.
+	 */
+	private function register_docs(): void {
+		register_post_type(
+			'hg_docs',
+			[
+				'public'       => true,
+				'hierarchical' => true,
+				'rewrite'      => [ 'slug' => 'docs' ],
+			]
+		);
+		Post_Types::reset();
+	}
+
+	public function test_a_type_s_room_is_the_segment_cap_less_its_rewrite_prefix(): void {
+		$this->register_docs();
+		$this->set_permalink_structure( '/%postname%/' );
+		add_filter( 'hierarchy_guard_max_segments', static fn(): int => 3 );
+
+		$this->assertSame( 3, Server::room( 'page' ) );
+		$this->assertSame( 2, Server::room( 'hg_docs' ) );
+	}
+
+	public function test_the_refusal_names_why_the_server_would_not_send_a_record_first_reason_first(): void {
+		$this->register_docs();
+		$this->set_permalink_structure( '/%postname%/' );
+		add_filter( 'hierarchy_guard_max_segments', static fn(): int => 3 );
+		$ledger = new Ledger();
+		$ledger->record( $this->team, 'old-team' );
+
+		$this->assertNull( Server::refusal( 'page', 'a/b/c', '' ), 'Three segments, at the cap.' );
+		$this->assertSame( Server::REFUSAL_TOO_DEEP, Server::refusal( 'page', 'a/b/c/d', '' ) );
+		$this->assertSame( Server::REFUSAL_TOO_DEEP, Server::refusal( 'page', 'a/b/c', '', 1 ), 'Counting the segment of the URLs under it.' );
+		$this->assertNull( Server::refusal( 'hg_docs', 'a/b', '' ), 'docs/a/b: three segments, at the cap.' );
+		$this->assertSame( Server::REFUSAL_TOO_DEEP, Server::refusal( 'hg_docs', 'a/b/c', '' ), 'docs/a/b/c: four.' );
+
+		$this->assertSame( Server::REFUSAL_LOOP, Server::refusal( 'page', 'gone', home_url( '/gone/' ) ) );
+		$this->assertSame( Server::REFUSAL_LOOP, Server::refusal( 'hg_docs', 'gone', home_url( '/docs/gone/' ) ) );
+		$this->assertNull( Server::refusal( 'hg_docs', 'gone', home_url( '/gone/' ) ), 'Not the docs URL.' );
+		$this->assertNull( Server::refusal( 'page', 'gone', '' ), 'A page target never loops here.' );
+		$this->assertSame( Server::REFUSAL_CHAINED, Server::refusal( 'page', 'gone', home_url( '/old-team/' ) ), 'Another old URL this plugin redirects.' );
+		$this->assertNull( Server::refusal( 'page', 'gone', 'https://example.org/gone/' ), 'Another host.' );
+
+		update_option( Settings::OPTION, [ 'serve_redirects' => false ] );
+		$this->assertSame( Server::REFUSAL_OFF, Server::refusal( 'page', 'gone', '' ) );
+		$this->assertSame( Server::REFUSAL_LOOP, Server::refusal( 'page', 'gone', home_url( '/gone/' ) ), 'What the record itself makes unsendable comes first.' );
+
+		$this->set_permalink_structure( '' );
+		$this->assertSame( Server::REFUSAL_OFF, Server::refusal( 'page', 'gone', '' ), 'The switch is the first reason of the two.' );
+		update_option( Settings::OPTION, [ 'serve_redirects' => true ] );
+		$this->assertSame( Server::REFUSAL_PLAIN, Server::refusal( 'page', 'gone', '' ) );
+		$this->assertSame( Server::REFUSAL_LOOP, Server::refusal( 'page', 'gone', home_url( '/gone/' ) ), 'Read as the old URL it would have with pretty permalinks.' );
+		$this->assertSame( Server::REFUSAL_LOOP, Server::refusal( 'hg_docs', 'gone', home_url( '/docs/gone/' ) ), 'With the type\'s rewrite slug.' );
+	}
+
+	public function test_a_url_target_at_its_own_old_url_is_not_sent_from_a_url_under_it(): void {
+		$ledger = new Ledger();
+		$ledger->record( $this->about, 'old-about' );
+		$ledger->set_target( 'page', 'old-about', $this->about, home_url( '/old-about/' ), 0 );
+
+		$this->go_to( '/old-about/2/' );
+		$this->assertTrue( is_404() );
+		$this->assertNull( $this->server->target_for_current_request(), 'It would send the visitor to its own old URL, which it refuses.' );
+	}
+
+	public function test_the_status_is_the_chosen_code_or_the_automatic_one_through_the_filter(): void {
+		$this->assertSame( 301, Server::status_for( 0, false, null, 'old' ) );
+		$this->assertSame( 302, Server::status_for( 0, true, null, 'old' ) );
+		$this->assertSame( 301, Server::status_for( 301, true, null, 'old' ), 'A chosen code wins.' );
+		$this->assertSame( 302, Server::status_for( 302, false, null, 'old' ) );
+
+		$seen   = [];
+		$filter = static function ( int $status, $post, string $path ) use ( &$seen ): int {
+			$seen = [ $status, $post instanceof \WP_Post ? $post->ID : null, $path ];
+			return 307;
+		};
+		add_filter( 'hierarchy_guard_redirect_status', $filter, 10, 3 );
+		$this->assertSame( 307, Server::status_for( 0, true, get_post( $this->team ), 'company/old' ) );
+		$this->assertSame( [ 302, $this->team, 'company/old' ], $seen );
+		remove_filter( 'hierarchy_guard_redirect_status', $filter, 10 );
+
+		add_filter( 'hierarchy_guard_redirect_status', static fn(): int => 200 );
+		$this->assertSame( 301, Server::status_for( 302, false, null, 'old' ), 'Anything but a redirect status is 301.' );
+	}
+
+	public function test_a_type_is_served_while_built_in_redirects_are_on_permalinks_are_pretty_and_the_type_is_viewable(): void {
+		register_post_type(
+			'hg_hidden',
+			[
+				'public'             => true,
+				'hierarchical'       => true,
+				'publicly_queryable' => false,
+			]
+		);
+
+		$this->assertTrue( Server::serves( 'page' ) );
+		$this->assertFalse( Server::serves( 'hg_hidden' ), 'Not viewable.' );
+		$this->assertFalse( Server::serves( '' ) );
+
+		$this->set_permalink_structure( '' );
+		$this->assertFalse( Server::serves( 'page' ), 'Plain permalinks.' );
+
+		$this->set_permalink_structure( '/%postname%/' );
+		update_option( Settings::OPTION, [ 'serve_redirects' => false ] );
+		$this->assertFalse( Server::serves( 'page' ), 'Built-in redirects off.' );
+		unregister_post_type( 'hg_hidden' );
+	}
 }
