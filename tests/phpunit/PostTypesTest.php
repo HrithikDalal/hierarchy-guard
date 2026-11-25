@@ -95,6 +95,27 @@ final class PostTypesTest extends WP_UnitTestCase {
 		$this->assertSame( [ 'hg_docs' ], $chosen, 'The choice, before the filter.' );
 	}
 
+	public function test_a_chosen_type_no_longer_registered_is_not_supported(): void {
+		register_post_type(
+			'hg_docs',
+			[
+				'public'       => true,
+				'hierarchical' => true,
+			]
+		);
+		register_post_type( 'hg_flat', [ 'public' => true ] );
+		unregister_post_type( 'hg_docs' );
+		$raw = static fn(): array => [ 'post_types' => [ 'page', 'hg_docs', 'hg_flat' ] ];
+		add_filter( 'pre_option_' . Settings::OPTION, $raw );
+
+		$chosen    = Post_Types::chosen();
+		$supported = Post_Types::supported();
+		remove_filter( 'pre_option_' . Settings::OPTION, $raw );
+
+		$this->assertSame( [ 'page' ], $chosen, 'A type unregistered since, and one stored that was never on offer, are left out.' );
+		$this->assertSame( [ 'page' ], $supported );
+	}
+
 	public function test_registering_a_type_resets_the_memoised_list(): void {
 		$this->assertNotContains( 'hg_docs', Post_Types::supported() );
 		register_post_type(
