@@ -50,7 +50,7 @@ final class Rules {
 	 */
 	public static function resolve( Ledger_View $view, string $post_type, string $path, bool &$temporary, ?array &$trace = null, ?int &$code = null ): WP_Post|string|null {
 		$seen = [];
-		$code = 0;
+		$code = Overrides::CODE_AUTOMATIC;
 
 		for ( $round = 0; $round < self::MAX_ROUNDS; $round++ ) {
 			if ( '' === $path || isset( $seen[ $path ] ) ) {
@@ -63,7 +63,7 @@ final class Rules {
 			if ( null === $candidate ) {
 				return null;
 			}
-			if ( 0 === $code && null !== $override ) {
+			if ( Overrides::CODE_AUTOMATIC === $code && null !== $override ) {
 				$code = $override['code'];
 			}
 			if ( null !== $override && '' !== $override['url'] ) {

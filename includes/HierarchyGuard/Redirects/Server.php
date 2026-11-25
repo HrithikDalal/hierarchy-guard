@@ -69,7 +69,7 @@ final class Server {
 		// ledger purges an old URL there when its record changes.
 		nocache_headers();
 
-		// phpcs:ignore WordPress.Security.SafeRedirect.wp_redirect_wp_redirect -- A page target passed wp_validate_redirect() in target_for_current_request(); a URL target, which only an administrator can set, passed esc_url_raw() as http(s).
+		// phpcs:ignore WordPress.Security.SafeRedirect.wp_redirect_wp_redirect -- A page target passed wp_validate_redirect() in target_for_current_request(); a URL target, set on the Redirects tab or carried in by a WordPress import, passed Overrides::sendable() after the filter.
 		if ( wp_redirect( $target['url'], $target['status'], 'Hierarchy Guard' ) ) {
 			exit;
 		}
@@ -144,7 +144,7 @@ final class Server {
 		 * @param WP_Post|null $target The post being redirected to, null for a URL target.
 		 * @param string       $path   The requested path, normalized, suffixes removed.
 		 */
-		$status = (int) apply_filters( 'hierarchy_guard_redirect_status', $code > 0 ? $code : ( $temporary ? 302 : 301 ), $post, $request['path'] );
+		$status = (int) apply_filters( 'hierarchy_guard_redirect_status', Overrides::CODE_AUTOMATIC !== $code ? $code : ( $temporary ? Overrides::CODE_302 : Overrides::CODE_301 ), $post, $request['path'] );
 		if ( ! in_array( $status, [ 301, 302, 307, 308 ], true ) ) {
 			$status = 301;
 		}
@@ -161,7 +161,7 @@ final class Server {
 		 * @param string       $path   The requested path, normalized, suffixes removed.
 		 */
 		$url = (string) apply_filters( 'hierarchy_guard_redirect_url', $url, $post, $request['path'] );
-		$url = null !== $post ? wp_validate_redirect( $url, '' ) : self::external( $url );
+		$url = null !== $post ? wp_validate_redirect( $url, '' ) : Overrides::sendable( $url );
 		if ( '' === $url ) {
 			return null;
 		}
@@ -284,23 +284,6 @@ final class Server {
 	 */
 	public static function request_path( string $url ): string {
 		return self::parse_request( (string) wp_parse_url( Paths::relative( $url ), PHP_URL_PATH ) )['path'];
-	}
-
-	/**
-	 * A URL target as it is sent: through esc_url_raw(), and only while it
-	 * is http(s), typed so (esc_url_raw() would read `example.org/x` as
-	 * http://example.org/x), and names a host, as Ledger::clean_target()
-	 * requires.
-	 *
-	 * @param string $url URL.
-	 * @return string The URL, or '' when it is not http(s).
-	 */
-	private static function external( string $url ): string {
-		if ( ! in_array( strtolower( (string) wp_parse_url( trim( $url ), PHP_URL_SCHEME ) ), [ 'http', 'https' ], true ) ) {
-			return '';
-		}
-		$url = esc_url_raw( $url, [ 'http', 'https' ] );
-		return in_array( strtolower( (string) wp_parse_url( $url, PHP_URL_SCHEME ) ), [ 'http', 'https' ], true ) && '' !== (string) wp_parse_url( $url, PHP_URL_HOST ) ? $url : '';
 	}
 
 	/**

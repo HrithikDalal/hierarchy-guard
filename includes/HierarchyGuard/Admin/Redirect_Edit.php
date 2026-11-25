@@ -9,6 +9,7 @@ declare( strict_types=1 );
 
 namespace HierarchyGuard\Admin;
 
+use HierarchyGuard\Redirects\Overrides;
 use HierarchyGuard\Redirects\Records;
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -171,7 +172,7 @@ final class Redirect_Edit {
 				return false;
 			}
 			$url  = Records::target_url( $record );
-			$code = null !== $record['target'] ? (int) $record['target']['code'] : 0;
+			$code = null !== $record['target'] ? $record['target']['code'] : Overrides::CODE_AUTOMATIC;
 		}
 		$old     = (string) $record['old'];
 		$in_code = '<code>' . esc_html( $old ) . '</code>';
@@ -220,9 +221,9 @@ final class Redirect_Edit {
 			$invalid // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped above.
 		);
 		echo '<tr><th scope="row">' . esc_html_x( 'Code', 'redirect code', 'hierarchy-guard' ) . '</th><td><fieldset><legend class="screen-reader-text"><span>' . esc_html_x( 'Code', 'redirect code', 'hierarchy-guard' ) . '</span></legend>';
-		printf( '<label><input type="radio" name="code" value="0" aria-describedby="hierarchy-guard-code-automatic-description" %1$s> %2$s</label><p class="description" id="hierarchy-guard-code-automatic-description">%3$s</p>', checked( 0, $code, false ), esc_html_x( 'Automatic', 'redirect code', 'hierarchy-guard' ), esc_html__( 'Uses 301 (permanent), or 302 (temporary) while a restore from the Trash can still undo the move.', 'hierarchy-guard' ) );
-		printf( '<label><input type="radio" name="code" value="301" %1$s> %2$s</label><br>', checked( 301, $code, false ), esc_html__( '301 (permanent)', 'hierarchy-guard' ) );
-		printf( '<label><input type="radio" name="code" value="302" %1$s> %2$s</label>', checked( 302, $code, false ), esc_html__( '302 (temporary)', 'hierarchy-guard' ) );
+		foreach ( Overrides::CODES as $choice ) {
+			echo self::code_choice( $choice, $code ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- code_choice() escapes its parts.
+		}
 		echo '</fieldset></td></tr>';
 		echo '</tbody></table>';
 		echo '<p class="submit">';
@@ -232,6 +233,23 @@ final class Redirect_Edit {
 		echo '</p>';
 		echo '</form>';
 		return true;
+	}
+
+	/**
+	 * One code's radio button, with its words.
+	 *
+	 * @param int $choice The code it chooses, one of Overrides::CODES.
+	 * @param int $code   The code chosen now.
+	 * @return string HTML.
+	 */
+	private static function code_choice( int $choice, int $code ): string {
+		$described = Overrides::CODE_AUTOMATIC === $choice ? ' aria-describedby="hierarchy-guard-code-automatic-description"' : '';
+		$input     = sprintf( '<input type="radio" name="code" value="%1$d"%2$s %3$s>', $choice, $described, checked( $choice, $code, false ) );
+		return match ( $choice ) {
+			Overrides::CODE_AUTOMATIC => sprintf( '<label>%1$s %2$s</label><p class="description" id="hierarchy-guard-code-automatic-description">%3$s</p>', $input, esc_html_x( 'Automatic', 'redirect code', 'hierarchy-guard' ), esc_html__( 'Uses 301 (permanent), or 302 (temporary) while a restore from the Trash can still undo the move.', 'hierarchy-guard' ) ),
+			Overrides::CODE_301       => sprintf( '<label>%1$s %2$s</label><br>', $input, esc_html__( '301 (permanent)', 'hierarchy-guard' ) ),
+			Overrides::CODE_302       => sprintf( '<label>%1$s %2$s</label>', $input, esc_html__( '302 (temporary)', 'hierarchy-guard' ) ),
+		};
 	}
 
 	/**
@@ -265,9 +283,10 @@ final class Redirect_Edit {
 			return $this->gone();
 		}
 		// phpcs:disable WordPress.Security.NonceVerification.Missing -- handle() checked the save's nonce.
-		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- A URL or a path; Records::save() passes it through esc_url_raw(), and sanitize_text_field() would strip its percent-encoding.
-		$url  = isset( $_POST['target'] ) && is_string( $_POST['target'] ) ? trim( wp_unslash( $_POST['target'] ) ) : '';
-		$code = isset( $_POST['code'] ) && is_string( $_POST['code'] ) ? absint( wp_unslash( $_POST['code'] ) ) : 0;
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- A URL or a path, as typed; Records::save() trims it and reads it through Overrides::url(), and sanitize_text_field() would strip its percent-encoding.
+		$url = isset( $_POST['target'] ) && is_string( $_POST['target'] ) ? wp_unslash( $_POST['target'] ) : '';
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Overrides::code() keeps one of its codes, or the automatic one.
+		$code = Overrides::code( isset( $_POST['code'] ) ? wp_unslash( $_POST['code'] ) : null );
 		// phpcs:enable WordPress.Security.NonceVerification.Missing
 
 		$result = $this->records->save( $record, $url, $code );
@@ -276,7 +295,7 @@ final class Redirect_Edit {
 			$this->refused = [
 				'record'  => $record,
 				'url'     => $url,
-				'code'    => in_array( $code, [ 301, 302 ], true ) ? $code : 0,
+				'code'    => $code,
 				'message' => (string) $result->get_error_message(),
 				// A storage failure isn't a fault in what was typed.
 				'invalid' => 'hierarchy_guard_not_saved' !== $result->get_error_code(),

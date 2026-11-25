@@ -14,6 +14,7 @@ use HierarchyGuard\Meta_Guard;
 use HierarchyGuard\Paths;
 use HierarchyGuard\Post_Types;
 use HierarchyGuard\Recent_Records;
+use HierarchyGuard\Redirects\Overrides;
 use HierarchyGuard\Redirects\Records;
 use HierarchyGuard\Redirects\Resolver;
 use HierarchyGuard\Redirects\Server;
@@ -572,6 +573,27 @@ final class RecordsTest extends WP_UnitTestCase {
 
 
 
+	public function test_an_imported_url_target_is_listed_as_the_server_sends_it(): void {
+		update_option( Settings::OPTION, [ 'serve_redirects' => true ] );
+		$this->ledger->record( $this->ids['about'], 'old-about' );
+		// As a WordPress import writes it: past the Edit view's checks.
+		Meta_Guard::writing(
+			fn() => add_post_meta(
+				$this->ids['about'],
+				Ledger::target_key( 'page', 'old-about' ),
+				[
+					'url'  => ' HTTPS://jobs.example.org/a b ',
+					'code' => 0,
+				]
+			)
+		);
+
+		$row = $this->records->find( Records::id( $this->ids['about'], 'page', 'old-about' ) );
+
+		$this->assertSame( 'https://jobs.example.org/a%20b', $row['target']['url'] );
+		$this->assertSame( 'https://jobs.example.org/a%20b', $this->served_at( '/old-about/' )['url'] ?? null, 'The server sends the same URL.' );
+	}
+
 	public function test_an_http_url_with_no_host_is_refused(): void {
 		$this->ledger->record( $this->ids['about'], 'old-about' );
 		$record = $this->records->find( Records::id( $this->ids['about'], 'page', 'old-about' ) );
@@ -583,7 +605,7 @@ final class RecordsTest extends WP_UnitTestCase {
 		}
 		$this->assertNull( $this->ledger->target( 'page', 'old-about', $this->ids['about'] ) );
 		$this->assertNull(
-			Ledger::clean_target(
+			Overrides::from_store(
 				[
 					'url'  => 'http:/path',
 					'code' => 0,

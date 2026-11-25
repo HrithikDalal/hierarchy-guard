@@ -9,6 +9,8 @@ declare( strict_types=1 );
 
 namespace HierarchyGuard;
 
+use HierarchyGuard\Redirects\Overrides;
+
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
@@ -61,7 +63,7 @@ final class Root_List {
 	}
 
 	/**
-	 * The override set on a root-list entry, checked as Ledger::clean_target() checks it.
+	 * The override set on a root-list entry, as Overrides::from_store() reads it.
 	 *
 	 * @param string $post_type Post type name.
 	 * @param string $path      Normalized path.
@@ -69,7 +71,7 @@ final class Root_List {
 	 */
 	public static function target( string $post_type, string $path ): ?array {
 		$all = get_option( self::TARGETS, [] );
-		return Ledger::clean_target( is_array( $all ) && is_array( $all[ $post_type ] ?? null ) ? ( $all[ $post_type ][ $path ] ?? null ) : null );
+		return Overrides::from_store( is_array( $all ) && is_array( $all[ $post_type ] ?? null ) ? ( $all[ $post_type ][ $path ] ?? null ) : null );
 	}
 
 	/**

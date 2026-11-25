@@ -10,6 +10,7 @@ declare( strict_types=1 );
 namespace HierarchyGuard\Export;
 
 use HierarchyGuard\Paths;
+use HierarchyGuard\Redirects\Overrides;
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -130,7 +131,7 @@ final class Csv {
 			'old'    => $old_url,
 			'new'    => $new_url,
 			'regex'  => '0',
-			'code'   => $temporary ? '302' : '301',
+			'code'   => (string) ( $temporary ? Overrides::CODE_302 : Overrides::CODE_301 ),
 			'format' => 'plain',
 		];
 		return array_values( array_map( static fn( string $field ): string => $cells[ $field ], self::LAYOUTS[ $layout ] ) );

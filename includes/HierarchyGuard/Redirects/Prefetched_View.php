@@ -9,7 +9,6 @@ declare( strict_types=1 );
 
 namespace HierarchyGuard\Redirects;
 
-use HierarchyGuard\Ledger;
 use HierarchyGuard\Paths;
 use HierarchyGuard\Root_List;
 use InvalidArgumentException;
@@ -144,7 +143,7 @@ final class Prefetched_View implements Ledger_View {
 		$this->own( $post_type );
 		if ( $hit > 0 ) {
 			$fact = $this->fact( $prefix );
-			return $fact['live'] === $hit ? Ledger::clean_target( $fact['target'] ?? null ) : null;
+			return $fact['live'] === $hit ? Overrides::from_store( $fact['target'] ?? null ) : null;
 		}
 		return Root_List::target( $this->post_type, $prefix );
 	}

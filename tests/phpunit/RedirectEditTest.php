@@ -224,12 +224,33 @@ final class RedirectEditTest extends WP_UnitTestCase {
 		$this->assertStringNotContainsString( 'aria-invalid', $html );
 	}
 
-	public function test_a_code_sent_as_an_array_is_read_as_automatic(): void {
-		$this->submit( 'https://example.org/', '302' );
-		$_POST['code']    = [ '302' ];
-		$_REQUEST['code'] = [ '302' ];
+	/**
+	 * Codes the form never sends.
+	 *
+	 * @return array<string,array{0:mixed}>
+	 */
+	public static function crafted_codes(): array {
+		return [
+			'an array'           => [ [ '302' ] ],
+			'301abc'             => [ '301abc' ],
+			'minus 301'          => [ '-301' ],
+			'307, not offered'   => [ '307' ],
+			'a space before 302' => [ ' 302' ],
+			'empty'              => [ '' ],
+		];
+	}
 
-		$this->edit->handle();
+	/**
+	 * @dataProvider crafted_codes
+	 *
+	 * @param mixed $code Posted code.
+	 */
+	public function test_a_code_the_form_never_sends_is_read_as_automatic( $code ): void {
+		$this->submit( 'https://example.org/', '302' );
+		$_POST['code']    = $code;
+		$_REQUEST['code'] = $code;
+
+		$this->assertStringContainsString( 'settings-updated=true', $this->edit->handle() );
 
 		$this->assertSame(
 			[
