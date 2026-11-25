@@ -56,24 +56,93 @@ final class ProvidersTest extends WP_UnitTestCase {
 		$this->assertArrayNotHasKey( 'note', $all['redirection'] );
 	}
 
-	public function test_the_scripts_get_a_provider_s_name_screen_layout_and_note(): void {
+	public function test_the_scripts_get_a_detected_provider_without_its_slug(): void {
 		$this->assertNull( Providers::described( null ) );
 		$this->assertSame(
 			[
 				'name' => 'Custom',
-				'url'  => admin_url( 'admin.php?page=custom' ),
+				'url'  => 'https://example.org/wp-admin/admin.php?page=custom',
 				'csv'  => 'generic',
 				'note' => '',
 			],
 			Providers::described(
 				[
+					'slug' => 'custom',
 					'name' => 'Custom',
-					'url'  => admin_url( 'admin.php?page=custom' ),
-					'csv'  => 'unknown',
-					'note' => [ 'not text' ],
+					'url'  => 'https://example.org/wp-admin/admin.php?page=custom',
+					'csv'  => 'generic',
+					'note' => '',
 				]
 			)
 		);
+	}
+
+	/**
+	 * A provider's fields as a filter may give them, and what detect() makes of each.
+	 *
+	 * @return array<string,array{0:array<string,mixed>,1:array<string,string>,2:bool}> The provider, the cleaned fields, whether it is told.
+	 */
+	public static function filtered_providers(): array {
+		$good = [
+			'name'   => 'Custom Redirects',
+			'active' => true,
+			'url'    => 'https://example.org/wp-admin/admin.php?page=custom',
+			'csv'    => 'srm',
+			'note'   => 'Import it from WP-CLI.',
+		];
+		$kept = [
+			'slug' => 'custom',
+			'name' => 'Custom Redirects',
+			'url'  => 'https://example.org/wp-admin/admin.php?page=custom',
+			'csv'  => 'srm',
+			'note' => 'Import it from WP-CLI.',
+		];
+		return [
+			'as documented'             => [ $good, $kept, false ],
+			'a name with spaces'        => [ [ 'name' => '  Custom Redirects ' ] + $good, $kept, false ],
+			'no note, no csv'           => [
+				array_diff_key(
+					$good,
+					[
+						'note' => 1,
+						'csv'  => 1,
+					]
+				),
+				array_merge(
+					$kept,
+					[
+						'csv'  => 'generic',
+						'note' => '',
+					]
+				),
+				false,
+			],
+			'a name that is a list'     => [ [ 'name' => [ 'x' ] ] + $good, array_merge( $kept, [ 'name' => '' ] ), true ],
+			'a layout it doesn\'t know' => [ [ 'csv' => 'rankmath' ] + $good, array_merge( $kept, [ 'csv' => 'generic' ] ), true ],
+			'a note that is a list'     => [ [ 'note' => [ 'not text' ] ] + $good, array_merge( $kept, [ 'note' => '' ] ), true ],
+			'a screen that is a list'   => [ [ 'url' => [ 'x' ] ] + $good, array_merge( $kept, [ 'url' => '' ] ), true ],
+		];
+	}
+
+	/**
+	 * @dataProvider filtered_providers
+	 *
+	 * @param array<string,mixed>  $provider What the filter gives.
+	 * @param array<string,string> $cleaned  What detect() returns.
+	 * @param bool                 $told     Whether a developer is told it is wrong.
+	 */
+	public function test_a_detected_provider_is_read_once_and_a_field_it_cannot_use_is_told( array $provider, array $cleaned, bool $told ): void {
+		if ( $told ) {
+			$this->setExpectedIncorrectUsage( 'HierarchyGuard\\Redirects\\Providers::detect' );
+		}
+		$filter = static function ( array $providers ) use ( $provider ): array {
+			return [ 'custom' => $provider ] + $providers;
+		};
+		add_filter( 'hierarchy_guard_redirect_providers', $filter );
+		$detected = ( new Providers() )->detect();
+		remove_filter( 'hierarchy_guard_redirect_providers', $filter );
+
+		$this->assertSame( $cleaned, $detected );
 	}
 
 	public function test_detect_returns_null_when_no_provider_is_active(): void {

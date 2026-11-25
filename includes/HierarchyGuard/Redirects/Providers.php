@@ -60,13 +60,13 @@ final class Providers {
 				'name'   => 'All in One SEO',
 				'active' => class_exists( 'AIOSEO\\Plugin\\Addon\\Redirects\\Redirects' ),
 				'url'    => admin_url( 'admin.php?page=aioseo-redirects' ),
-				'csv'    => 'generic',
+				'csv'    => Csv::GENERIC,
 			],
 			'seopress-pro'          => [
 				'name'   => 'SEOPress PRO',
 				'active' => defined( 'SEOPRESS_PRO_VERSION' ),
 				'url'    => admin_url( 'edit.php?post_type=seopress_404' ),
-				'csv'    => 'generic',
+				'csv'    => Csv::GENERIC,
 			],
 			'simple-301'            => [
 				'name'   => 'Simple 301 Redirects',
@@ -88,34 +88,58 @@ final class Providers {
 	}
 
 	/**
-	 * What the scripts and the hierarchy route say about a detected provider.
+	 * What the scripts and the hierarchy route say about a detected provider:
+	 * its fields, without its slug.
 	 *
-	 * @param array<string,mixed>|null $provider From detect().
+	 * @param array{slug:string,name:string,url:string,csv:string,note:string}|null $provider From detect().
 	 * @return array{name:string,url:string,csv:string,note:string}|null
 	 */
 	public static function described( ?array $provider ): ?array {
-		if ( null === $provider ) {
-			return null;
-		}
-		return [
-			'name' => (string) ( $provider['name'] ?? '' ),
-			'url'  => esc_url_raw( (string) ( $provider['url'] ?? '' ) ),
-			'csv'  => Csv::layout( (string) ( $provider['csv'] ?? 'generic' ) ),
-			'note' => is_string( $provider['note'] ?? null ) ? $provider['note'] : '',
-		];
+		return null !== $provider ? array_diff_key( $provider, [ 'slug' => true ] ) : null;
 	}
 
 	/**
-	 * The first active provider, with its slug, or null.
+	 * The first active provider, with its slug, or null. The one place the
+	 * filter's output is read: every field is text, the layout one Csv
+	 * knows, and a field that isn't is told to developers and replaced.
 	 *
-	 * @return array{slug:string,name:string,active:bool,url:string,csv:string}|null
+	 * @return array{slug:string,name:string,url:string,csv:string,note:string}|null
 	 */
 	public function detect(): ?array {
 		foreach ( $this->all() as $slug => $provider ) {
 			if ( is_array( $provider ) && ! empty( $provider['active'] ) ) {
-				return [ 'slug' => (string) $slug ] + $provider;
+				return self::cleaned( (string) $slug, $provider );
 			}
 		}
 		return null;
+	}
+
+	/**
+	 * A provider's fields as the plugin uses them.
+	 *
+	 * @param string              $slug     Its key in the filter.
+	 * @param array<string,mixed> $provider What the filter gives.
+	 * @return array{slug:string,name:string,url:string,csv:string,note:string}
+	 */
+	private static function cleaned( string $slug, array $provider ): array {
+		$clean    = [ 'slug' => $slug ];
+		$defaults = [
+			'name' => '',
+			'url'  => '',
+			'csv'  => Csv::GENERIC,
+			'note' => '',
+		];
+		foreach ( $defaults as $field => $default ) {
+			$value = $provider[ $field ] ?? $default;
+			if ( ! is_string( $value ) || ( 'csv' === $field && ! isset( Csv::LAYOUTS[ $value ] ) ) ) {
+				/* translators: 1: the redirect plugin's key in the filter, such as redirection; 2: the field, such as csv. */
+				_doing_it_wrong( self::class . '::detect', esc_html( sprintf( __( 'The hierarchy_guard_redirect_providers filter gives the redirect plugin %1$s a %2$s value Hierarchy Guard can’t use.', 'hierarchy-guard' ), $slug, $field ) ), '1.0.0' );
+				$value = $default;
+			}
+			$clean[ $field ] = $value;
+		}
+		$clean['name'] = trim( $clean['name'] );
+		$clean['url']  = esc_url_raw( $clean['url'] );
+		return $clean;
 	}
 }
