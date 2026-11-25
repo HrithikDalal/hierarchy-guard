@@ -38,6 +38,21 @@ final class Settings_Page {
 	public const TAB_REDIRECTS = 'redirects';
 
 	/**
+	 * The ids the page's links lead to: the Built-in redirects field and the
+	 * trash-policy field, both on the Settings tab.
+	 */
+	public const ANCHOR_REDIRECTS    = 'hierarchy-guard-redirects';
+	public const ANCHOR_TRASH_POLICY = 'hierarchy-guard-trash-policy';
+
+	/**
+	 * The page's screen: the hook core returned when it added the page, ''
+	 * before then.
+	 *
+	 * @var string
+	 */
+	private static string $screen = '';
+
+	/**
 	 * Providers.
 	 *
 	 * @var Providers
@@ -99,7 +114,7 @@ final class Settings_Page {
 	 * @return string
 	 */
 	public static function redirects_url(): string {
-		return self::url() . '#hierarchy-guard-redirects';
+		return self::url() . '#' . self::ANCHOR_REDIRECTS;
 	}
 
 	/**
@@ -108,7 +123,7 @@ final class Settings_Page {
 	 * @return string
 	 */
 	public static function policy_url(): string {
-		return self::url() . '#hierarchy-guard-trash-policy';
+		return self::url() . '#' . self::ANCHOR_TRASH_POLICY;
 	}
 
 	/**
@@ -122,11 +137,23 @@ final class Settings_Page {
 	}
 
 	/**
-	 * Adds the page under Settings, and its load hook.
+	 * The page's screen, as core named it when it added the page: its admin
+	 * hook suffix and its screen ID. '' before the page is added.
+	 *
+	 * @return string
+	 */
+	public static function screen(): string {
+		return self::$screen;
+	}
+
+	/**
+	 * Adds the page under Settings, and its load hook; keeps the screen core
+	 * names the page.
 	 */
 	public function add_page(): void {
 		$hook = add_options_page( __( 'Hierarchy Guard', 'hierarchy-guard' ), __( 'Hierarchy Guard', 'hierarchy-guard' ), 'manage_options', self::SLUG, [ $this, 'render' ] );
 		if ( is_string( $hook ) ) {
+			self::$screen = $hook;
 			add_action( 'load-' . $hook, [ $this, 'load' ] );
 		}
 	}
@@ -292,7 +319,7 @@ final class Settings_Page {
 		}
 
 		$bulk = __( 'Delete the selected redirects?', 'hierarchy-guard' ) . ' ' . __( 'This can’t be undone.', 'hierarchy-guard' );
-		printf( '<form method="get" id="hierarchy-guard-redirects" data-hierarchy-guard-confirm="%s">', esc_attr( $bulk ) );
+		printf( '<form method="get" id="hierarchy-guard-redirects-list" data-hierarchy-guard-confirm="%s">', esc_attr( $bulk ) );
 		printf( '<input type="hidden" name="page" value="%s">', esc_attr( self::SLUG ) );
 		printf( '<input type="hidden" name="tab" value="%s">', esc_attr( self::TAB_REDIRECTS ) );
 		$table->search_box( __( 'Search Redirects', 'hierarchy-guard' ), 'hierarchy-guard-search' );
@@ -410,7 +437,7 @@ final class Settings_Page {
 			Settings::POLICY_KEEP           => __( 'Their URLs will contain “__trashed” until you move them.', 'hierarchy-guard' ),
 		];
 
-		echo '<fieldset id="hierarchy-guard-trash-policy"><legend class="screen-reader-text"><span>' . esc_html__( 'Trashing a page with subpages', 'hierarchy-guard' ) . '</span></legend>';
+		echo '<fieldset id="' . esc_attr( self::ANCHOR_TRASH_POLICY ) . '"><legend class="screen-reader-text"><span>' . esc_html__( 'Trashing a page with subpages', 'hierarchy-guard' ) . '</span></legend>';
 		// Each description sits under its own label's text, with space after it, so it reads as that option's.
 		foreach ( $options as $value => $label ) {
 			printf(
@@ -449,7 +476,8 @@ final class Settings_Page {
 		$provider = $this->providers->detect();
 
 		printf(
-			'<label><input type="checkbox" id="hierarchy-guard-redirects" name="%1$s" value="1" %2$s> %3$s</label>',
+			'<label><input type="checkbox" id="%1$s" name="%2$s" value="1" %3$s> %4$s</label>',
+			esc_attr( self::ANCHOR_REDIRECTS ),
 			esc_attr( Settings::OPTION . '[' . Settings::KEY_SERVE_REDIRECTS . ']' ),
 			checked( Settings::serve_redirects(), true, false ),
 			esc_html__( 'Redirect old URLs to their new pages', 'hierarchy-guard' )

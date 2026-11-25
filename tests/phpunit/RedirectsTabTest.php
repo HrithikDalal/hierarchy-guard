@@ -62,6 +62,9 @@ final class RedirectsTabTest extends WP_UnitTestCase {
 		$this->records = new Records( $this->ledger );
 		$this->page    = new Settings_Page( new Providers(), $this->records );
 		$this->ids     = $this->make_tree();
+		// The page added as core adds it once its menu names the Settings menu.
+		$GLOBALS['admin_page_hooks']['options-general.php'] = 'settings';
+		$this->page->add_page();
 		set_current_screen( 'settings_page_hierarchy-guard' );
 		$_GET['tab'] = 'redirects';
 	}
@@ -72,7 +75,7 @@ final class RedirectsTabTest extends WP_UnitTestCase {
 		}
 		$GLOBALS['wp_settings_errors'] = [];
 		unregister_post_type( 'hg_docs' );
-		unset( $GLOBALS['submenu']['options-general.php'] );
+		unset( $GLOBALS['submenu']['options-general.php'], $GLOBALS['admin_page_hooks']['options-general.php'] );
 		set_current_screen( 'front' );
 		$this->set_permalink_structure( '' );
 		parent::tear_down();
@@ -187,7 +190,16 @@ final class RedirectsTabTest extends WP_UnitTestCase {
 		$this->assertStringContainsString( '<input id="cb-select-' . Records::id( $this->ids['about'], 'page', 'old-about' ) . '" type="checkbox" name="redirect[]" value="' . Records::id( $this->ids['about'], 'page', 'old-about' ) . '" data-hierarchy-guard-confirm-one="Delete the redirect from /old-about/? This can’t be undone." /><label for="cb-select-' . Records::id( $this->ids['about'], 'page', 'old-about' ) . '"><span class="screen-reader-text">Select the redirect from /old-about/</span></label>', $html, 'Core’s markup: the label after the box fills the cell, so the whole cell ticks it.' );
 		$this->assertStringContainsString( 'aria-label="Delete the redirect from /old-about/" data-hierarchy-guard-confirm="Delete the redirect from /old-about/? This can’t be undone."', $html );
 		$this->assertStringContainsString( 'data-hierarchy-guard-confirm-one="Delete the redirect from /old-about/? This can’t be undone."', $html, 'A bulk Delete of one row asks about that row.' );
-		$this->assertStringContainsString( '<form method="get" id="hierarchy-guard-redirects" data-hierarchy-guard-confirm="Delete the selected redirects? This can’t be undone.">', $html );
+		$this->assertStringContainsString( '<form method="get" id="hierarchy-guard-redirects-list" data-hierarchy-guard-confirm="Delete the selected redirects? This can’t be undone.">', $html );
+		$this->assertStringNotContainsString( 'id="hierarchy-guard-redirects"', $html, 'That id is the Built-in redirects field’s, on the Settings tab.' );
+	}
+
+	public function test_the_table_is_on_the_screen_core_gave_the_page(): void {
+		// The page added under another menu, such as Tools: core names its screen after that menu.
+		$GLOBALS['admin_page_hooks']['options-general.php'] = 'tools';
+		$this->page->add_page();
+
+		$this->assertSame( 'tools_page_hierarchy-guard', ( new Redirects_Table( $this->records ) )->screen->id );
 	}
 
 	public function test_a_row_with_no_status_computed_never_reads_active(): void {
@@ -452,7 +464,7 @@ final class RedirectsTabTest extends WP_UnitTestCase {
 		$_REQUEST['hierarchy_guard_type'] = $value;
 
 		$this->assertSame( $expected, Redirects_Table::post_type() );
-		$this->assertStringContainsString( 'id="hierarchy-guard-redirects"', $this->rendered(), 'The tab renders without a warning.' );
+		$this->assertStringContainsString( 'id="hierarchy-guard-redirects-list"', $this->rendered(), 'The tab renders without a warning.' );
 	}
 
 	public function test_a_bulk_delete_without_the_table_s_nonce_deletes_nothing(): void {
@@ -534,8 +546,7 @@ final class RedirectsTabTest extends WP_UnitTestCase {
 
 		$this->page->add_page();
 
-		// The suffix core gives the page: settings_page_hierarchy-guard once core's menu is built.
-		$hook   = 'load-' . get_plugin_page_hookname( Settings_Page::SLUG, 'options-general.php' );
+		$hook   = 'load-settings_page_hierarchy-guard';
 		$hooked = false;
 		foreach ( $wp_filter[ $hook ]->callbacks[10] ?? [] as $callback ) {
 			$hooked = $hooked || ( is_array( $callback['function'] ) && $this->page === $callback['function'][0] && 'load' === $callback['function'][1] );
