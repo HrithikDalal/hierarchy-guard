@@ -16,6 +16,7 @@ use HierarchyGuard\Overview;
 use HierarchyGuard\Post_Types;
 use HierarchyGuard\REST\Hierarchy_Controller;
 use HierarchyGuard\Redirects\Pairs;
+use HierarchyGuard\Redirects\Pairs_Blocks;
 use HierarchyGuard\Redirects\Providers;
 use HierarchyGuard\Settings;
 use HierarchyGuard\Subtree;
@@ -118,12 +119,11 @@ final class Notices {
 
 		$user   = get_current_user_id();
 		$change = $this->log->latest( $user );
-		// A save's notice is its own, on the screen the save was made from.
-		if ( null === $change || ! empty( $change['shown'] ) || $type !== $change['post_type'] || ! in_array( $change['action'], [ 'trash', 'restore' ], true ) ) {
+		if ( null === $change || ! empty( $change['shown'] ) || $type !== $change['post_type'] ) {
 			return $messages;
 		}
-		$slot = 'trash' === $change['action'] ? 'trashed' : 'untrashed';
-		if ( empty( $counts[ $slot ] ) || ! $this->matches( $change ) ) {
+		$slot = self::core_slot( (string) $change['action'] );
+		if ( null === $slot || empty( $counts[ $slot ] ) || ! $this->matches( $change ) ) {
 			return $messages;
 		}
 		$key = isset( $messages[ $type ][ $slot ] ) ? $type : 'post';
@@ -158,13 +158,28 @@ final class Notices {
 	}
 
 	/**
+	 * Which of core's messages tells of a change: trashed or untrashed. A
+	 * save's notice is its own, on the screen the save was made from.
+	 *
+	 * @param string $action One of the Change_Log::ACTION_ constants.
+	 * @return string|null Core's key, or null for a save.
+	 */
+	private static function core_slot( string $action ): ?string {
+		return match ( $action ) {
+			Change_Log::ACTION_TRASH   => 'trashed',
+			Change_Log::ACTION_RESTORE => 'untrashed',
+			Change_Log::ACTION_SAVE    => null,
+		};
+	}
+
+	/**
 	 * The notice about the URLs a trash or a save changed: its type and its HTML.
 	 *
 	 * @param array<string,mixed> $change A trash or save change.
 	 * @return array{type:string,message:string}|null Null when no URL changed.
 	 */
 	public function urls_notice( array $change ): ?array {
-		if ( ! in_array( $change['action'] ?? '', [ 'trash', 'save' ], true ) ) {
+		if ( ! Pairs_Blocks::lists_pairs( (string) $change['action'] ) ) {
 			return null;
 		}
 		$count = $this->pairs->count( $this->pairs->collect_change( $change ) );
@@ -313,7 +328,7 @@ final class Notices {
 		}
 		$user   = get_current_user_id();
 		$change = $this->log->latest( $user );
-		if ( null === $change || 'save' !== $change['action'] || 'classic' !== ( $change['origin'] ?? '' ) || ! empty( $change['shown'] ) || ! isset( $change['roots'][ (int) $post->ID ] ) ) {
+		if ( null === $change || Change_Log::ACTION_SAVE !== $change['action'] || Change_Log::ORIGIN_CLASSIC !== $change['origin'] || ! empty( $change['shown'] ) || ! isset( $change['roots'][ (int) $post->ID ] ) ) {
 			return;
 		}
 
@@ -336,7 +351,7 @@ final class Notices {
 	private function render_list_save( string $post_type ): bool {
 		$user   = get_current_user_id();
 		$change = $this->log->latest( $user );
-		if ( null === $change || 'save' !== $change['action'] || 'list' !== ( $change['origin'] ?? '' ) || ! empty( $change['shown'] ) || $post_type !== $change['post_type'] ) {
+		if ( null === $change || Change_Log::ACTION_SAVE !== $change['action'] || Change_Log::ORIGIN_LIST !== $change['origin'] || ! empty( $change['shown'] ) || $post_type !== $change['post_type'] ) {
 			return false;
 		}
 
@@ -393,29 +408,9 @@ final class Notices {
 			}
 			$counts = (array) $job['counts'];
 			$done   = (int) $counts['moved'] + (int) $counts['trashed'] + (int) $counts['restored'] + (int) $counts['kept'] + (int) $counts['left'];
-			$title  = Overview::title( (int) $root['root'] );
 			$total  = (int) $job['total'];
-			$known  = $total > 0 && $total < Subtree::count_cap();
-
-			if ( 'restore' === $change['action'] ) {
-				$out[] = $known
-					/* translators: 1: page title, 2: subpages done, 3: subpages in all. */
-					? sprintf( __( 'Still restoring the subpages of “%1$s” in the background: %2$s of %3$s done.', 'hierarchy-guard' ), $title, number_format_i18n( $done ), number_format_i18n( $total ) )
-					/* translators: 1: page title, 2: subpages done. */
-					: sprintf( __( 'Still restoring the subpages of “%1$s” in the background: %2$s done so far.', 'hierarchy-guard' ), $title, number_format_i18n( $done ) );
-			} elseif ( Settings::POLICY_TRASH_CHILDREN === $root['policy'] ) {
-				$out[] = $known
-					/* translators: 1: page title, 2: subpages done, 3: subpages in all. */
-					? sprintf( __( 'Still moving the subpages of “%1$s” to the Trash in the background: %2$s of %3$s done.', 'hierarchy-guard' ), $title, number_format_i18n( $done ), number_format_i18n( $total ) )
-					/* translators: 1: page title, 2: subpages done. */
-					: sprintf( __( 'Still moving the subpages of “%1$s” to the Trash in the background: %2$s done so far.', 'hierarchy-guard' ), $title, number_format_i18n( $done ) );
-			} else {
-				$out[] = $known
-					/* translators: 1: page title, 2: subpages done, 3: subpages in all. */
-					? sprintf( __( 'Still moving the subpages of “%1$s” in the background: %2$s of %3$s done.', 'hierarchy-guard' ), $title, number_format_i18n( $done ), number_format_i18n( $total ) )
-					/* translators: 1: page title, 2: subpages done. */
-					: sprintf( __( 'Still moving the subpages of “%1$s” in the background: %2$s done so far.', 'hierarchy-guard' ), $title, number_format_i18n( $done ) );
-			}
+			// A total at the cap is only where counting stopped, so it isn't told.
+			$out[] = self::progress_sentence( (string) $change['action'], (string) $root['policy'], Overview::title( (int) $root['root'] ), $done, $total < Subtree::count_cap() ? $total : 0 );
 		}
 
 		if ( [] !== $out ) {
@@ -428,6 +423,52 @@ final class Notices {
 			$out[] = sprintf( _n( 'The subpages of %s more page are still being processed in the background.', 'The subpages of %s more pages are still being processed in the background.', $rest, 'hierarchy-guard' ), number_format_i18n( $rest ) );
 		}
 		return $out;
+	}
+
+	/**
+	 * One root's sentence while its job runs. A save leaves no work to the
+	 * queue, so only a trash or a restore is told; a save here fails loudly.
+	 *
+	 * @param string $action One of the Change_Log::ACTION_ constants.
+	 * @param string $policy The root's trash policy.
+	 * @param string $title  The root's title.
+	 * @param int    $done   Subpages done.
+	 * @param int    $total  Subpages in all, 0 when not known.
+	 * @return string
+	 */
+	private static function progress_sentence( string $action, string $policy, string $title, int $done, int $total ): string {
+		return match ( $action ) {
+			Change_Log::ACTION_RESTORE => $total > 0
+				/* translators: 1: page title, 2: subpages done, 3: subpages in all. */
+				? sprintf( __( 'Still restoring the subpages of “%1$s” in the background: %2$s of %3$s done.', 'hierarchy-guard' ), $title, number_format_i18n( $done ), number_format_i18n( $total ) )
+				/* translators: 1: page title, 2: subpages done. */
+				: sprintf( __( 'Still restoring the subpages of “%1$s” in the background: %2$s done so far.', 'hierarchy-guard' ), $title, number_format_i18n( $done ) ),
+			Change_Log::ACTION_TRASH   => self::trash_progress_sentence( $policy, $title, $done, $total ),
+		};
+	}
+
+	/**
+	 * A trashed root's sentence while its job runs.
+	 *
+	 * @param string $policy The root's trash policy.
+	 * @param string $title  The root's title.
+	 * @param int    $done   Subpages done.
+	 * @param int    $total  Subpages in all, 0 when not known.
+	 * @return string
+	 */
+	private static function trash_progress_sentence( string $policy, string $title, int $done, int $total ): string {
+		if ( Settings::POLICY_TRASH_CHILDREN === $policy ) {
+			return $total > 0
+				/* translators: 1: page title, 2: subpages done, 3: subpages in all. */
+				? sprintf( __( 'Still moving the subpages of “%1$s” to the Trash in the background: %2$s of %3$s done.', 'hierarchy-guard' ), $title, number_format_i18n( $done ), number_format_i18n( $total ) )
+				/* translators: 1: page title, 2: subpages done. */
+				: sprintf( __( 'Still moving the subpages of “%1$s” to the Trash in the background: %2$s done so far.', 'hierarchy-guard' ), $title, number_format_i18n( $done ) );
+		}
+		return $total > 0
+			/* translators: 1: page title, 2: subpages done, 3: subpages in all. */
+			? sprintf( __( 'Still moving the subpages of “%1$s” in the background: %2$s of %3$s done.', 'hierarchy-guard' ), $title, number_format_i18n( $done ), number_format_i18n( $total ) )
+			/* translators: 1: page title, 2: subpages done. */
+			: sprintf( __( 'Still moving the subpages of “%1$s” in the background: %2$s done so far.', 'hierarchy-guard' ), $title, number_format_i18n( $done ) );
 	}
 
 	/**
@@ -469,11 +510,11 @@ final class Notices {
 		$counts = array_map( 'intval', (array) $change['counts'] );
 		$out    = [];
 
-		if ( 'restore' === $change['action'] ) {
-			$out = array_merge( $out, self::restore_sentences( $counts, $single ) );
-		} else {
-			$out = array_merge( $out, self::trash_sentences( $counts, $single, $roots ) );
-		}
+		// Only a trash or a restore is told in core's messages; a save here fails loudly.
+		$out = match ( $change['action'] ) {
+			Change_Log::ACTION_TRASH   => self::trash_sentences( $counts, $single, $roots ),
+			Change_Log::ACTION_RESTORE => self::restore_sentences( $counts, $single ),
+		};
 
 		foreach ( $roots as $root ) {
 			if ( ! empty( $root['job'] ) ) {

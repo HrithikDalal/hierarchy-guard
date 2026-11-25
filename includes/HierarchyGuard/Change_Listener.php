@@ -154,7 +154,7 @@ final class Change_Listener {
 			$origin = $this->origin();
 			$this->log->record(
 				$user,
-				'save',
+				Change_Log::ACTION_SAVE,
 				(string) $after->post_type,
 				[
 					'root'   => $post_id,
@@ -164,31 +164,31 @@ final class Change_Listener {
 					'counts' => Change_Log::empty_counts(),
 				],
 				$origin,
-				'editor' === $origin || ( 'list' === $origin && wp_doing_ajax() )
+				Change_Log::ORIGIN_EDITOR === $origin || ( Change_Log::ORIGIN_LIST === $origin && wp_doing_ajax() )
 			);
 		}
 	}
 
 	/**
-	 * Where a save is being made: `editor` inside a REST route, as the block
-	 * editor saves; `list` for the Pages list's Quick Edit or Bulk Edit;
-	 * `classic` for the classic editor's form; '' for anything else.
+	 * Where a save is being made: inside a REST route, as the block editor
+	 * saves; the Pages list's Quick Edit or Bulk Edit; the classic editor's
+	 * form; or anywhere else.
 	 *
-	 * @return string
+	 * @return string One of the Change_Log::ORIGIN_ constants.
 	 */
 	private function origin(): string {
 		if ( $this->rest > 0 ) {
-			return 'editor';
+			return Change_Log::ORIGIN_EDITOR;
 		}
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read only; core checked the save's own nonce before saving.
 		$action = isset( $_REQUEST['action'] ) ? sanitize_key( wp_unslash( $_REQUEST['action'] ) ) : '';
 		if ( wp_doing_ajax() ) {
-			return 'inline-save' === $action ? 'list' : '';
+			return 'inline-save' === $action ? Change_Log::ORIGIN_LIST : Change_Log::ORIGIN_OTHER;
 		}
 		if ( '' !== Request::bulk_edit_key() ) {
-			return 'list';
+			return Change_Log::ORIGIN_LIST;
 		}
-		return 'post.php' === ( $GLOBALS['pagenow'] ?? '' ) && 'editpost' === $action ? 'classic' : '';
+		return 'post.php' === ( $GLOBALS['pagenow'] ?? '' ) && 'editpost' === $action ? Change_Log::ORIGIN_CLASSIC : Change_Log::ORIGIN_OTHER;
 	}
 
 	/**

@@ -12,6 +12,7 @@ namespace HierarchyGuard\Redirects;
 use HierarchyGuard\Paths;
 use HierarchyGuard\Settings;
 use HierarchyGuard\Subtree;
+use HierarchyGuard\Trash\Change_Log;
 use HierarchyGuard\Trash\Markers;
 use WP_Post;
 
@@ -29,6 +30,20 @@ if ( ! defined( 'ABSPATH' ) ) {
 final class Pairs_Blocks {
 
 	/**
+	 * Whether a change of this action has pairs to list: a save's and a
+	 * trash's do; a restore's URLs work again.
+	 *
+	 * @param string $action One of the Change_Log::ACTION_ constants.
+	 * @return bool
+	 */
+	public static function lists_pairs( string $action ): bool {
+		return match ( $action ) {
+			Change_Log::ACTION_SAVE, Change_Log::ACTION_TRASH => true,
+			Change_Log::ACTION_RESTORE => false,
+		};
+	}
+
+	/**
 	 * The blocks for a change: a save's, a trash's, or none for a restore.
 	 *
 	 * @param array<string,mixed> $change A change from Change_Log.
@@ -37,13 +52,11 @@ final class Pairs_Blocks {
 	 */
 	public static function change_blocks( array $change, bool &$gone = false ): array {
 		$gone = false;
-		switch ( $change['action'] ?? '' ) {
-			case 'save':
-				return self::save_blocks( $change, $gone );
-			case 'trash':
-				return self::trash_blocks( $change, $gone );
-		}
-		return [];
+		return match ( $change['action'] ) {
+			Change_Log::ACTION_SAVE    => self::save_blocks( $change, $gone ),
+			Change_Log::ACTION_TRASH   => self::trash_blocks( $change, $gone ),
+			Change_Log::ACTION_RESTORE => [],
+		};
 	}
 
 	/**

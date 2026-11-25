@@ -17,6 +17,7 @@ use HierarchyGuard\Recent_Records;
 use HierarchyGuard\Settings;
 use HierarchyGuard\Redirects\Server;
 use HierarchyGuard\Subtree;
+use HierarchyGuard\Trash\Change_Log;
 use HierarchyGuard\Trash\Operations;
 use WP_UnitTestCase;
 
@@ -256,19 +257,50 @@ final class PluginTest extends WP_UnitTestCase {
 	public function test_each_closed_set_s_values_are_written_only_where_its_constants_are_declared(): void {
 		$this->assertSame(
 			[
-				"Meta_Box::trash_sentence 'trash_policy'" => 1,
-				"Notices::append 'restore'"               => 1,
-				"Notices::progress_sentences 'restore'"   => 1,
-				"Notices::sentences 'restore'"            => 1,
-				"Overview::describe 'trash_policy'"       => 1,
-				"Trash_Handler::cli_lines 'restore'"      => 1,
-				"Trash_Handler::dispatch 'cleanup'"       => 2,
-				"Trash_Handler::on_deleted 'cleanup'"     => 1,
-				"Trash_Handler::start_restore 'restore'"  => 1,
-				"Trash_Handler::summarize 'cleanup'"      => 1,
+				// The script bundles named editor and classic.
+				"Assets::enqueue_admin 'classic'"          => 1,
+				"Assets::enqueue_editor 'editor'"          => 1,
+				// Core's own trash: a post status, or core's trash request.
+				"Batch_Resolver::ledger_facts 'trash'"     => 2,
+				"Change_Listener::on_post_updated 'trash'" => 2,
+				"Change_Listener::on_status_changed 'trash'" => 2,
+				"Change_Listener::record_on_children 'trash'" => 1,
+				"Hierarchy_Controller::trash_preview 'trash'" => 1,
+				"Ledger::answer 'trash'"                   => 1,
+				"Ledger::newest_in_trash 'trash'"          => 1,
+				"List_Table::render_column 'trash'"        => 3,
+				"List_Table::screen_counts 'trash'"        => 1,
+				"List_Table::trail 'trash'"                => 1,
+				// The editor model's trash_policy field, which Overview writes and the box reads.
+				"Meta_Box::trash_sentence 'trash_policy'"  => 1,
+				"Operations::restore_moved 'trash'"        => 1,
+				"Operations::restore_trashed 'trash'"      => 2,
+				"Operations::step_reparent 'trash'"        => 1,
+				"Operations::step_restore 'trash'"         => 1,
+				"Operations::step_trash_children 'trash'"  => 2,
+				"Overview::describe 'trash_policy'"        => 1,
+				"Overview::lock_holder 'trash'"            => 1,
+				"Overview::ref 'trash'"                    => 1,
+				"Overview::trash_link 'trash'"             => 1,
+				"Pairs::served_only 'trash'"               => 1,
+				"Pairs_Blocks::live_target 'trash'"        => 1,
+				"Pairs_Blocks::trash_blocks 'trash'"       => 2,
+				"Records::page_reason 'trash'"             => 1,
+				"Records::reachable 'trash'"               => 1,
+				// The Redirects tab's own Save action.
+				"Redirect_Edit::handle 'save'"             => 1,
+				"Request::core_ids 'trash'"                => 1,
+				"Rules::rewrite_once 'trash'"              => 1,
+				"Subtree 'trash'"                          => 1,
+				"Trash_Choice::chosen 'trash'"             => 2,
+				"Trash_Handler::dispatch 'cleanup'"        => 2,
+				"Trash_Handler::on_deleted 'cleanup'"      => 1,
+				"Trash_Handler::on_transition 'trash'"     => 2,
+				"Trash_Handler::summarize 'cleanup'"       => 1,
+				"Tree_View::chain 'trash'"                 => 1,
 			],
 			self::set_literals_outside_their_owners(),
-			'Each value is written once, as its constant. The exceptions: the editor model\'s trash_policy field, which Overview writes and the box reads.'
+			'Each value of a closed set is written once, as its constant; every other literal that spells one is counted here, by method.'
 		);
 	}
 
@@ -284,6 +316,8 @@ final class PluginTest extends WP_UnitTestCase {
 			[ Settings::class, 'KEY_', true ],
 			[ Settings::class, 'POLICY_', false ],
 			[ Operations::class, 'TYPE_', false ],
+			[ Change_Log::class, 'ACTION_', false ],
+			[ Change_Log::class, 'ORIGIN_', false ],
 		];
 	}
 
