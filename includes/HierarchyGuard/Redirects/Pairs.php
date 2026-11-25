@@ -353,9 +353,9 @@ final class Pairs {
 		return array_values(
 			array_map(
 				static function ( array $pair ) use ( $temporary, $chosen ): array {
-					$code = $chosen[ $pair['old'] ]['code'] ?? 0;
+					$code = $chosen[ $pair['old'] ]['code'] ?? Overrides::CODE_AUTOMATIC;
 					return $pair + [
-						'temporary' => $code > 0 ? 302 === $code : isset( $temporary[ $pair['old'] ] ),
+						'temporary' => Overrides::CODE_AUTOMATIC !== $code ? Overrides::CODE_302 === $code : isset( $temporary[ $pair['old'] ] ),
 						'url'       => $chosen[ $pair['old'] ]['url'] ?? '',
 					];
 				},

@@ -252,7 +252,7 @@ final class Batch_Resolver {
 				$start     = (string) $start;
 				$trace     = [];
 				$temporary = false;
-				$code      = 0;
+				$code      = Overrides::CODE_AUTOMATIC;
 				$view->begin();
 				try {
 					// Only a 404 reaches the resolver.
@@ -260,7 +260,7 @@ final class Batch_Resolver {
 					if ( null !== $target && ! $view->guessed() ) {
 						$url           = is_string( $target ) ? $target : '';
 						$out[ $start ] = '' !== $url ? self::URL : (int) $target->ID;
-						if ( '' !== $url || $code > 0 ) {
+						if ( '' !== $url || Overrides::CODE_AUTOMATIC !== $code ) {
 							$answers[ $start ] = [
 								'url'  => $url,
 								'code' => $code,
@@ -357,7 +357,7 @@ final class Batch_Resolver {
 		foreach ( $overrides as $path => $by_holder ) {
 			$live = $out[ $path ]['live'];
 			if ( $live > 0 && isset( $by_holder[ $live ] ) ) {
-				$out[ $path ]['target'] = Ledger::clean_target( $by_holder[ $live ] );
+				$out[ $path ]['target'] = Overrides::from_store( $by_holder[ $live ] );
 			}
 		}
 		return $out;

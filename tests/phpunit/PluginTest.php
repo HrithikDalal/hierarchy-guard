@@ -231,6 +231,32 @@ final class PluginTest extends WP_UnitTestCase {
 		);
 	}
 
+	public function test_the_redirect_codes_are_written_only_in_overrides(): void {
+		$found = [];
+		self::each_token(
+			static function ( array $tokens, int $i, string $owner, string $method ) use ( &$found ): void {
+				$token = $tokens[ $i ];
+				if ( is_array( $token ) && in_array( $token[0], [ T_LNUMBER, T_CONSTANT_ENCAPSED_STRING ], true ) && in_array( trim( $token[1], '\'"' ), [ '301', '302' ], true ) ) {
+					$at           = $method . ' ' . $token[1];
+					$found[ $at ] = ( $found[ $at ] ?? 0 ) + 1;
+				}
+			}
+		);
+		ksort( $found );
+
+		$this->assertSame(
+			[
+				'Overrides::CODE_301 301'                => 1,
+				'Overrides::CODE_302 302'                => 1,
+				// The statuses the server takes from its status filter, and the one it falls back to.
+				'Server::target_for_current_request 301' => 2,
+				'Server::target_for_current_request 302' => 1,
+			],
+			$found,
+			'Overrides names the codes; the Edit view, the Code column, the resolver, the pairs, the CSV and the server read its constants.'
+		);
+	}
+
 	public function test_the_post_types_on_offer_are_read_in_one_place(): void {
 		$this->assertSame( [ 'Post_Types::candidates calls get_post_types' => 1 ], self::calls( [ 'get_post_types' ] ), 'The Settings tab, its save and the supported list all ask Post_Types::candidates().' );
 	}

@@ -12,6 +12,7 @@ namespace HierarchyGuard\Admin;
 use HierarchyGuard\Paths;
 use HierarchyGuard\Post_Types;
 use HierarchyGuard\Recent_Records;
+use HierarchyGuard\Redirects\Overrides;
 use HierarchyGuard\Redirects\Records;
 use HierarchyGuard\Subtree;
 use WP_List_Table;
@@ -358,8 +359,11 @@ final class Redirects_Table extends WP_List_Table {
 	 * @return string
 	 */
 	protected function column_http_code( $item ): string {
-		$code = null !== $item['target'] ? (int) $item['target']['code'] : 0;
-		return $code > 0 ? (string) $code : esc_html_x( 'Automatic', 'redirect code', 'hierarchy-guard' );
+		$code = null !== $item['target'] ? (int) $item['target']['code'] : Overrides::CODE_AUTOMATIC;
+		return match ( $code ) {
+			Overrides::CODE_AUTOMATIC => esc_html_x( 'Automatic', 'redirect code', 'hierarchy-guard' ),
+			Overrides::CODE_301, Overrides::CODE_302 => (string) $code,
+		};
 	}
 
 	/**

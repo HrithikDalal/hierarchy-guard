@@ -9,6 +9,7 @@ declare( strict_types=1 );
 
 namespace HierarchyGuard;
 
+use HierarchyGuard\Redirects\Overrides;
 use WP_Post;
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -599,8 +600,9 @@ final class Ledger {
 	}
 
 	/**
-	 * The override an administrator set on a record from the Redirects tab:
-	 * a URL target, a chosen code, or both. A post's record keeps it in the
+	 * A record's override, set on the Redirects tab or carried in by a
+	 * WordPress import, as Overrides::from_store() reads it: a URL target, a
+	 * chosen code, or both. A post's record keeps it in the
 	 * sibling meta row with the entry's hash, read with one seek and cached
 	 * until the ledger changes; a root-list entry's is read from Root_List.
 	 *
@@ -619,7 +621,7 @@ final class Ledger {
 		$cache_key = 'target:' . $holder . ':' . self::hash( $post_type, $path ) . ':' . wp_cache_get_last_changed( self::CACHE_GROUP );
 		$cached    = wp_cache_get( $cache_key, self::CACHE_GROUP );
 		if ( is_array( $cached ) ) {
-			return self::clean_target( $cached['target'] ?? null );
+			return Overrides::from_store( $cached['target'] ?? null );
 		}
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Point lookup on the post_id index, one row; cached below.
@@ -628,7 +630,7 @@ final class Ledger {
 		// phpcs:ignore WordPressVIPMinimum.Performance.LowExpiryCacheTime.CacheTimeUndetermined -- CACHE_TTL is 12 hours, well above 300 seconds.
 		wp_cache_set( $cache_key, [ 'target' => $target ], self::CACHE_GROUP, self::CACHE_TTL );
 
-		return self::clean_target( $target );
+		return Overrides::from_store( $target );
 	}
 
 	/**
@@ -639,19 +641,10 @@ final class Ledger {
 	 * @param string $path      Normalized path.
 	 * @param int    $holder    The post that holds the record, 0 for the root list.
 	 * @param string $url       An http(s) URL target, or '' for none.
-	 * @param int    $code      301 or 302, or 0 for the automatic code.
+	 * @param int    $code      One of Overrides::CODES.
 	 */
 	public function set_target( string $post_type, string $path, int $holder, string $url, int $code ): void {
-		$target = self::clean_target(
-			[
-				'url'  => $url,
-				'code' => $code,
-			]
-		);
-
-		if ( null !== $target ) {
-			$target['url'] = self::stored_url( $target['url'] );
-		}
+		$target = Overrides::to_store( $url, $code );
 
 		if ( $holder > 0 ) {
 			$key = self::target_key( $post_type, $path );
@@ -666,56 +659,6 @@ final class Ledger {
 
 		Edge_Purge::old_url( $post_type, $path );
 		self::bump();
-	}
-
-	/**
-	 * A URL target as it is stored: a URL on this site as its path from the
-	 * home URL, with its query and fragment, so it follows the site to a new
-	 * domain, as after a WordPress import there; any other URL as it is.
-	 *
-	 * @param string $url An http(s) URL, or ''.
-	 * @return string
-	 */
-	private static function stored_url( string $url ): string {
-		if ( '' === $url || ! Redirects\Server::is_here( $url ) ) {
-			return $url;
-		}
-		$fragment = (string) wp_parse_url( $url, PHP_URL_FRAGMENT );
-		// One leading slash: "//about/" would read back as a protocol-relative URL, and WordPress trims the extra slashes from a request anyway.
-		return '/' . ltrim( Paths::relative( $url ), '/' ) . ( '' !== $fragment ? '#' . $fragment : '' );
-	}
-
-	/**
-	 * An override as stored, checked: an http(s) URL with a host or none,
-	 * and 301, 302 or 0. Null when nothing is left. A target stored as a path
-	 * on this site is read against the home URL.
-	 *
-	 * @param mixed $value Stored value.
-	 * @return array{url:string,code:int}|null
-	 */
-	public static function clean_target( $value ): ?array {
-		if ( ! is_array( $value ) ) {
-			return null;
-		}
-		$url = isset( $value['url'] ) && is_string( $value['url'] ) ? trim( $value['url'] ) : '';
-		if ( str_starts_with( $url, '/' ) && ! str_starts_with( $url, '//' ) ) {
-			$url = Paths::home_absolute( $url );
-		}
-		$code   = isset( $value['code'] ) && is_numeric( $value['code'] ) ? (int) $value['code'] : 0;
-		$scheme = strtolower( (string) wp_parse_url( $url, PHP_URL_SCHEME ) );
-		if ( '' !== $url && ( ! in_array( $scheme, [ 'http', 'https' ], true ) || '' === (string) wp_parse_url( $url, PHP_URL_HOST ) ) ) {
-			$url = '';
-		}
-		if ( ! in_array( $code, [ 301, 302 ], true ) ) {
-			$code = 0;
-		}
-		if ( '' === $url && 0 === $code ) {
-			return null;
-		}
-		return [
-			'url'  => $url,
-			'code' => $code,
-		];
 	}
 
 	/**

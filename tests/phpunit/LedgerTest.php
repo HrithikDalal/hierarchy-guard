@@ -699,37 +699,6 @@ final class LedgerTest extends WP_UnitTestCase {
 		$this->assertNull( $this->ledger->target( 'page', 'about-us', $this->about ) );
 	}
 
-	public function test_clean_target_keeps_only_http_urls_and_the_two_codes(): void {
-		$this->assertNull( Ledger::clean_target( 'https://example.org/' ) );
-		$this->assertNull(
-			Ledger::clean_target(
-				[
-					'url'  => 'javascript:alert(1)',
-					'code' => 307,
-				]
-			)
-		);
-		$this->assertSame(
-			[
-				'url'  => '',
-				'code' => 302,
-			],
-			Ledger::clean_target(
-				[
-					'url'  => 'ftp://example.org/',
-					'code' => '302',
-				]
-			)
-		);
-		$this->assertSame(
-			[
-				'url'  => 'HTTP://example.org/',
-				'code' => 0,
-			],
-			Ledger::clean_target( [ 'url' => ' HTTP://example.org/ ' ] )
-		);
-	}
-
 	public function test_a_root_entry_s_override_lives_in_its_own_option(): void {
 		global $wpdb;
 

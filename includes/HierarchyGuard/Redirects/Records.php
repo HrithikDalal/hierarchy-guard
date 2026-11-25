@@ -424,12 +424,11 @@ final class Records {
 	 *
 	 * @param array{id:string,holder:int,post_type:string,path:string,old:string,target:array{url:string,code:int}|null} $record Record from find().
 	 * @param string $url  The URL or path entered.
-	 * @param int    $code 301, 302, or 0 for the automatic code.
+	 * @param int    $code One of Overrides::CODES.
 	 * @return true|WP_Error
 	 */
 	public function save( array $record, string $url, int $code ) {
 		$url  = trim( $url );
-		$code = in_array( $code, [ 301, 302 ], true ) ? $code : 0;
 		$type = $record['post_type'];
 		$path = $record['path'];
 		if ( '' === $url && self::is_top_level( $record ) ) {
@@ -439,23 +438,16 @@ final class Records {
 		if ( '' === $url ) {
 			return new WP_Error( 'hierarchy_guard_no_url', __( 'Enter the URL or path to redirect to.', 'hierarchy-guard' ) );
 		}
-		if ( str_starts_with( $url, '/' ) && ! str_starts_with( $url, '//' ) ) {
-			$url = home_url( $url );
-		}
+		$clean = Overrides::url( $url );
 
 		$kept    = null !== $record['target'] ? $record['target']['url'] : '';
 		$offered = self::target_url( $record );
-		// An empty offer never matches: esc_url_raw() also returns '' for a refused protocol.
-		if ( '' !== $offered && untrailingslashit( esc_url_raw( $url ) ) === untrailingslashit( esc_url_raw( $offered ) ) ) {
+		// An empty offer never matches.
+		if ( '' !== $clean && '' !== $offered && untrailingslashit( $clean ) === untrailingslashit( esc_url_raw( $offered ) ) ) {
 			$this->ledger->set_target( $type, $path, $record['holder'], $kept, $code );
 			return true;
 		}
-
-		// esc_url_raw() would read `company/about` as http://company/about: the scheme must be typed.
-		$typed = strtolower( (string) wp_parse_url( $url, PHP_URL_SCHEME ) );
-		$clean = esc_url_raw( $url, [ 'http', 'https' ] );
-		// A URL with no host, such as http:/path, would be sent as it is.
-		if ( '' === $clean || ! in_array( $typed, [ 'http', 'https' ], true ) || ! in_array( strtolower( (string) wp_parse_url( $clean, PHP_URL_SCHEME ) ), [ 'http', 'https' ], true ) || '' === (string) wp_parse_url( $clean, PHP_URL_HOST ) ) {
+		if ( '' === $clean ) {
 			return new WP_Error( 'hierarchy_guard_not_http', __( 'Enter a URL that starts with http:// or https://, or a path on this site that starts with /.', 'hierarchy-guard' ) );
 		}
 
@@ -664,7 +656,7 @@ final class Records {
 		$out = [];
 		foreach ( $rows as $row ) {
 			$row['target'] = $row['holder'] > 0
-				? Ledger::clean_target( $found[ $row['holder'] ][ Ledger::target_key( $row['post_type'], $row['path'] ) ] ?? null )
+				? Overrides::from_store( $found[ $row['holder'] ][ Ledger::target_key( $row['post_type'], $row['path'] ) ] ?? null )
 				: Root_List::target( $row['post_type'], $row['path'] );
 			$out[]         = $row;
 		}
