@@ -117,6 +117,33 @@ final class RedirectEditTest extends WP_UnitTestCase {
 		return (string) ob_get_clean();
 	}
 
+	public function test_every_action_constant_is_listed(): void {
+		$constants = array_values(
+			array_filter(
+				( new \ReflectionClass( Redirect_Edit::class ) )->getConstants(),
+				static fn( string $name ): bool => str_starts_with( $name, 'ACTION_' ),
+				ARRAY_FILTER_USE_KEY
+			)
+		);
+
+		$this->assertSame( [ 'edit', 'save', 'delete' ], Redirect_Edit::ACTIONS );
+		$this->assertSame( Redirect_Edit::ACTIONS, $constants, 'A new ACTION_ constant joins the list.' );
+	}
+
+	public function test_an_action_the_tab_does_not_have_runs_nothing(): void {
+		$this->submit( 'https://example.org/', '302' );
+		foreach ( [ 'export', 'delete2', 'saving' ] as $action ) {
+			$_POST['action']    = $action;
+			$_REQUEST['action'] = $action;
+
+			$this->assertNull( $this->edit->handle(), $action );
+			$this->assertFalse( $this->edit->is_editing(), $action );
+		}
+
+		$this->assertNull( $this->ledger->target( 'page', 'old-about', $this->ids['about'] ) );
+		$this->assertSame( [ 'old-about' ], $this->ledger->paths_for( $this->ids['about'] ) );
+	}
+
 	public function test_the_edit_link_opens_the_view_behind_its_nonce(): void {
 		$this->assertStringContainsString( 'options-general.php?page=hierarchy-guard&amp;tab=redirects&amp;action=edit&amp;redirect=' . $this->id . '&amp;_wpnonce=', Redirect_Edit::edit_url( $this->id ) );
 		$this->follow( Redirect_Edit::edit_url( $this->id ) );
