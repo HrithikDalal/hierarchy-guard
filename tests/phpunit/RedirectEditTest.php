@@ -264,40 +264,140 @@ final class RedirectEditTest extends WP_UnitTestCase {
 	}
 
 	/**
-	 * Codes the form never sends.
+	 * Codes posted with a new URL, and the code the record has after: one
+	 * the form can't read keeps the code it had, 302.
 	 *
-	 * @return array<string,array{0:mixed}>
+	 * @return array<string,array{0:mixed,1:int}>
 	 */
-	public static function crafted_codes(): array {
+	public static function posted_codes(): array {
 		return [
-			'an array'           => [ [ '302' ] ],
-			'301abc'             => [ '301abc' ],
-			'minus 301'          => [ '-301' ],
-			'307, not offered'   => [ '307' ],
-			'a space before 302' => [ ' 302' ],
-			'empty'              => [ '' ],
+			'Automatic, as the form posts it' => [ '0', 0 ],
+			'301, as the form posts it'       => [ '301', 301 ],
+			'an array'                        => [ [ '301' ], 302 ],
+			'301abc'                          => [ '301abc', 302 ],
+			'minus 301'                       => [ '-301', 302 ],
+			'307, not offered'                => [ '307', 302 ],
+			'a space before 301'              => [ ' 301', 302 ],
+			'empty'                           => [ '', 302 ],
+			'missing'                         => [ null, 302 ],
 		];
 	}
 
 	/**
-	 * @dataProvider crafted_codes
+	 * @dataProvider posted_codes
 	 *
-	 * @param mixed $code Posted code.
+	 * @param mixed $posted Posted code, or null for none.
+	 * @param int   $code   The code after.
 	 */
-	public function test_a_code_the_form_never_sends_is_read_as_automatic( $code ): void {
+	public function test_a_code_the_form_never_sends_keeps_the_code_the_record_has( $posted, int $code ): void {
+		$this->ledger->set_target( 'page', 'old-about', $this->ids['about'], '', 302 );
 		$this->submit( 'https://example.org/', '302' );
-		$_POST['code']    = $code;
-		$_REQUEST['code'] = $code;
+		unset( $_POST['code'], $_REQUEST['code'] );
+		if ( null !== $posted ) {
+			$_POST['code']    = $posted;
+			$_REQUEST['code'] = $posted;
+		}
 
 		$this->assertStringContainsString( 'settings-updated=true', $this->edit->handle() );
 
 		$this->assertSame(
 			[
 				'url'  => 'https://example.org/',
-				'code' => 0,
+				'code' => $code,
 			],
 			$this->ledger->target( 'page', 'old-about', $this->ids['about'] )
 		);
+	}
+
+	/**
+	 * Requests to open the Edit view that its links never make. Each starts
+	 * from the record's Edit link and changes one thing; a nonce named here
+	 * is made for the ID sent, so only the record lookup can refuse it.
+	 *
+	 * @return array<string,array{0:array<string,mixed>,1:string|null,2:string}>
+	 */
+	public static function crafted_opens(): array {
+		return [
+			'EDIT in capitals'                    => [ [ 'action' => 'EDIT' ], null, 'view' ],
+			'the record as an array'              => [ [ 'redirect' => [ 'x' ] ], null, 'refused' ],
+			'an empty ID'                         => [ [ 'redirect' => '' ], null, 'refused' ],
+			'an empty ID with its own nonce'      => [ [ 'redirect' => '' ], '', 'This redirect no longer exists.' ],
+			'a leading zero with its own nonce'   => [ [ 'redirect' => '0{id}' ], '0{id}', 'This redirect no longer exists.' ],
+			'a short hash with its own nonce'     => [ [ 'redirect' => '{holder}.abc' ], '{holder}.abc', 'This redirect no longer exists.' ],
+			'a trailing new line'                 => [ [ 'redirect' => "{id}\n" ], "{id}\n", 'refused' ],
+			'another record’s ID with this nonce' => [ [ 'redirect' => '0.' . str_repeat( 'a', 32 ) ], null, 'refused' ],
+		];
+	}
+
+	/**
+	 * @dataProvider crafted_opens
+	 *
+	 * @param array<string,mixed> $fields  Request fields that differ from the Edit link's.
+	 * @param string|null         $nonce   The ID the nonce is made for, or null for the link's own.
+	 * @param string              $outcome view, refused when the request dies, or the notice kept for the tab.
+	 */
+	public function test_an_open_the_links_never_make_shows_the_view_only_for_its_record( array $fields, ?string $nonce, string $outcome ): void {
+		$fill = fn( $value ) => is_string( $value ) ? str_replace( [ '{id}', '{holder}' ], [ $this->id, (string) $this->ids['about'] ], $value ) : $value;
+		$this->follow( Redirect_Edit::edit_url( $this->id ) );
+		foreach ( $fields as $key => $value ) {
+			$_GET[ $key ]     = $fill( $value );
+			$_REQUEST[ $key ] = $fill( $value );
+		}
+		if ( null !== $nonce ) {
+			$_REQUEST['_wpnonce'] = wp_create_nonce( Redirect_Edit::NONCE_EDIT . $fill( $nonce ) );
+		}
+
+		try {
+			$next = $this->edit->handle();
+			$said = null === $next ? ( str_contains( $this->view(), '<h2>Edit redirect</h2>' ) ? 'view' : 'nothing' ) : $this->said();
+		} catch ( WPDieException $refused ) {
+			$said = 'refused';
+		}
+
+		$this->assertSame( $outcome, $said );
+	}
+
+	/**
+	 * Delete links its rows never make, and what each does to /old-about/.
+	 *
+	 * @return array<string,array{0:array<string,mixed>,1:string|null,2:string,3:bool}>
+	 */
+	public static function crafted_deletes(): array {
+		return [
+			'DELETE in capitals'                => [ [ 'action' => 'DELETE' ], null, 'The redirect from <code>/old-about/</code> was deleted.', false ],
+			'a leading zero with its own nonce' => [ [ 'redirect' => '0{id}' ], '0{id}', 'This redirect no longer exists.', true ],
+			'another record’s ID'               => [ [ 'redirect' => '0.' . str_repeat( 'a', 32 ) ], null, 'refused', true ],
+		];
+	}
+
+	/**
+	 * @dataProvider crafted_deletes
+	 *
+	 * @param array<string,mixed> $fields  Request fields that differ from the Delete link's.
+	 * @param string|null         $nonce   The ID the nonce is made for, or null for the link's own.
+	 * @param string              $outcome The notice kept for the tab, or refused when the request dies.
+	 * @param bool                $kept    Whether the record is still there.
+	 */
+	public function test_a_delete_the_links_never_make_deletes_only_its_record( array $fields, ?string $nonce, string $outcome, bool $kept ): void {
+		$fill = fn( $value ) => is_string( $value ) ? str_replace( '{id}', $this->id, $value ) : $value;
+		$this->follow( Redirect_Edit::delete_url( $this->id ) );
+		foreach ( $fields as $key => $value ) {
+			$_GET[ $key ]     = $fill( $value );
+			$_REQUEST[ $key ] = $fill( $value );
+		}
+		if ( null !== $nonce ) {
+			$_REQUEST['_wpnonce'] = wp_create_nonce( Redirect_Edit::NONCE_DELETE . $fill( $nonce ) );
+		}
+
+		try {
+			$this->edit->handle();
+			$said = $this->said();
+		} catch ( WPDieException $refused ) {
+			$said = 'refused';
+		}
+
+		$this->assertSame( $outcome, $said );
+		$this->assertSame( $kept ? [ 'old-about' ] : [], $this->ledger->paths_for( $this->ids['about'] ) );
 	}
 
 	public function test_saving_a_page_returns_to_the_tab_with_redirect_updated(): void {

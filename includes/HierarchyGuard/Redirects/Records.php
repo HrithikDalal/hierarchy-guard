@@ -425,13 +425,22 @@ final class Records {
 	 * URL target (set_url()). Anything else is refused and nothing is
 	 * written.
 	 *
-	 * @param array{id:string,holder:int,post_type:string,path:string,old:string,target:array{url:string,code:int}|null} $record Record from find().
-	 * @param string $url  The URL or path entered, or '' to keep where it points.
-	 * @param int    $code One of Overrides::CODES.
-	 * @return true|WP_Error
+	 * The record is read here, from its ID, so the save writes what is
+	 * stored now; one gone since, or moved, which changes its ID, saves
+	 * nothing.
+	 *
+	 * @param string   $id   Record ID.
+	 * @param string   $url  The URL or path entered, or '' to keep where it points.
+	 * @param int|null $code One of Overrides::CODES, or null to keep the code it has.
+	 * @return true|WP_Error|null Null when no record has that ID.
 	 */
-	public function save( array $record, string $url, int $code ) {
-		if ( '' === trim( $url ) ) {
+	public function save( string $id, string $url, ?int $code ) {
+		$record = $this->find( $id );
+		if ( null === $record ) {
+			return null;
+		}
+		$code ??= null !== $record['target'] ? $record['target']['code'] : Overrides::CODE_AUTOMATIC;
+		if ( '' === Overrides::entered( $url ) ) {
 			$this->ledger->set_target( $record['post_type'], $record['path'], $record['holder'], null !== $record['target'] ? $record['target']['url'] : '', $code );
 			return true;
 		}

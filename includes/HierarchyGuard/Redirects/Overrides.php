@@ -39,18 +39,29 @@ final class Overrides {
 
 	/**
 	 * The code a value names: one of CODES, as a number or written as a form
-	 * posts it, digits only. Anything else is the automatic code.
+	 * posts it, digits only.
 	 *
 	 * @param mixed $value A posted or stored value.
-	 * @return int One of CODES.
+	 * @return int|null One of CODES, or null when the value names none.
 	 */
-	public static function code( $value ): int {
+	public static function code( $value ): ?int {
 		foreach ( self::CODES as $code ) {
 			if ( $code === $value || (string) $code === $value ) {
 				return $code;
 			}
 		}
-		return self::CODE_AUTOMATIC;
+		return null;
+	}
+
+	/**
+	 * A URL or a path as entered, the spaces around it dropped: '' when
+	 * nothing was entered.
+	 *
+	 * @param string $value What was entered, stored or filtered.
+	 * @return string
+	 */
+	public static function entered( string $value ): string {
+		return trim( $value );
 	}
 
 	/**
@@ -62,7 +73,7 @@ final class Overrides {
 	 * @return string The URL, or '' when the server can't send it.
 	 */
 	public static function sendable( string $url ): string {
-		$url = trim( $url );
+		$url = self::entered( $url );
 		if ( ! self::is_http( $url ) ) {
 			return '';
 		}
@@ -79,7 +90,7 @@ final class Overrides {
 	 * @return string The URL, or '' when the server can't send it.
 	 */
 	public static function url( string $value ): string {
-		$url = trim( $value );
+		$url = self::entered( $value );
 		if ( str_starts_with( $url, '/' ) && ! str_starts_with( $url, '//' ) ) {
 			$url = Paths::home_absolute( $url );
 		}
@@ -88,7 +99,8 @@ final class Overrides {
 
 	/**
 	 * A stored override as it is read: its URL target as url() reads it, or
-	 * none, and its code. Null when it holds neither.
+	 * none, and its code, Automatic when it names none. Null when it holds
+	 * neither.
 	 *
 	 * @param mixed $value Stored value.
 	 * @return array{url:string,code:int}|null
@@ -98,7 +110,7 @@ final class Overrides {
 			return null;
 		}
 		$url  = isset( $value['url'] ) && is_string( $value['url'] ) ? self::url( $value['url'] ) : '';
-		$code = self::code( $value['code'] ?? null );
+		$code = self::code( $value['code'] ?? null ) ?? self::CODE_AUTOMATIC;
 		if ( '' === $url && self::CODE_AUTOMATIC === $code ) {
 			return null;
 		}
