@@ -197,4 +197,33 @@ final class ProvidersTest extends WP_UnitTestCase {
 		$this->assertNull( ( new Providers() )->detect() );
 		remove_filter( 'hierarchy_guard_redirect_providers', $filter );
 	}
+
+	public function test_a_bad_filter_is_told_once_a_request_however_often_the_provider_is_asked_for(): void {
+		$this->setExpectedIncorrectUsage( 'HierarchyGuard\\Redirects\\Providers::detect' );
+		$told   = 0;
+		$count  = static function () use ( &$told ): void {
+			++$told;
+		};
+		$filter = static function ( array $providers ): array {
+			$providers['custom'] = [
+				'name'   => [ 'x' ],
+				'active' => true,
+			];
+			return $providers;
+		};
+		add_action( 'doing_it_wrong_run', $count );
+		add_filter( 'hierarchy_guard_redirect_providers', $filter );
+
+		$first  = ( new Providers() )->detect();
+		$second = ( new Providers() )->detect();
+		$names  = [ $first['name'] ?? null, $second['name'] ?? null ];
+		remove_filter( 'hierarchy_guard_redirect_providers', $filter );
+		$after = ( new Providers() )->detect();
+		remove_action( 'doing_it_wrong_run', $count );
+
+		$this->assertSame( 1, $told, 'Read once while the filter is the same.' );
+		$this->assertSame( [ '', '' ], $names );
+		$this->assertNull( $after, 'A change to the filter is read again.' );
+		$this->assertSame( 10, has_action( 'switch_blog', [ Providers::class, 'reset' ] ), 'And another site, whose active plugins may differ.' );
+	}
 }

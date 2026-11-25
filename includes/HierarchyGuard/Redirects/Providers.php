@@ -22,6 +22,14 @@ if ( ! defined( 'ABSPATH' ) ) {
 final class Providers {
 
 	/**
+	 * The provider detected in this request, with the filter's callbacks it
+	 * was read with.
+	 *
+	 * @var array{callbacks:array<int,array<string,mixed>>,provider:array<string,string>|null}|null
+	 */
+	private static ?array $detected = null;
+
+	/**
 	 * Every known provider, active or not. A provider with the generic layout
 	 * has no documented import format, so its download isn't named after it.
 	 *
@@ -99,13 +107,39 @@ final class Providers {
 	}
 
 	/**
-	 * The first active provider, with its slug, or null. The one place the
-	 * filter's output is read: every field is text, the layout one Csv
+	 * The first active provider, with its slug, or null, read once a request
+	 * while the filter's callbacks stay the same. The one place the filter's
+	 * output is read: every field is text, the layout one Csv
 	 * knows, and a field that isn't is told to developers and replaced.
 	 *
 	 * @return array{slug:string,name:string,url:string,csv:string,note:string}|null
 	 */
 	public function detect(): ?array {
+		// Read once a request, so a filter's bad field is told once; again when the filter's callbacks change.
+		$callbacks = $GLOBALS['wp_filter']['hierarchy_guard_redirect_providers']->callbacks ?? [];
+		if ( null === self::$detected || $callbacks !== self::$detected['callbacks'] ) {
+			self::$detected = [
+				'callbacks' => $callbacks,
+				'provider'  => $this->first_active(),
+			];
+		}
+		return self::$detected['provider'];
+	}
+
+	/**
+	 * Forgets the provider detected: on a switch to another site, whose
+	 * active plugins may differ.
+	 */
+	public static function reset(): void {
+		self::$detected = null;
+	}
+
+	/**
+	 * The first active provider, cleaned, or null.
+	 *
+	 * @return array{slug:string,name:string,url:string,csv:string,note:string}|null
+	 */
+	private function first_active(): ?array {
 		foreach ( $this->all() as $slug => $provider ) {
 			if ( is_array( $provider ) && ! empty( $provider['active'] ) ) {
 				return self::cleaned( (string) $slug, $provider );
