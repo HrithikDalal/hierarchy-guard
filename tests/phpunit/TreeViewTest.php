@@ -123,7 +123,7 @@ final class TreeViewTest extends WP_UnitTestCase {
 	}
 
 	public function test_the_view_is_the_tree_only_when_asked_on_a_supported_list(): void {
-		$this->assertSame( [ 'tree', 'search', '' ], [ Tree_View::MODE_TREE, Tree_View::MODE_SEARCH, Tree_View::MODE_NONE ], 'The modes, as mode() returns them.' );
+		$this->assertSame( [ 'tree', 'search', 'none' ], [ Tree_View::MODE_TREE, Tree_View::MODE_SEARCH, Tree_View::MODE_NONE ], 'The modes, as mode() returns them.' );
 		$this->assertSame( 'tree', $this->tree->mode( 'page' ) );
 
 		$_GET['s'] = 'team';
@@ -135,24 +135,24 @@ final class TreeViewTest extends WP_UnitTestCase {
 		$_GET['post_status'] = 'all';
 		$this->assertSame( 'tree', $this->tree->mode( 'page' ), 'Core’s search form sends post_status=all.' );
 		$_GET['post_status'] = 'trash';
-		$this->assertSame( '', $this->tree->mode( 'page' ), 'The Trash is a view of its own.' );
+		$this->assertSame( 'none', $this->tree->mode( 'page' ), 'The Trash is a view of its own.' );
 		unset( $_GET['post_status'] );
 
 		$_GET[ List_Table::QUERY_VAR ] = (string) $this->ids['about'];
-		$this->assertSame( '', $this->tree->mode( 'page' ), 'The subtree filter is a view of its own.' );
+		$this->assertSame( 'none', $this->tree->mode( 'page' ), 'The subtree filter is a view of its own.' );
 		unset( $_GET[ List_Table::QUERY_VAR ] );
 
-		$this->assertSame( '', $this->tree->mode( 'post' ), 'Posts are not hierarchical.' );
+		$this->assertSame( 'none', $this->tree->mode( 'post' ), 'Posts are not hierarchical.' );
 		$GLOBALS['pagenow'] = 'upload.php';
-		$this->assertSame( '', $this->tree->mode( 'page' ) );
+		$this->assertSame( 'none', $this->tree->mode( 'page' ) );
 		$GLOBALS['pagenow']           = 'edit.php';
 		$_GET[ Tree_View::QUERY_VAR ] = 'list';
-		$this->assertSame( '', $this->tree->mode( 'page' ) );
+		$this->assertSame( 'none', $this->tree->mode( 'page' ) );
 	}
 
 	public function test_crafted_view_arguments_turn_the_view_off_without_a_warning(): void {
 		$_GET[ Tree_View::QUERY_VAR ] = [ Tree_View::VIEW ];
-		$this->assertSame( '', $this->tree->mode( 'page' ) );
+		$this->assertSame( 'none', $this->tree->mode( 'page' ) );
 
 		$_GET[ Tree_View::QUERY_VAR ] = Tree_View::VIEW;
 		$_GET['s']                    = [ 'team' ];

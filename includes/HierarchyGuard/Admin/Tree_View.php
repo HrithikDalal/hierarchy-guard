@@ -43,7 +43,7 @@ final class Tree_View {
 	 */
 	public const MODE_TREE   = 'tree';
 	public const MODE_SEARCH = 'search';
-	public const MODE_NONE   = '';
+	public const MODE_NONE   = 'none';
 
 	/**
 	 * What the screen knows about each tree row, by post ID: its level, its
