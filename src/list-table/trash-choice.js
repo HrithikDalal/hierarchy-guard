@@ -4,6 +4,7 @@
  */
 import { __ } from '@wordpress/i18n';
 import config from '../common/config';
+import contract from '../common/contract.json';
 import { decodeReferences } from '../common/entities';
 import { bulkSentence, initialSentence, trashSentence } from '../common/copy';
 
@@ -152,7 +153,9 @@ export function plainTitle( text ) {
  * @return {string} Title, or '' when the row is not on the screen.
  */
 export function rowTitle( doc, id ) {
-	const raw = doc.querySelector( `#inline_${ id } .post_title` );
+	const raw = doc.querySelector(
+		`#${ contract.CORE_INLINE_DATA }${ id } .${ contract.CORE_TITLE_DATA }`
+	);
 	if ( raw ) {
 		const node = raw.cloneNode( true );
 		node.querySelectorAll( 'img' ).forEach( ( img ) =>

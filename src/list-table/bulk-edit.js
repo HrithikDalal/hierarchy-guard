@@ -48,9 +48,11 @@ function parentsSelected( doc, chosen ) {
  * @param {Document} doc The list screen.
  */
 export function updateBulkWarning( doc = window.document ) {
-	const form = doc.getElementById( 'bulk-edit' );
-	const parent = form && form.querySelector( 'select[name="post_parent"]' );
-	const bar = form && form.querySelector( '.inline-edit-save' );
+	const form = doc.getElementById( contract.CORE_BULK_EDIT );
+	const parent =
+		form &&
+		form.querySelector( `select[name="${ contract.CORE_PARENT_FIELD }"]` );
+	const bar = form && form.querySelector( `.${ contract.CORE_SAVE_BAR }` );
 	if ( ! parent || ! bar ) {
 		return;
 	}
@@ -91,7 +93,7 @@ export default function bindBulkEdit( doc = window.document ) {
 	doc.addEventListener( 'change', ( event ) => {
 		if (
 			event.target.matches(
-				'#bulk-edit select[name="post_parent"], #the-list input[name="post[]"], .check-column input[id^="cb-select-all-"]'
+				`#${ contract.CORE_BULK_EDIT } select[name="${ contract.CORE_PARENT_FIELD }"], #the-list input[name="post[]"], .check-column input[id^="cb-select-all-"]`
 			)
 		) {
 			updateBulkWarning( doc );

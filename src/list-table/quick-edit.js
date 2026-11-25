@@ -166,12 +166,16 @@ function attach( postId ) {
 	) {
 		return;
 	}
-	const slug = form.querySelector( 'input[name="post_name"]' );
-	const bar = form.querySelector( '.inline-edit-save' );
+	const slug = form.querySelector(
+		`input[name="${ contract.CORE_SLUG_FIELD }"]`
+	);
+	const bar = form.querySelector( `.${ contract.CORE_SAVE_BAR }` );
 	if ( ! slug || ! bar ) {
 		return;
 	}
-	const parent = form.querySelector( 'select[name="post_parent"]' );
+	const parent = form.querySelector(
+		`select[name="${ contract.CORE_PARENT_FIELD }"]`
+	);
 	const before = { slug: slug.value, parent: parent ? parent.value : '' };
 	watched.set( postId, { ...before, latest: undefined } );
 
@@ -263,8 +267,8 @@ export default function bindQuickEdit() {
 		}
 		watched.delete( postId );
 		if (
-			params.get( 'post_name' ) === before.slug &&
-			( params.get( 'post_parent' ) || '' ) === before.parent
+			params.get( contract.CORE_SLUG_FIELD ) === before.slug &&
+			( params.get( contract.CORE_PARENT_FIELD ) || '' ) === before.parent
 		) {
 			return;
 		}
