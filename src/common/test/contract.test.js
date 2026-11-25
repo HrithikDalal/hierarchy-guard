@@ -114,8 +114,6 @@ describe( 'the contract', () => {
 		).toEqual( {
 			// The Tree view's own toggle button keeps its row's title.
 			'tree/tree.js title': 2,
-			// Core's own cells name their column.
-			'tree/rows.js colname': 3,
 		} );
 	} );
 

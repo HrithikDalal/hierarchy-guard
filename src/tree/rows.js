@@ -157,7 +157,7 @@ function titleContent( doc, child, context, labels ) {
 	const strong = el( doc, 'strong' );
 	if ( child.edit_link ) {
 		const title = link( doc, child.edit_link, child.title );
-		title.className = 'row-title';
+		title.className = contract.CORE_ROW_TITLE;
 		strong.appendChild( title );
 		if ( 'string' === typeof context.parentTitle ) {
 			title.setAttribute( 'aria-describedby', described );
@@ -372,15 +372,18 @@ export function childRow( template, child, context ) {
 			...( child.locked_by ? [ 'wp-locked' ] : [] ),
 		].join( ' ' )
 	);
-	row.id = `post-${ child.id }`;
+	row.id = `${ contract.CORE_ROW_ID }${ child.id }`;
 	Array.from( template.children ).forEach( ( source ) => {
 		const cell = doc.createElement( source.tagName.toLowerCase() );
 		cell.className = source.className;
 		if ( source.hasAttribute( 'scope' ) ) {
 			cell.setAttribute( 'scope', source.getAttribute( 'scope' ) );
 		}
-		if ( source.dataset.colname ) {
-			cell.dataset.colname = source.dataset.colname;
+		if ( source.hasAttribute( contract.CORE_COLUMN_NAME ) ) {
+			cell.setAttribute(
+				contract.CORE_COLUMN_NAME,
+				source.getAttribute( contract.CORE_COLUMN_NAME )
+			);
 		}
 		const column = Array.from( source.classList )
 			.find( ( name ) => name.startsWith( 'column-' ) )

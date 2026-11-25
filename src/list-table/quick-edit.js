@@ -155,7 +155,7 @@ function announce( postId, change, redirects ) {
  */
 function attach( postId ) {
 	const cell = window.document.querySelector(
-		`#post-${ postId } .${ contract.CLASS_CELL }`
+		`#${ contract.CORE_ROW_ID }${ postId } .${ contract.CLASS_CELL }`
 	);
 	const form = window.document.getElementById( `edit-${ postId }` );
 	if (

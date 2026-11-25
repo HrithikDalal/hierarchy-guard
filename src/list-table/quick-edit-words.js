@@ -5,6 +5,7 @@
 import { speak } from '@wordpress/a11y';
 import { __ } from '@wordpress/i18n';
 import config from '../common/config';
+import contract from '../common/contract.json';
 import { saveWarning } from '../common/copy';
 
 /**
@@ -29,7 +30,7 @@ export function warningText( descendants ) {
  * @param {string} sentence What to say.
  */
 export function speakAfterSave( postId, sentence ) {
-	const row = window.jQuery( `#post-${ postId }` );
+	const row = window.jQuery( `#${ contract.CORE_ROW_ID }${ postId }` );
 	if ( row.length && row.is( ':animated' ) ) {
 		row.promise().done( () =>
 			speak(

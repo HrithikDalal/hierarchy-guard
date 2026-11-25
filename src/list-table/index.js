@@ -22,7 +22,9 @@ import './list-table.scss';
  * @return {HTMLElement|null} Cell.
  */
 const cellOf = ( id ) =>
-	window.document.querySelector( `#post-${ id } .${ contract.CLASS_CELL }` );
+	window.document.querySelector(
+		`#${ contract.CORE_ROW_ID }${ id } .${ contract.CLASS_CELL }`
+	);
 
 /**
  * A row's live child count, from the Hierarchy column's cell, at most the cap.
@@ -76,7 +78,9 @@ function bindRowTrash() {
 			return;
 		}
 		const row = link.closest( 'tr' );
-		const id = row ? Number( row.id.replace( 'post-', '' ) ) : 0;
+		const id = row
+			? Number( row.id.replace( contract.CORE_ROW_ID, '' ) )
+			: 0;
 		const children = id ? childCount( id ) : 0;
 		if ( ! children ) {
 			return;
@@ -125,7 +129,9 @@ function bindBulkTrash() {
 			return;
 		}
 		const selected = Array.from(
-			form.querySelectorAll( 'input[name="post[]"]:checked' )
+			form.querySelectorAll(
+				`input[name="${ contract.CORE_ROW_BOX }"]:checked`
+			)
 		).map( ( box ) => Number( box.value ) );
 		const parents = selected.filter( ( id ) => childCount( id ) > 0 );
 		if ( ! parents.length ) {

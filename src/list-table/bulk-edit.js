@@ -22,22 +22,22 @@ const BOX = 'hierarchy-guard-bulk-edit';
  */
 function parentsSelected( doc, chosen ) {
 	let count = 0;
-	doc.querySelectorAll( '#the-list input[name="post[]"]:checked' ).forEach(
-		( box ) => {
-			const cell = doc.querySelector(
-				`#post-${ box.value } .${ contract.CLASS_CELL }`
-			);
-			if (
-				cell &&
-				Number( cell.dataset.children || 0 ) > 0 &&
-				'publish' === cell.dataset.status &&
-				box.value !== chosen &&
-				cell.dataset.parent !== chosen
-			) {
-				count++;
-			}
+	doc.querySelectorAll(
+		`#the-list input[name="${ contract.CORE_ROW_BOX }"]:checked`
+	).forEach( ( box ) => {
+		const cell = doc.querySelector(
+			`#${ contract.CORE_ROW_ID }${ box.value } .${ contract.CLASS_CELL }`
+		);
+		if (
+			cell &&
+			Number( cell.dataset.children || 0 ) > 0 &&
+			'publish' === cell.dataset.status &&
+			box.value !== chosen &&
+			cell.dataset.parent !== chosen
+		) {
+			count++;
 		}
-	);
+	} );
 	return count;
 }
 
@@ -93,7 +93,7 @@ export default function bindBulkEdit( doc = window.document ) {
 	doc.addEventListener( 'change', ( event ) => {
 		if (
 			event.target.matches(
-				`#${ contract.CORE_BULK_EDIT } select[name="${ contract.CORE_PARENT_FIELD }"], #the-list input[name="post[]"], .check-column input[id^="cb-select-all-"]`
+				`#${ contract.CORE_BULK_EDIT } select[name="${ contract.CORE_PARENT_FIELD }"], #the-list input[name="${ contract.CORE_ROW_BOX }"], .check-column input[id^="cb-select-all-"]`
 			)
 		) {
 			updateBulkWarning( doc );
