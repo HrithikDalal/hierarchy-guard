@@ -266,11 +266,13 @@ final class PluginTest extends WP_UnitTestCase {
 				"Assets::enqueue_admin 'redirects'"        => 1,
 				"Assets::enqueue_editor 'editor'"          => 1,
 				"Assets::enqueue_list_table 'tree'"        => 1,
-				// A ledger fact's trashed holders, an array key, here and in ledger_facts.
+				// A ledger fact's trashed holders, an array key.
 				"Batch_Resolver::holders 'trashed'"        => 1,
 				// Core's own trash: a post status, or core's trash request.
 				"Batch_Resolver::ledger_facts 'trash'"     => 2,
+				// A ledger fact's trashed holders, an array key.
 				"Batch_Resolver::ledger_facts 'trashed'"   => 1,
+				// Core's own trash again, here and below unless stated.
 				"Change_Listener::on_post_updated 'trash'" => 2,
 				"Change_Listener::on_status_changed 'trash'" => 2,
 				"Change_Listener::record_on_children 'trash'" => 1,
