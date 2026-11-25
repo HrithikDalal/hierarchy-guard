@@ -249,8 +249,8 @@ final class PluginTest extends WP_UnitTestCase {
 		$this->assertSame(
 			[
 				"Yoast::with_children  c WHERE c.post_parent = p.ID AND c.post_type <> 'revision' AND c.post_status <> 'auto-draft' )",
-				"Subtree 'auto-draft'",
-				"Subtree 'inherit'",
+				"Subtree::NOT_LIVE 'auto-draft'",
+				"Subtree::NOT_LIVE 'inherit'",
 				"Subtree::live_sql \"post_status NOT IN ( '\"",
 			],
 			$found,
@@ -266,16 +266,21 @@ final class PluginTest extends WP_UnitTestCase {
 				"Assets::enqueue_admin 'redirects'"        => 1,
 				"Assets::enqueue_editor 'editor'"          => 1,
 				"Assets::enqueue_list_table 'tree'"        => 1,
+				// A ledger fact's trashed holders, an array key, here and in ledger_facts.
+				"Batch_Resolver::holders 'trashed'"        => 1,
 				// Core's own trash: a post status, or core's trash request.
 				"Batch_Resolver::ledger_facts 'trash'"     => 2,
+				"Batch_Resolver::ledger_facts 'trashed'"   => 1,
 				"Change_Listener::on_post_updated 'trash'" => 2,
 				"Change_Listener::on_status_changed 'trash'" => 2,
 				"Change_Listener::record_on_children 'trash'" => 1,
 				// The count keys moved and trashed.
-				"Change_Log 'moved'"                       => 1,
-				"Change_Log 'trashed'"                     => 1,
+				"Change_Log::COUNT_KEYS 'moved'"           => 1,
+				"Change_Log::COUNT_KEYS 'trashed'"         => 1,
 				// Yoast's import format named plain.
 				"Csv::row 'plain'"                         => 1,
+				// The hierarchy route's tree argument.
+				"Hierarchy_Controller::routes 'tree'"      => 1,
 				"Hierarchy_Controller::trash_preview 'trash'" => 1,
 				"Ledger::answer 'trash'"                   => 1,
 				"Ledger::newest_in_trash 'trash'"          => 1,
@@ -283,8 +288,10 @@ final class PluginTest extends WP_UnitTestCase {
 				"List_Table::render_column 'trash'"        => 1,
 				"List_Table::screen_counts 'trash'"        => 1,
 				"List_Table::trail 'trash'"                => 1,
-				// The editor model's trash_policy field, which Overview writes and the box reads.
+				// The box reading the editor model's trash_policy field.
 				"Meta_Box::trash_sentence 'trash_policy'"  => 1,
+				// A move's result, an array key.
+				"Mover::move 'moved'"                      => 2,
 				// Core's trashed message.
 				"Notices::append 'trashed'"                => 1,
 				"Notices::core_slot 'trashed'"             => 1,
@@ -293,12 +300,18 @@ final class PluginTest extends WP_UnitTestCase {
 				"Operations::step_reparent 'trash'"        => 1,
 				"Operations::step_restore 'trash'"         => 1,
 				"Operations::step_trash_children 'trash'"  => 2,
+				// The editor model's redirects and trash_policy fields; the box reads the second.
+				"Overview::describe 'redirects'"           => 1,
 				"Overview::describe 'trash_policy'"        => 1,
 				"Overview::lock_holder 'trash'"            => 1,
 				"Overview::ref 'trash'"                    => 1,
 				"Overview::trash_link 'trash'"             => 1,
+				// The dropped pairs' blocks under the Trash, an array key.
+				"Pairs::dropped 'trashed'"                 => 1,
 				"Pairs_Blocks::live_target 'trash'"        => 1,
 				"Pairs_Blocks::trash_blocks 'trash'"       => 1,
+				// Each redirect plugin's active field.
+				"Providers::all 'active'"                  => 7,
 				"Records::page_reason 'trash'"             => 1,
 				"Records::reachable 'trash'"               => 1,
 				// The Redirects tab's own Save action.
@@ -308,11 +321,13 @@ final class PluginTest extends WP_UnitTestCase {
 				"Rules::is_404 'none'"                     => 1,
 				"Rules::rewrite_once 'trash'"              => 1,
 				"Rules::route 'none'"                      => 1,
-				"Subtree 'trash'"                          => 1,
+				// Core's key for a plugin's Settings link.
+				"Settings_Page::action_links 'settings'"   => 1,
+				"Subtree::NOT_LIVE 'trash'"                => 1,
 				"Trash_Choice::chosen 'trash'"             => 2,
 				"Trash_Handler::on_transition 'trash'"     => 2,
 				// The Tree view's query value, Tree_View::VIEW.
-				"Tree_View 'tree'"                         => 1,
+				"Tree_View::VIEW 'tree'"                   => 1,
 				"Tree_View::chain 'trash'"                 => 1,
 			],
 			self::set_literals_outside_their_owners(),
@@ -348,8 +363,9 @@ final class PluginTest extends WP_UnitTestCase {
 	 * outside the declaration of that set's constant, by the method it sits
 	 * in. A value inside a longer string, such as SQL, and comments are not
 	 * such a literal, except a key written as a form field's name spells it,
-	 * [key]. For a set whose values are not keys, a literal used as
-	 * an array key or index is another set's key, and is not counted.
+	 * [key]. For a set whose values are not keys, an index into an array
+	 * that is read or written is another set's key, and is not counted; a
+	 * literal in an array literal, a key before =>, and a match arm are.
 	 *
 	 * @return array<string,int> "Class::method 'value'" => uses.
 	 */
@@ -387,8 +403,10 @@ final class PluginTest extends WP_UnitTestCase {
 				if ( '=' === $text( $i - 1 ) && 'const' === strtolower( $text( $i - 3 ) ) && isset( $declared[ $owner . '::' . $text( $i - 2 ) ] ) ) {
 					return;
 				}
-				$key = ( '[' === $text( $i - 1 ) && ']' === $text( $i + 1 ) ) || '=>' === $text( $i + 1 );
-				if ( $key && ! $values[ $value ] ) {
+				// An index into an array that is read or written, such as $counts['moved'], is another set's key.
+				$into  = $tokens[ $i - 2 ] ?? '';
+				$index = '[' === $text( $i - 1 ) && ']' === $text( $i + 1 ) && ( in_array( $into, [ ']', ')' ], true ) || ( is_array( $into ) && in_array( $into[0], [ T_VARIABLE, T_STRING ], true ) ) );
+				if ( $index && ! $values[ $value ] ) {
 					return;
 				}
 				$at           = $method . ' ' . $token[1];
@@ -429,8 +447,9 @@ final class PluginTest extends WP_UnitTestCase {
 
 	/**
 	 * Visits every code token of every PHP file in includes/, comments and
-	 * whitespace left out, with the class and the method it sits in: the
-	 * file's name, then Class::method from a function's name on.
+	 * whitespace left out, with the class and the member it sits in:
+	 * Class::method inside a method, Class::CONSTANT inside a constant's
+	 * declaration, and the class's name elsewhere.
 	 *
 	 * @param callable(array<int,mixed>,int,string,string):void $visit Gets the file's tokens, the index, the class and the method.
 	 */
@@ -447,11 +466,33 @@ final class PluginTest extends WP_UnitTestCase {
 			);
 			$class  = $file->getBasename( '.php' );
 			$method = $class;
+			$depth  = 0;
+			$body   = null;
+			$opens  = false;
 			foreach ( $tokens as $i => $token ) {
-				if ( is_array( $token ) && T_STRING === $token[0] && $i > 0 && is_array( $tokens[ $i - 1 ] ) && T_FUNCTION === $tokens[ $i - 1 ][0] ) {
+				$kind = is_array( $token ) ? $token[0] : $token;
+				$at   = $tokens[ $i - 1 ] ?? '';
+				if ( in_array( $kind, [ T_CLASS, T_INTERFACE, T_TRAIT ], true ) && ! ( is_array( $at ) && in_array( $at[0], [ T_DOUBLE_COLON, T_NEW ], true ) ) ) {
+					$opens = true;
+				} elseif ( in_array( $kind, [ '{', T_CURLY_OPEN, T_DOLLAR_OPEN_CURLY_BRACES ], true ) ) {
+					++$depth;
+					$body  = $opens ? $depth : $body;
+					$opens = false;
+				} elseif ( '}' === $kind ) {
+					--$depth;
+					// A method's closing brace, or the class's: what follows belongs to the class.
+					$method = null !== $body && $depth <= $body ? $class : $method;
+					$body   = null !== $body && $depth < $body ? null : $body;
+				} elseif ( T_STRING === $kind && is_array( $at ) && T_FUNCTION === $at[0] ) {
 					$method = $class . '::' . $token[1];
+				} elseif ( T_CONST === $kind && $depth === $body ) {
+					$method = $class . '::' . ( is_array( $tokens[ $i + 1 ] ) ? $tokens[ $i + 1 ][1] : '' );
 				}
 				$visit( $tokens, $i, $class, $method );
+				if ( ';' === $kind && $depth === $body ) {
+					// The end of a constant or a property: what follows belongs to the class.
+					$method = $class;
+				}
 			}
 		}
 	}
