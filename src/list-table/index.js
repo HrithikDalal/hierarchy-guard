@@ -9,7 +9,7 @@ import { open } from '../common/mount';
 import RedirectsModal from '../common/redirects-modal';
 import bindBulkEdit from './bulk-edit';
 import bindQuickEdit from './quick-edit';
-import TrashDialog, { MAX_PREVIEW } from './trash-dialog';
+import TrashDialog from './trash-dialog';
 import { rowTitle } from './trash-choice';
 import contract from '../common/contract.json';
 import '../common/modal.scss';
@@ -132,7 +132,7 @@ function bindBulkTrash() {
 		event.preventDefault();
 		open( ( close ) => (
 			<TrashDialog
-				ids={ parents.slice( 0, MAX_PREVIEW ) }
+				ids={ parents }
 				selected={ selected.length }
 				withChildren={ parents.length }
 				title={

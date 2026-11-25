@@ -1316,6 +1316,18 @@ final class HierarchyControllerTest extends WP_UnitTestCase {
 		$this->assertTrue( $data['total']['capped'] );
 	}
 
+	public function test_the_trash_preview_takes_a_whole_selection_in_the_body_of_a_post(): void {
+		// A screen of 999 rows: the dialog sends every selected page with subpages, too many for a query string.
+		$request = new WP_REST_Request( 'POST', '/hierarchy-guard/v1/trash-preview' );
+		$request->set_body_params( [ 'ids' => array_merge( [ $this->ids['about'] ], range( 900000, 900997 ) ) ] );
+
+		$response = rest_do_request( $request );
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( [ $this->ids['about'] ], array_column( $response->get_data()['pages'], 'id' ) );
+		$this->assertSame( 949, $response->get_data()['more'], 'The pages past the first 50, which the dialog counts as it is told.' );
+	}
+
 	public function test_the_trash_preview_takes_at_most_a_thousand_ids(): void {
 		$this->assertSame( 200, $this->get( '/trash-preview', [ 'ids' => range( 1, 1000 ) ] )->get_status() );
 		$this->assertSame( 400, $this->get( '/trash-preview', [ 'ids' => range( 1, 1001 ) ] )->get_status() );

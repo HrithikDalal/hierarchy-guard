@@ -57,47 +57,50 @@ describe( 'the policy the dialog sends', () => {
 		);
 	} );
 
-	it( 'sends the policy shown when some selected parents were not previewed', () => {
-		const preview = { pages: [ page( 'reparent' ), page( 'reparent' ) ] };
-		expect(
-			confirmedPolicy( preview, null, 'reparent', 'reparent', true )
-		).toBe( 'reparent' );
+	it( 'sends the policy shown when the server previewed only some of the selected parents', () => {
+		const preview = {
+			more: 2,
+			pages: [ page( 'reparent' ), page( 'reparent' ) ],
+		};
+		expect( confirmedPolicy( preview, null, 'reparent', 'reparent' ) ).toBe(
+			'reparent'
+		);
 	} );
 } );
 
 describe( 'the policy the dialog opens with', () => {
-	const result = ( pages ) => ( { policy: 'reparent', pages } );
+	const result = ( pages, more = 0 ) => ( {
+		policy: 'reparent',
+		more,
+		pages,
+	} );
 
 	it( 'is the page’s own for one page', () => {
-		expect( openingPolicy( result( [ page( 'keep' ) ] ), 1, 1, 1 ) ).toBe(
+		expect( openingPolicy( result( [ page( 'keep' ) ] ), 1 ) ).toBe(
 			'keep'
 		);
 	} );
 
 	it( 'is the policy every previewed page shares', () => {
 		const pages = [ page( 'keep' ), page( 'keep' ) ];
-		expect( openingPolicy( result( pages ), 2, 2, 2 ) ).toBe( 'keep' );
+		expect( openingPolicy( result( pages ), 2 ) ).toBe( 'keep' );
 		expect(
-			openingPolicy( result( [ page( 'keep' ) ] ), 3, 1, 1 ),
+			openingPolicy( result( [ page( 'keep' ) ] ), 3 ),
 			'One parent among pages without subpages.'
 		).toBe( 'keep' );
 	} );
 
-	it( 'is the site default for mixed policies, or when some parents were not previewed', () => {
+	it( 'is the site default for mixed policies, or when the server previewed only some parents', () => {
 		expect(
 			openingPolicy(
 				result( [ page( 'keep' ), page( 'trash_children' ) ] ),
-				2,
-				2,
 				2
 			)
 		).toBe( 'reparent' );
 		expect(
 			openingPolicy(
-				result( [ page( 'keep' ), page( 'keep' ) ] ),
-				60,
-				60,
-				50
+				result( [ page( 'keep' ), page( 'keep' ) ], 10 ),
+				60
 			)
 		).toBe( 'reparent' );
 	} );
@@ -126,40 +129,39 @@ describe( 'the dialog’s sentence', () => {
 				policy: 'reparent',
 				selected: 1,
 				withChildren: 1,
-				previewed: 1,
 				title: 'Studio',
 				children: 2,
 			} )
 		).toContain( '“Studio” has 2 subpages directly under it, 5 in all.' );
 	} );
 
-	it( 'counts the parents left out of the preview', () => {
-		const sentence =
-			'3 of the selected pages have subpages, 5+ in all. The subpages move up one level and get new URLs.';
-		expect(
-			dialogSentence( {
-				preview,
-				policy: 'reparent',
-				selected: 3,
-				withChildren: 3,
-				previewed: 1,
-				title: '',
-				children: 0,
-			} ),
-			'Two parents were not asked about.'
-		).toBe( sentence );
+	it( 'counts the parents the server left out of the preview', () => {
 		expect(
 			dialogSentence( {
 				preview: { ...preview, more: 2 },
 				policy: 'reparent',
 				selected: 3,
 				withChildren: 3,
-				previewed: 3,
 				title: '',
 				children: 0,
 			} ),
 			'Two parents were past the preview’s limit.'
-		).toBe( sentence );
+		).toBe(
+			'3 of the selected pages have subpages, 5+ in all. The subpages move up one level and get new URLs.'
+		);
+		expect(
+			dialogSentence( {
+				preview,
+				policy: 'reparent',
+				selected: 3,
+				withChildren: 3,
+				title: '',
+				children: 0,
+			} ),
+			'The server previewed every parent: what it counted is all.'
+		).toBe(
+			'3 of the selected pages have subpages, 5 in all. The subpages move up one level and get new URLs.'
+		);
 	} );
 
 	it( 'falls back to the row before the preview, and to nothing for a bulk selection', () => {
@@ -167,7 +169,6 @@ describe( 'the dialog’s sentence', () => {
 			preview: null,
 			policy: 'reparent',
 			withChildren: 1,
-			previewed: 1,
 			title: 'Studio',
 			children: 2,
 		};
@@ -241,7 +242,6 @@ describe( 'a row title', () => {
 				policy: 'reparent',
 				selected: 1,
 				withChildren: 1,
-				previewed: 1,
 				title: 'Team',
 				children: 1000,
 				capped: true,
@@ -276,7 +276,6 @@ describe( 'a row title', () => {
 			policy: 'reparent',
 			selected: 1,
 			withChildren: 1,
-			previewed: 1,
 			title,
 			children: 2,
 		} );
@@ -297,7 +296,6 @@ describe( 'a row title', () => {
 			policy: 'reparent',
 			selected: 1,
 			withChildren: 1,
-			previewed: 1,
 			title,
 			children: 2,
 		} );
