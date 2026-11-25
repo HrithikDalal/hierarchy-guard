@@ -27,7 +27,9 @@ if ( ! defined( 'ABSPATH' ) ) {
  * invalidates the cached lookups, once per batch while its writes are held.
  * Every path it takes is already normalized (Paths::normalize()), where it
  * entered: a post's own path, the requested path, a URL typed or searched
- * on the Redirects tab.
+ * on the Redirects tab. Rows an import adds are trusted as the plugin wrote
+ * them: paths_for() returns them as stored, and the Redirects tab
+ * normalizes what it reads.
  */
 final class Ledger {
 
