@@ -9,6 +9,7 @@ declare( strict_types=1 );
 
 namespace HierarchyGuard\Tests;
 
+use HierarchyGuard\Admin\Contract;
 use HierarchyGuard\Admin\Redirect_Edit;
 use HierarchyGuard\Admin\Settings_Page;
 use HierarchyGuard\Admin\Tree_View;
@@ -377,30 +378,46 @@ final class PluginTest extends WP_UnitTestCase {
 
 	public function test_each_name_the_scripts_read_is_written_only_in_the_contract(): void {
 		$this->assertContains( 'data-hierarchy-guard-confirm', self::contract_names(), 'The guard reads the names Contract declares.' );
+		$this->assertContains( 'hierarchy_guard_under', self::contract_names(), 'And those it takes from another class.' );
+		$this->assertArrayHasKey( 'List_Table::QUERY_VAR', self::contract_owners(), 'Whose own declaration is the one literal.' );
 		$this->assertNotContains( 'inline-edit-save', self::contract_names(), 'Core’s own names are core’s.' );
 		$this->assertSame(
-			[],
+			[
+				// Other names that share a value with the Hierarchy column's key: the object cache group, the settings-error slug, and the settings group and section.
+				"Ledger::CACHE_GROUP 'hierarchy_guard'"    => 1,
+				// The redirect status in use, a closed set of its own, which shares its value with the unresolved reason.
+				"Records::STATUS_IN_USE 'in_use'"          => 1,
+				"Redirect_Edit::notice 'hierarchy_guard'"  => 1,
+				"Redirect_Edit::save 'hierarchy_guard'"    => 1,
+				"Settings::GROUP 'hierarchy_guard'"        => 1,
+				"Settings_Page::SECTION 'hierarchy_guard'" => 1,
+			],
 			self::contract_names_outside_the_contract(),
-			'Each class, data attribute and key the server prints for the scripts is written once, as a Contract constant, and printed through it.'
+			'Each class, data attribute, argument and key the server prints for the scripts is written once, where it is declared, and printed through its constant; the other literals that spell one are counted here, by method.'
 		);
 	}
 
 	/**
-	 * Every string in includes/ outside Contract that spells a name Contract
-	 * itself declares, by the method it sits in: a whole literal, or a name
-	 * inside a longer string such as markup, with no letter, digit, - or _ on
-	 * either side. The names Contract takes from another class are guarded by
-	 * that class, and core's own names are core's.
+	 * Every string in includes/ that spells a name of the Contract, by the
+	 * method it sits in: a whole literal, or a name inside a longer string
+	 * such as markup, with no letter, digit, - or _ on either side. The one
+	 * literal allowed is each name's own declaration: in Contract, or in the
+	 * class Contract takes it from. Core's own names are core's.
 	 *
 	 * @return array<string,int> "Class::method 'name'" => uses.
 	 */
 	private static function contract_names_outside_the_contract(): array {
-		$names = self::contract_names();
-		$found = [];
+		$names  = self::contract_names();
+		$owners = self::contract_owners();
+		$found  = [];
 		self::each_token(
-			static function ( array $tokens, int $i, string $owner, string $method ) use ( $names, &$found ): void {
+			static function ( array $tokens, int $i, string $owner, string $method ) use ( $names, $owners, &$found ): void {
 				$token = $tokens[ $i ];
-				if ( 'Contract' === $owner || ! is_array( $token ) || ! in_array( $token[0], [ T_CONSTANT_ENCAPSED_STRING, T_ENCAPSED_AND_WHITESPACE ], true ) ) {
+				if ( ! is_array( $token ) || ! in_array( $token[0], [ T_CONSTANT_ENCAPSED_STRING, T_ENCAPSED_AND_WHITESPACE ], true ) ) {
+					return;
+				}
+				$text = static fn( int $at ): string => isset( $tokens[ $at ] ) ? ( is_array( $tokens[ $at ] ) ? $tokens[ $at ][1] : $tokens[ $at ] ) : '';
+				if ( '=' === $text( $i - 1 ) && 'const' === strtolower( $text( $i - 3 ) ) && isset( $owners[ $method ] ) ) {
 					return;
 				}
 				foreach ( $names as $name ) {
@@ -416,25 +433,42 @@ final class PluginTest extends WP_UnitTestCase {
 	}
 
 	/**
-	 * The names Contract declares itself, as literals, that hold a - or an _
-	 * and so can be found inside a longer string; not core's CORE_ names.
+	 * The Contract's names that hold a - or an _, and so can be found inside a
+	 * longer string, whether Contract declares them or takes them from
+	 * another class; not core's CORE_ names.
 	 *
 	 * @return string[]
 	 */
 	private static function contract_names(): array {
 		$names = [];
+		foreach ( ( new \ReflectionClass( Contract::class ) )->getConstants() as $constant => $value ) {
+			if ( ! str_starts_with( $constant, 'CORE_' ) && is_string( $value ) && 1 === preg_match( '/[-_]/', $value ) ) {
+				$names[] = $value;
+			}
+		}
+		return array_values( array_unique( $names ) );
+	}
+
+	/**
+	 * Where each Contract name is declared, as "Class::CONSTANT": Contract's
+	 * own constant for a name it declares, the other class's for a name it
+	 * takes from there.
+	 *
+	 * @return array<string,true>
+	 */
+	private static function contract_owners(): array {
+		$owners = [];
 		self::each_token(
-			static function ( array $tokens, int $i, string $owner, string $method ) use ( &$names ): void {
-				$token = $tokens[ $i ];
-				if ( 'Contract' === $owner && is_array( $token ) && T_CONSTANT_ENCAPSED_STRING === $token[0] && '=' === $tokens[ $i - 1 ] && ! str_starts_with( $method, 'Contract::CORE_' ) ) {
-					$name = substr( $token[1], 1, -1 );
-					if ( 1 === preg_match( '/[-_]/', $name ) ) {
-						$names[] = $name;
-					}
+			static function ( array $tokens, int $i, string $owner ) use ( &$owners ): void {
+				if ( 'Contract' !== $owner || ! is_array( $tokens[ $i ] ) || T_CONST !== $tokens[ $i ][0] ) {
+					return;
 				}
+				$text  = static fn( int $at ): string => isset( $tokens[ $at ] ) ? ( is_array( $tokens[ $at ] ) ? $tokens[ $at ][1] : $tokens[ $at ] ) : '';
+				$taken = '::' === $text( $i + 4 );
+				$owners[ $taken ? $text( $i + 3 ) . '::' . $text( $i + 5 ) : 'Contract::' . $text( $i + 1 ) ] = true;
 			}
 		);
-		return $names;
+		return $owners;
 	}
 
 	/**
