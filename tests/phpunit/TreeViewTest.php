@@ -626,6 +626,20 @@ final class TreeViewTest extends WP_UnitTestCase {
 		$this->assertNull( $this->tree->row( (int) end( $rows )->ID )['setsize'], 'No set size past the cap.' );
 	}
 
+	public function test_a_level_whose_next_page_lies_past_the_cap_shows_its_first_page_whatever_the_request_asks(): void {
+		add_filter( 'hierarchy_guard_count_cap', static fn(): int => 60 );
+		// Team's 71 subpages: Leadership, then these; the 65th of these is past the 60 read in order.
+		$deep                                 = $this->subpages( $this->ids['team'], 70 )[64];
+		$_GET[ Tree_View::OPEN_VAR ]          = (string) $deep;
+		$_GET[ Tree_View::CHILDREN_PAGE_VAR ] = '2';
+
+		$rows = $this->open_levels( [ $this->ids['company'] ], 1 );
+
+		$this->assertSame( 1, $this->tree->row( $this->ids['team'] )['shown'], 'Its first page: the page asked for belongs to the page the link opens, which can\'t be reached.' );
+		$this->assertCount( 3 + 50, $rows );
+		$this->assertNotContains( $deep, wp_list_pluck( $rows, 'ID' ) );
+	}
+
 	public function test_opening_a_page_without_subpages_leaves_it_closed(): void {
 		$_GET[ Tree_View::OPEN_VAR ] = (string) $this->ids['history'];
 

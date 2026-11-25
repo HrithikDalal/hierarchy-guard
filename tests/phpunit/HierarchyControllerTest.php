@@ -789,6 +789,23 @@ final class HierarchyControllerTest extends WP_UnitTestCase {
 		$this->assertSame( [ 'iedit', 'author-self', 'post-' . $this->ids['team'], 'type-page', 'status-publish', 'hentry' ], $children[ $this->ids['team'] ]['classes'], 'Not the bare type name core adds outside wp-admin.' );
 	}
 
+	public function test_each_child_s_subpages_are_counted_up_to_the_cap_with_whether_more_exist(): void {
+		add_filter( 'hierarchy_guard_count_cap', static fn(): int => 1 );
+		// Team, with one subpage, comes before History among About's subpages.
+		wp_update_post(
+			[
+				'ID'         => $this->ids['history'],
+				'menu_order' => 1,
+			]
+		);
+
+		$about = $this->get( '/posts/' . $this->ids['company'] . '/hierarchy' )->get_data()['children'][0];
+		$team  = $this->get( '/posts/' . $this->ids['about'] . '/hierarchy' )->get_data()['children'][0];
+
+		$this->assertSame( [ $this->ids['about'], 1, true ], [ $about['id'], $about['children_count'], $about['children_capped'] ], 'Two subpages over a cap of 1: 1, and more exist.' );
+		$this->assertSame( [ $this->ids['team'], 1, false ], [ $team['id'], $team['children_count'], $team['children_capped'] ], 'One subpage, the cap itself: no more.' );
+	}
+
 	public function test_a_child_s_password_and_tag_classes_are_core_s(): void {
 		register_taxonomy_for_object_type( 'post_tag', 'page' );
 		wp_set_post_tags( $this->ids['team'], [ 'News' ] );
