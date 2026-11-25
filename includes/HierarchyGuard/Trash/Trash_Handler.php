@@ -213,7 +213,7 @@ final class Trash_Handler {
 			$kept = Subtree::count_live_children( $id, $type, $cap );
 			$this->log->record(
 				$user,
-				'trash',
+				Change_Log::ACTION_TRASH,
 				$type,
 				[
 					'root'   => $id,
@@ -243,7 +243,7 @@ final class Trash_Handler {
 			]
 		);
 
-		$this->dispatch( 'trash', $job );
+		$this->dispatch( Change_Log::ACTION_TRASH, $job );
 	}
 
 	/**
@@ -336,7 +336,7 @@ final class Trash_Handler {
 		$counts = (array) $job['counts'];
 		$lines  = [];
 
-		if ( 'trash' === $action ) {
+		if ( Change_Log::ACTION_TRASH === $action ) {
 			if ( (int) $counts['moved'] > 0 ) {
 				$lines[] = (int) $job['to'] > 0
 					? sprintf( 'Moved %s of page %d up under page %d.', CLI_Command::subpages( (int) $counts['moved'] ), $root, (int) $job['to'] )
@@ -345,7 +345,7 @@ final class Trash_Handler {
 			if ( (int) $counts['trashed'] > 0 ) {
 				$lines[] = sprintf( 'Trashed %s of page %d with it.', CLI_Command::subpages( (int) $counts['trashed'] ), $root );
 			}
-		} elseif ( 'restore' === $action ) {
+		} elseif ( Change_Log::ACTION_RESTORE === $action ) {
 			if ( (int) $counts['moved'] > 0 ) {
 				$lines[] = sprintf( 'Moved %s back under page %d.', CLI_Command::subpages( (int) $counts['moved'] ), $root );
 			}
@@ -380,7 +380,7 @@ final class Trash_Handler {
 		if ( 0 === $size ) {
 			return;
 		}
-		$this->dispatch( 'restore', Operations::new_job( Operations::TYPE_RESTORE, $root_id, $type, get_current_user_id(), [ 'total' => $size ] ), $inline );
+		$this->dispatch( Change_Log::ACTION_RESTORE, Operations::new_job( Operations::TYPE_RESTORE, $root_id, $type, get_current_user_id(), [ 'total' => $size ] ), $inline );
 	}
 
 	/**

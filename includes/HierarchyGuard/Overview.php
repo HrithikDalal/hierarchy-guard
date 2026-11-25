@@ -134,7 +134,7 @@ final class Overview {
 	 */
 	private function latest_change( int $post_id ): ?string {
 		$change = $this->log->latest( get_current_user_id() );
-		if ( null === $change || 'save' !== ( $change['action'] ?? '' ) || ! isset( $change['roots'][ $post_id ] ) ) {
+		if ( null === $change || Change_Log::ACTION_SAVE !== $change['action'] || ! isset( $change['roots'][ $post_id ] ) ) {
 			return null;
 		}
 		return (string) $change['id'];

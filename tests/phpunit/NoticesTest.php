@@ -535,6 +535,15 @@ final class NoticesTest extends WP_UnitTestCase {
 		$this->assertSame( [ '3 subpages moved up one level.' ], Notices::sentences( $change ) );
 	}
 
+	public function test_a_change_neither_trash_nor_restore_is_never_told_as_a_trash(): void {
+		$change = $this->change( Change_Log::ACTION_TRASH, [ $this->about( [ 'counts' => [ 'moved' => 1 ] ] ) ] );
+		$this->assertSame( [ '1 subpage moved up under “Company”.' ], Notices::sentences( $change ), 'Precondition: a trash is told.' );
+		$change['action'] = Change_Log::ACTION_SAVE;
+
+		$this->expectException( \UnhandledMatchError::class );
+		Notices::sentences( $change );
+	}
+
 	public function test_restore_sentences(): void {
 		$this->assertSame(
 			[ '2 subpages moved back under “About”.', '3 subpages were restored with it.', '1 subpage couldn’t be restored and stayed where it is.', '1 subpage couldn’t get its old URL back.' ],

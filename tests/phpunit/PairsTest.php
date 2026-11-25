@@ -333,6 +333,23 @@ final class PairsTest extends WP_UnitTestCase {
 		$this->assertSame( [], Pairs_Blocks::change_blocks( $change ) );
 	}
 
+	public function test_trashes_and_saves_list_pairs_and_restores_do_not(): void {
+		$this->assertTrue( Pairs_Blocks::lists_pairs( Change_Log::ACTION_TRASH ) );
+		$this->assertTrue( Pairs_Blocks::lists_pairs( Change_Log::ACTION_SAVE ) );
+		$this->assertFalse( Pairs_Blocks::lists_pairs( Change_Log::ACTION_RESTORE ) );
+		$this->assertSame( [ 'trash', 'restore', 'save' ], [ Change_Log::ACTION_TRASH, Change_Log::ACTION_RESTORE, Change_Log::ACTION_SAVE ], 'The stored actions.' );
+	}
+
+	public function test_a_change_of_an_unknown_action_fails_loudly_rather_than_listing_nothing(): void {
+		$this->expectException( \UnhandledMatchError::class );
+		Pairs_Blocks::change_blocks(
+			[
+				'action' => 'archive',
+				'roots'  => [],
+			]
+		);
+	}
+
 	public function test_only_a_trash_that_moved_subpages_up_has_pairs(): void {
 		wp_trash_post( $this->ids['about'] );
 		$this->assertSame(

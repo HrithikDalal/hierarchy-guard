@@ -43,6 +43,23 @@ final class Change_Log {
 	public const COUNT_KEYS = [ 'moved', 'trashed', 'restored', 'kept', 'denied', 'left', 'renamed' ];
 
 	/**
+	 * What a change did. Each place that reads one matches every action,
+	 * with no default, so a new one fails until each place handles it.
+	 */
+	public const ACTION_TRASH   = 'trash';
+	public const ACTION_RESTORE = 'restore';
+	public const ACTION_SAVE    = 'save';
+
+	/**
+	 * Where a save was made: the classic editor's form, the Pages list's
+	 * Quick Edit or Bulk Edit, the block editor, or anywhere else.
+	 */
+	public const ORIGIN_CLASSIC = 'classic';
+	public const ORIGIN_LIST    = 'list';
+	public const ORIGIN_EDITOR  = 'editor';
+	public const ORIGIN_OTHER   = '';
+
+	/**
 	 * The fields of a root's entry a job's record holds.
 	 */
 	private const JOB_FIELDS = [
@@ -121,14 +138,14 @@ final class Change_Log {
 	 * Adds or replaces one root's entry in the user's change for this request.
 	 *
 	 * @param int                 $user_id   User whose change it is. Nothing is stored for 0.
-	 * @param string              $action    What happened: trash, restore or save.
+	 * @param string              $action    What happened: one of the ACTION_ constants.
 	 * @param string              $post_type Post type of the root.
 	 * @param array<string,mixed> $entry     Keys: root, to, policy, fallback, path, counts, kept_ids, urls, job.
-	 * @param string              $origin    Where a save was made: classic, list, editor, or '' elsewhere. Kept from the change's first root.
+	 * @param string              $origin    Where a save was made: one of the ORIGIN_ constants. Kept from the change's first root.
 	 * @param bool                $shown     Whether the screen it was made on already shows it. Kept from the change's first root.
 	 * @return string The change ID, or an empty string when nothing was stored.
 	 */
-	public function record( int $user_id, string $action, string $post_type, array $entry, string $origin = '', bool $shown = false ): string {
+	public function record( int $user_id, string $action, string $post_type, array $entry, string $origin = self::ORIGIN_OTHER, bool $shown = false ): string {
 		if ( $user_id <= 0 ) {
 			return '';
 		}
