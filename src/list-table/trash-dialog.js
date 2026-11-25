@@ -31,8 +31,6 @@ import {
 	singlePage,
 } from './trash-choice';
 
-export const MAX_PREVIEW = 50;
-
 /**
  * An option's description, with any example URLs in code.
  *
@@ -57,7 +55,7 @@ function Description( { policy, page } ) {
  * The dialog.
  *
  * @param {Object}                        props              Props.
- * @param {number[]}                      props.ids          Selected pages with subpages, at most MAX_PREVIEW.
+ * @param {number[]}                      props.ids          Selected pages with subpages, every one.
  * @param {number}                        props.selected     Pages selected in all.
  * @param {number}                        props.withChildren Selected pages with subpages, counted on the screen.
  * @param {string}                        props.title        The row's title, for a single page.
@@ -97,12 +95,7 @@ export default function TrashDialog( {
 					onConfirm( null );
 					return;
 				}
-				const own = openingPolicy(
-					result,
-					selected,
-					withChildren,
-					ids.length
-				);
+				const own = openingPolicy( result, selected );
 				setInitial( own );
 				setPolicy( own );
 				setPreview( result );
@@ -114,7 +107,6 @@ export default function TrashDialog( {
 							policy: own,
 							selected,
 							withChildren,
-							previewed: ids.length,
 							title,
 							children,
 							capped,
@@ -144,7 +136,6 @@ export default function TrashDialog( {
 		policy,
 		selected,
 		withChildren,
-		previewed: ids.length,
 		title,
 		children,
 		capped,
@@ -153,15 +144,7 @@ export default function TrashDialog( {
 
 	const confirm = () => {
 		setBusy( true );
-		onConfirm(
-			confirmedPolicy(
-				preview,
-				single,
-				policy,
-				initial,
-				withChildren > ids.length
-			)
-		);
+		onConfirm( confirmedPolicy( preview, single, policy, initial ) );
 	};
 
 	return (

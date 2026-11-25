@@ -32,51 +32,43 @@ export function singlePage( preview, selected ) {
 
 /**
  * The policy the dialog opens with. One page opens at its own policy. A bulk
- * dialog opens at the policy every previewed page shares, when every selected
- * page with subpages was previewed; otherwise at the site's default.
+ * dialog opens at the policy every previewed page shares, when the server
+ * previewed every selected page with subpages; otherwise at the site's
+ * default.
  *
- * @param {Object} preview      The trash preview, with at least one page.
- * @param {number} selected     Pages selected in all.
- * @param {number} withChildren Selected pages with subpages.
- * @param {number} previewed    How many of them the preview was asked about.
+ * @param {Object} preview  The trash preview, with at least one page.
+ * @param {number} selected Pages selected in all.
  * @return {string} Policy.
  */
-export function openingPolicy( preview, selected, withChildren, previewed ) {
+export function openingPolicy( preview, selected ) {
 	const single = singlePage( preview, selected );
 	if ( single ) {
 		return single.policy;
 	}
 	const first = preview.pages[ 0 ].policy;
 	const shared = preview.pages.every( ( page ) => page.policy === first );
-	return shared && withChildren <= previewed ? first : preview.policy;
+	return shared && 0 === preview.more ? first : preview.policy;
 }
 
 /**
  * The policy to send when the dialog is confirmed, or null to leave each page
  * to its own. A changed policy is always sent. Otherwise the dialog sends the
  * policy it states unless it knows every page has it of its own: one
- * previewed page does, and a bulk selection does only when every selected
- * page with subpages was previewed and shares it. After a failed preview it
- * sends what it stated.
+ * previewed page does, and a bulk selection does only when the server
+ * previewed every selected page with subpages and they share it. After a
+ * failed preview it sends what it stated.
  *
- * @param {Object|null} preview     The trash preview, or null when it failed.
- * @param {Object|null} single      The only page with subpages, or null.
- * @param {string}      policy      The policy chosen in the dialog.
- * @param {string}      initial     The policy the dialog opened with.
- * @param {boolean}     unpreviewed Whether some selected pages with subpages were not previewed.
+ * @param {Object|null} preview The trash preview, or null when it failed.
+ * @param {Object|null} single  The only page with subpages, or null.
+ * @param {string}      policy  The policy chosen in the dialog.
+ * @param {string}      initial The policy the dialog opened with.
  * @return {string|null} Policy to send.
  */
-export function confirmedPolicy(
-	preview,
-	single,
-	policy,
-	initial,
-	unpreviewed = false
-) {
+export function confirmedPolicy( preview, single, policy, initial ) {
 	const mixed =
 		! single &&
 		( ! preview ||
-			unpreviewed ||
+			preview.more > 0 ||
 			preview.pages.some( ( page ) => page.policy !== policy ) );
 	return policy !== initial || mixed ? policy : null;
 }
@@ -89,7 +81,6 @@ export function confirmedPolicy(
  * @param {string}      args.policy       The policy shown.
  * @param {number}      args.selected     Pages selected in all.
  * @param {number}      args.withChildren Selected pages with subpages.
- * @param {number}      args.previewed    How many of them the preview was asked about.
  * @param {string}      args.title        The row's title, for a single page.
  * @param {number}      args.children     The row's direct subpages, for a single page, at most the cap.
  * @param {boolean}     args.capped       Whether the row has more than the cap.
@@ -100,7 +91,6 @@ export function dialogSentence( {
 	policy,
 	selected,
 	withChildren,
-	previewed,
 	title,
 	children,
 	capped = false,
@@ -110,15 +100,7 @@ export function dialogSentence( {
 		return trashSentence( single, policy, config.cap );
 	}
 	if ( preview ) {
-		return bulkSentence(
-			{
-				...preview,
-				more: preview.more + Math.max( 0, withChildren - previewed ),
-			},
-			policy,
-			withChildren,
-			config.cap
-		);
+		return bulkSentence( preview, policy, withChildren, config.cap );
 	}
 	if ( 1 === selected ) {
 		return initialSentence( title, children, capped, policy );

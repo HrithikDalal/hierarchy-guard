@@ -102,7 +102,8 @@ final class Hierarchy_Controller {
 			self::NAMESPACE,
 			'/trash-preview',
 			[
-				'methods'             => WP_REST_Server::READABLE,
+				// A POST carries a whole screen of IDs, too many for a URL; it reads, as core's block renderer does.
+				'methods'             => [ WP_REST_Server::READABLE, WP_REST_Server::CREATABLE ],
 				'callback'            => [ $this, 'trash_preview' ],
 				'permission_callback' => [ $this, 'can_trash_some' ],
 				'args'                => [
@@ -112,7 +113,7 @@ final class Hierarchy_Controller {
 							'type'    => 'integer',
 							'minimum' => 1,
 						],
-						// A list screen shows at most 999 rows; the preview reads the first 50.
+						// A list screen shows at most 999 rows, every one sent; the preview reads the first 50 and counts the rest in more.
 						'maxItems' => 1000,
 						'required' => true,
 					],
