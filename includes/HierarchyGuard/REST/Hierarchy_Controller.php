@@ -102,8 +102,8 @@ final class Hierarchy_Controller {
 			self::NAMESPACE,
 			'/trash-preview',
 			[
-				// A POST carries a whole screen of IDs, too many for a URL; it reads, as core's block renderer does.
-				'methods'             => [ WP_REST_Server::READABLE, WP_REST_Server::CREATABLE ],
+				// A POST, as the dialog sends it: a whole screen of IDs is too long for a URL. It only reads.
+				'methods'             => WP_REST_Server::CREATABLE,
 				'callback'            => [ $this, 'trash_preview' ],
 				'permission_callback' => [ $this, 'can_trash_some' ],
 				'args'                => [
@@ -171,7 +171,7 @@ final class Hierarchy_Controller {
 	}
 
 	/**
-	 * GET /trash-preview: what trashing each of the given pages would do to its subpages.
+	 * POST /trash-preview: what trashing each of the given pages would do to its subpages.
 	 *
 	 * @param WP_REST_Request $request Request.
 	 * @return WP_REST_Response

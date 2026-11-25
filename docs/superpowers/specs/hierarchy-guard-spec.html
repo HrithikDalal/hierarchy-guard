@@ -791,7 +791,7 @@ figcaption{font-size:14px;color:var(--muted);margin-top:10px;max-width:72ch}
 }
 
 GET /wp-json/hierarchy-guard/v1/posts/42/hierarchy?children_page=2&amp;children_per_page=50&amp;tree=1 → the Tree view's next 50 subpages: id, child_of, children, children_total, children_capped, has_more
-POST /wp-json/hierarchy-guard/v1/trash-preview  { ids: [42, 51] }  → what the trash dialog says, for at most 50 pages, and how many more were sent; GET with the same ids too; only for a user who may trash some supported type
+POST /wp-json/hierarchy-guard/v1/trash-preview  { ids: [42, 51] }  → what the trash dialog says, for at most 50 pages, and how many more were sent; a POST only, though it changes nothing, as a screen of IDs is too long for a URL; only for a user who may trash some supported type
 GET /wp-json/hierarchy-guard/v1/changes/{change_id}/pairs?page=1      → paged old/new pairs of the user's latest change (a trash, a restore or a URL-changing save)
 GET /wp-json/hierarchy-guard/v1/changes/{change_id}/csv?format=redirection → streamed download</code></pre>
 </section>
