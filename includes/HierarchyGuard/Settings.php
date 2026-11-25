@@ -25,6 +25,13 @@ final class Settings {
 	 */
 	public const GROUP = 'hierarchy_guard';
 
+	/**
+	 * The option's keys. The Settings tab names its fields with them.
+	 */
+	public const KEY_POST_TYPES      = 'post_types';
+	public const KEY_TRASH_POLICY    = 'trash_policy';
+	public const KEY_SERVE_REDIRECTS = 'serve_redirects';
+
 	public const POLICY_REPARENT       = 'reparent';
 	public const POLICY_TRASH_CHILDREN = 'trash_children';
 	public const POLICY_KEEP           = 'keep';
@@ -38,37 +45,25 @@ final class Settings {
 	/**
 	 * Default values. post_types null means "every public hierarchical type".
 	 *
-	 * @return array<string,mixed>
+	 * @return array{post_types:string[]|null,trash_policy:string,serve_redirects:bool}
 	 */
 	public static function defaults(): array {
 		return [
-			'post_types'      => null,
-			'trash_policy'    => self::POLICY_REPARENT,
-			'serve_redirects' => false,
+			self::KEY_POST_TYPES      => null,
+			self::KEY_TRASH_POLICY    => self::POLICY_REPARENT,
+			self::KEY_SERVE_REDIRECTS => false,
 		];
 	}
 
 	/**
-	 * Stored values merged over the defaults.
+	 * The stored choice of post types: null for every public hierarchical
+	 * type, including ones registered later, else the names ticked. The
+	 * hierarchy_guard_post_types filter is applied by Post_Types::supported().
 	 *
-	 * @return array<string,mixed>
+	 * @return string[]|null
 	 */
-	public static function all(): array {
-		$stored = get_option( self::OPTION, [] );
-		if ( ! is_array( $stored ) ) {
-			$stored = [];
-		}
-		return array_merge( self::defaults(), $stored );
-	}
-
-	/**
-	 * One setting.
-	 *
-	 * @param string $key Setting key.
-	 * @return mixed
-	 */
-	public static function get( string $key ) {
-		return self::all()[ $key ] ?? null;
+	public static function post_types(): ?array {
+		return self::stored()[ self::KEY_POST_TYPES ];
 	}
 
 	/**
@@ -77,7 +72,16 @@ final class Settings {
 	 * @return bool
 	 */
 	public static function serve_redirects(): bool {
-		return rest_sanitize_boolean( self::get( 'serve_redirects' ) );
+		return rest_sanitize_boolean( self::stored()[ self::KEY_SERVE_REDIRECTS ] );
+	}
+
+	/**
+	 * The trash policy as saved, before the hierarchy_guard_default_trash_policy filter.
+	 *
+	 * @return string One of Settings::POLICIES.
+	 */
+	public static function saved_trash_policy(): string {
+		return self::stored()[ self::KEY_TRASH_POLICY ];
 	}
 
 	/**
@@ -86,7 +90,7 @@ final class Settings {
 	 * @return string One of Settings::POLICIES.
 	 */
 	public static function trash_policy(): string {
-		$policy = (string) self::get( 'trash_policy' );
+		$policy = self::saved_trash_policy();
 
 		/**
 		 * Filters the default trash policy.
@@ -123,39 +127,40 @@ final class Settings {
 	 * @return array<string,mixed>
 	 */
 	public static function sanitize( $input ): array {
-		$input  = is_array( $input ) ? $input : [];
-		$public = array_values(
-			get_post_types(
-				[
-					'public'       => true,
-					'hierarchical' => true,
-				],
-				'names'
-			)
-		);
-
+		$input = is_array( $input ) ? $input : [];
 		// Absent or null keeps null: every public hierarchical type. The form always
 		// submits the key through a hidden input, so "none checked" arrives as [ '' ].
 		$types = null;
-		if ( isset( $input['post_types'] ) ) {
-			$types = array_map( 'sanitize_key', (array) $input['post_types'] );
+		if ( isset( $input[ self::KEY_POST_TYPES ] ) ) {
+			$types = array_map( 'sanitize_key', (array) $input[ self::KEY_POST_TYPES ] );
 			$types = array_filter( $types, static fn( string $type ): bool => '' !== $type );
-			$types = array_values( array_intersect( $types, $public ) );
+			$types = array_values( array_intersect( $types, Post_Types::candidates() ) );
 			// Every box checked keeps the default: all types, including ones registered later.
-			if ( [] !== $public && [] === array_diff( $public, $types ) ) {
+			if ( [] !== Post_Types::candidates() && [] === array_diff( Post_Types::candidates(), $types ) ) {
 				$types = null;
 			}
 		}
 
-		$policy = isset( $input['trash_policy'] ) && is_string( $input['trash_policy'] ) ? sanitize_key( $input['trash_policy'] ) : self::POLICY_REPARENT;
+		$policy = isset( $input[ self::KEY_TRASH_POLICY ] ) && is_string( $input[ self::KEY_TRASH_POLICY ] ) ? sanitize_key( $input[ self::KEY_TRASH_POLICY ] ) : self::POLICY_REPARENT;
 		if ( ! in_array( $policy, self::POLICIES, true ) ) {
 			$policy = self::POLICY_REPARENT;
 		}
 
 		return [
-			'post_types'      => $types,
-			'trash_policy'    => $policy,
-			'serve_redirects' => rest_sanitize_boolean( $input['serve_redirects'] ?? false ),
+			self::KEY_POST_TYPES      => $types,
+			self::KEY_TRASH_POLICY    => $policy,
+			self::KEY_SERVE_REDIRECTS => rest_sanitize_boolean( $input[ self::KEY_SERVE_REDIRECTS ] ?? false ),
 		];
+	}
+
+	/**
+	 * The stored values merged over the defaults. A save writes every key, so
+	 * each holds what sanitize() gave it.
+	 *
+	 * @return array{post_types:string[]|null,trash_policy:string,serve_redirects:bool}
+	 */
+	private static function stored(): array {
+		$stored = get_option( self::OPTION, [] );
+		return array_merge( self::defaults(), is_array( $stored ) ? $stored : [] );
 	}
 }

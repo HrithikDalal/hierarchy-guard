@@ -9,6 +9,7 @@ declare( strict_types=1 );
 
 namespace HierarchyGuard\Admin;
 
+use HierarchyGuard\Post_Types;
 use HierarchyGuard\Recent_Records;
 use HierarchyGuard\Redirects\Providers;
 use HierarchyGuard\Redirects\Records;
@@ -350,31 +351,25 @@ final class Settings_Page {
 	 * Checkbox per public hierarchical post type.
 	 */
 	public function render_post_types(): void {
-		$types      = get_post_types(
-			[
-				'public'       => true,
-				'hierarchical' => true,
-			],
-			'objects'
-		);
-		$configured = Settings::get( 'post_types' );
+		$types = Post_Types::candidates();
 		// The stored choice, not the filtered list, so a save never persists filter output.
-		$selected = null === $configured ? array_keys( $types ) : (array) $configured;
+		$selected = Settings::post_types() ?? $types;
+		$name     = Settings::OPTION . '[' . Settings::KEY_POST_TYPES . '][]';
 
 		echo '<fieldset><legend class="screen-reader-text"><span>' . esc_html__( 'Post types', 'hierarchy-guard' ) . '</span></legend>';
 		// Always submits the key, so unchecking every box saves [] rather than the null default.
-		printf( '<input type="hidden" name="%s[post_types][]" value="">', esc_attr( Settings::OPTION ) );
+		printf( '<input type="hidden" name="%s" value="">', esc_attr( $name ) );
 		foreach ( $types as $type ) {
 			printf(
-				'<label><input type="checkbox" name="%1$s[post_types][]" value="%2$s" %3$s> %4$s</label><br>',
-				esc_attr( Settings::OPTION ),
-				esc_attr( $type->name ),
-				checked( in_array( $type->name, $selected, true ), true, false ),
-				esc_html( $type->labels->name )
+				'<label><input type="checkbox" name="%1$s" value="%2$s" %3$s> %4$s</label><br>',
+				esc_attr( $name ),
+				esc_attr( $type ),
+				checked( in_array( $type, $selected, true ), true, false ),
+				esc_html( Post_Types::label( $type, 'name', $type ) )
 			);
 		}
 		$help = __( 'Public hierarchical post types appear here automatically.', 'hierarchy-guard' );
-		if ( [] !== array_diff( array_keys( $types ), [ 'page' ] ) ) {
+		if ( [] !== array_diff( $types, [ 'page' ] ) ) {
 			// Sentences can't take a type's own words; the type's labels appear where core has them.
 			$help .= ' ' . __( 'Hierarchy Guard’s messages say “page” and “subpage” for every post type.', 'hierarchy-guard' );
 		}
@@ -386,7 +381,7 @@ final class Settings_Page {
 	 * Radio group for the trash policy.
 	 */
 	public function render_trash_policy(): void {
-		$current = (string) Settings::get( 'trash_policy' );
+		$current = Settings::saved_trash_policy();
 		$options = [
 			Settings::POLICY_REPARENT       => __( 'Move subpages up one level', 'hierarchy-guard' ),
 			Settings::POLICY_TRASH_CHILDREN => __( 'Trash subpages too', 'hierarchy-guard' ),
@@ -407,8 +402,8 @@ final class Settings_Page {
 		// Each description sits under its own label's text, with space after it, so it reads as that option's.
 		foreach ( $options as $value => $label ) {
 			printf(
-				'<div style="margin-bottom:12px"><label><input type="radio" name="%1$s[trash_policy]" value="%2$s" %3$s aria-describedby="hierarchy-guard-policy-%2$s"> %4$s</label><p class="description" id="hierarchy-guard-policy-%2$s" style="margin-top:0;margin-inline-start:24px">%5$s</p></div>',
-				esc_attr( Settings::OPTION ),
+				'<div style="margin-bottom:12px"><label><input type="radio" name="%1$s" value="%2$s" %3$s aria-describedby="hierarchy-guard-policy-%2$s"> %4$s</label><p class="description" id="hierarchy-guard-policy-%2$s" style="margin-top:0;margin-inline-start:24px">%5$s</p></div>',
+				esc_attr( Settings::OPTION . '[' . Settings::KEY_TRASH_POLICY . ']' ),
 				esc_attr( $value ),
 				checked( $current, $value, false ),
 				esc_html( $label ),
@@ -431,8 +426,8 @@ final class Settings_Page {
 		$provider = $this->providers->detect();
 
 		printf(
-			'<label><input type="checkbox" id="hierarchy-guard-redirects" name="%1$s[serve_redirects]" value="1" %2$s> %3$s</label>',
-			esc_attr( Settings::OPTION ),
+			'<label><input type="checkbox" id="hierarchy-guard-redirects" name="%1$s" value="1" %2$s> %3$s</label>',
+			esc_attr( Settings::OPTION . '[' . Settings::KEY_SERVE_REDIRECTS . ']' ),
 			checked( Settings::serve_redirects(), true, false ),
 			esc_html__( 'Redirect old URLs to their new pages', 'hierarchy-guard' )
 		);

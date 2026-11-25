@@ -26,16 +26,13 @@ final class Post_Types {
 	private static ?array $cache = null;
 
 	/**
-	 * Supported post type names.
+	 * The post types the Settings tab offers, and the only ones a save keeps:
+	 * every public hierarchical type.
 	 *
 	 * @return string[]
 	 */
-	public static function supported(): array {
-		if ( null !== self::$cache ) {
-			return self::$cache;
-		}
-
-		$public     = array_values(
+	public static function candidates(): array {
+		return array_values(
 			get_post_types(
 				[
 					'public'       => true,
@@ -44,8 +41,18 @@ final class Post_Types {
 				'names'
 			)
 		);
-		$configured = Settings::get( 'post_types' );
-		$types      = null === $configured ? $public : array_values( array_intersect( (array) $configured, $public ) );
+	}
+
+	/**
+	 * Supported post type names: the types chosen on the Settings tab, then
+	 * the hierarchy_guard_post_types filter.
+	 *
+	 * @return string[]
+	 */
+	public static function supported(): array {
+		if ( null !== self::$cache ) {
+			return self::$cache;
+		}
 
 		/**
 		 * Filters the post types Hierarchy Guard acts on.
@@ -54,11 +61,23 @@ final class Post_Types {
 		 *
 		 * @param string[] $types Post type names.
 		 */
-		$types = (array) apply_filters( 'hierarchy_guard_post_types', $types );
+		$types = (array) apply_filters( 'hierarchy_guard_post_types', self::chosen() );
 
 		self::$cache = array_values( array_unique( array_filter( array_map( 'strval', $types ) ) ) );
 
 		return self::$cache;
+	}
+
+	/**
+	 * The types chosen on the Settings tab that are still registered, before
+	 * the filter: every candidate while every type is ticked.
+	 *
+	 * @return string[]
+	 */
+	public static function chosen(): array {
+		$candidates = self::candidates();
+		$configured = Settings::post_types();
+		return null === $configured ? $candidates : array_values( array_intersect( $configured, $candidates ) );
 	}
 
 	/**

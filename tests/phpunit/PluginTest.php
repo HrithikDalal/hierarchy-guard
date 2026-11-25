@@ -14,6 +14,7 @@ use HierarchyGuard\Ledger;
 use HierarchyGuard\Meta_Guard;
 use HierarchyGuard\Plugin;
 use HierarchyGuard\Recent_Records;
+use HierarchyGuard\Settings;
 use HierarchyGuard\Redirects\Server;
 use HierarchyGuard\Subtree;
 use HierarchyGuard\Trash\Operations;
@@ -207,37 +208,7 @@ final class PluginTest extends WP_UnitTestCase {
 	}
 
 	public function test_a_record_s_hash_is_worked_out_in_one_place(): void {
-		$calls = [];
-		foreach ( new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( dirname( __DIR__, 2 ) . '/includes', \FilesystemIterator::SKIP_DOTS ) ) as $file ) {
-			if ( 'php' !== $file->getExtension() ) {
-				continue;
-			}
-			$tokens = array_values(
-				array_filter(
-					token_get_all( (string) file_get_contents( $file->getPathname() ) ), // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- A local source file.
-					static fn( $token ): bool => ! is_array( $token ) || ! in_array( $token[0], [ T_WHITESPACE, T_COMMENT, T_DOC_COMMENT ], true )
-				)
-			);
-			$method = '';
-			foreach ( $tokens as $i => $token ) {
-				// A name as written, or written from the global namespace, such as \md5.
-				if ( ! is_array( $token ) || ! in_array( $token[0], [ T_STRING, T_NAME_FULLY_QUALIFIED ], true ) ) {
-					continue;
-				}
-				$before = is_array( $tokens[ $i - 1 ] ) ? $tokens[ $i - 1 ][1] : $tokens[ $i - 1 ];
-				if ( 'function' === $before ) {
-					// Calls below are counted under the method they sit in.
-					$method = $file->getBasename( '.php' ) . '::' . $token[1];
-					continue;
-				}
-				$function = strtolower( ltrim( $token[1], '\\' ) );
-				if ( '(' === $tokens[ $i + 1 ] && in_array( $function, [ 'md5', 'hash', 'sha1', 'crc32' ], true ) ) {
-					$calls[] = $method . ' calls ' . $function;
-				}
-			}
-		}
-		$counted = array_count_values( $calls );
-		ksort( $counted );
+		$counted = self::calls( [ 'md5', 'hash', 'sha1', 'crc32' ] );
 
 		$this->assertSame(
 			[
@@ -253,6 +224,157 @@ final class PluginTest extends WP_UnitTestCase {
 			$counted,
 			'Ledger::hash() is the one md5 of a type and path, read by the two keys, the two cache keys, and the record IDs and their check. The one other md5, the pairs\' cache key, hashes the permalink structure.'
 		);
+	}
+
+	public function test_the_post_types_on_offer_are_read_in_one_place(): void {
+		$this->assertSame( [ 'Post_Types::candidates calls get_post_types' => 1 ], self::calls( [ 'get_post_types' ] ), 'The Settings tab, its save and the supported list all ask Post_Types::candidates().' );
+	}
+
+	public function test_each_closed_set_s_values_are_written_only_where_its_constants_are_declared(): void {
+		$this->assertSame(
+			[
+				"Meta_Box::trash_sentence 'trash_policy'" => 1,
+				"Notices::append 'restore'"               => 1,
+				"Notices::progress_sentences 'restore'"   => 1,
+				"Notices::sentences 'restore'"            => 1,
+				"Overview::describe 'trash_policy'"       => 1,
+				"Trash_Handler::cli_lines 'restore'"      => 1,
+				"Trash_Handler::dispatch 'cleanup'"       => 2,
+				"Trash_Handler::on_deleted 'cleanup'"     => 1,
+				"Trash_Handler::start_restore 'restore'"  => 1,
+				"Trash_Handler::summarize 'cleanup'"      => 1,
+			],
+			self::set_literals_outside_their_owners(),
+			'Each value is written once, as its constant. The exceptions: the editor model\'s trash_policy field, which Overview writes and the box reads.'
+		);
+	}
+
+	/**
+	 * The closed sets: each is the constants of a class that start with a
+	 * prefix, and whether its values are array keys, so a key or index
+	 * spelling one counts as a use.
+	 *
+	 * @return array<int,array{0:class-string,1:string,2:bool}>
+	 */
+	private static function closed_sets(): array {
+		return [
+			[ Settings::class, 'KEY_', true ],
+			[ Settings::class, 'POLICY_', false ],
+			[ Operations::class, 'TYPE_', false ],
+		];
+	}
+
+	/**
+	 * Every string literal in includes/ that spells a value of a closed set,
+	 * outside the declaration of that set's constant, by the method it sits
+	 * in. A value inside a longer string, such as SQL, and comments are not
+	 * such a literal, except a key written as a form field's name spells it,
+	 * [key]. For a set whose values are not keys, a literal used as
+	 * an array key or index is another set's key, and is not counted.
+	 *
+	 * @return array<string,int> "Class::method 'value'" => uses.
+	 */
+	private static function set_literals_outside_their_owners(): array {
+		$values   = [];
+		$declared = [];
+		foreach ( self::closed_sets() as [ $class, $prefix, $keys ] ) {
+			$short = substr( (string) strrchr( '\\' . $class, '\\' ), 1 );
+			foreach ( ( new \ReflectionClass( $class ) )->getConstants() as $name => $value ) {
+				if ( str_starts_with( $name, $prefix ) && is_string( $value ) && '' !== $value ) {
+					$values[ $value ]                  = ( $values[ $value ] ?? false ) || $keys;
+					$declared[ $short . '::' . $name ] = true;
+				}
+			}
+		}
+
+		$found = [];
+		self::each_token(
+			static function ( array $tokens, int $i, string $owner, string $method ) use ( $values, $declared, &$found ): void {
+				$token = $tokens[ $i ];
+				if ( ! is_array( $token ) || T_CONSTANT_ENCAPSED_STRING !== $token[0] ) {
+					return;
+				}
+				$value = substr( $token[1], 1, -1 );
+				foreach ( array_keys( array_filter( $values ) ) as $name ) {
+					// A form field's name spells a key inside a longer string: option[key].
+					if ( str_contains( $value, '[' . $name . ']' ) ) {
+						$value = (string) $name;
+					}
+				}
+				if ( ! isset( $values[ $value ] ) ) {
+					return;
+				}
+				$text = static fn( int $at ): string => isset( $tokens[ $at ] ) ? ( is_array( $tokens[ $at ] ) ? $tokens[ $at ][1] : $tokens[ $at ] ) : '';
+				if ( '=' === $text( $i - 1 ) && 'const' === strtolower( $text( $i - 3 ) ) && isset( $declared[ $owner . '::' . $text( $i - 2 ) ] ) ) {
+					return;
+				}
+				$key = ( '[' === $text( $i - 1 ) && ']' === $text( $i + 1 ) ) || '=>' === $text( $i + 1 );
+				if ( $key && ! $values[ $value ] ) {
+					return;
+				}
+				$at           = $method . ' ' . $token[1];
+				$found[ $at ] = ( $found[ $at ] ?? 0 ) + 1;
+			}
+		);
+		ksort( $found );
+		return $found;
+	}
+
+	/**
+	 * Every call in includes/ of the named functions, or of methods of the
+	 * same names, by the method it sits in.
+	 *
+	 * @param string[] $functions Function names, lower case.
+	 * @return array<string,int> "Class::method calls function" => calls.
+	 */
+	private static function calls( array $functions ): array {
+		$calls = [];
+		self::each_token(
+			static function ( array $tokens, int $i, string $owner, string $method ) use ( $functions, &$calls ): void {
+				$token = $tokens[ $i ];
+				// A name as written, or written from the global namespace, such as \md5.
+				if ( ! is_array( $token ) || ! in_array( $token[0], [ T_STRING, T_NAME_FULLY_QUALIFIED ], true ) || '(' !== $tokens[ $i + 1 ] ) {
+					return;
+				}
+				$before   = is_array( $tokens[ $i - 1 ] ) ? $tokens[ $i - 1 ][1] : $tokens[ $i - 1 ];
+				$function = strtolower( ltrim( $token[1], '\\' ) );
+				if ( in_array( $function, $functions, true ) && 'function' !== $before ) {
+					$at           = $method . ' calls ' . $function;
+					$calls[ $at ] = ( $calls[ $at ] ?? 0 ) + 1;
+				}
+			}
+		);
+		ksort( $calls );
+		return $calls;
+	}
+
+	/**
+	 * Visits every code token of every PHP file in includes/, comments and
+	 * whitespace left out, with the class and the method it sits in: the
+	 * file's name, then Class::method from a function's name on.
+	 *
+	 * @param callable(array<int,mixed>,int,string,string):void $visit Gets the file's tokens, the index, the class and the method.
+	 */
+	private static function each_token( callable $visit ): void {
+		foreach ( new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( dirname( __DIR__, 2 ) . '/includes', \FilesystemIterator::SKIP_DOTS ) ) as $file ) {
+			if ( 'php' !== $file->getExtension() ) {
+				continue;
+			}
+			$tokens = array_values(
+				array_filter(
+					token_get_all( (string) file_get_contents( $file->getPathname() ) ), // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- A local source file.
+					static fn( $token ): bool => ! is_array( $token ) || ! in_array( $token[0], [ T_WHITESPACE, T_COMMENT, T_DOC_COMMENT ], true )
+				)
+			);
+			$class  = $file->getBasename( '.php' );
+			$method = $class;
+			foreach ( $tokens as $i => $token ) {
+				if ( is_array( $token ) && T_STRING === $token[0] && $i > 0 && is_array( $tokens[ $i - 1 ] ) && T_FUNCTION === $tokens[ $i - 1 ][0] ) {
+					$method = $class . '::' . $token[1];
+				}
+				$visit( $tokens, $i, $class, $method );
+			}
+		}
 	}
 
 	public function test_every_post_meta_write_runs_inside_meta_guard_writing_and_every_key_starts_from_its_prefix(): void {
