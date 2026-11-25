@@ -72,6 +72,29 @@ final class PostTypesTest extends WP_UnitTestCase {
 		$this->assertNotContains( 'hg_flat', Post_Types::supported() );
 	}
 
+	public function test_the_types_on_offer_are_every_public_hierarchical_one_whatever_is_chosen(): void {
+		register_post_type(
+			'hg_docs',
+			[
+				'public'       => true,
+				'hierarchical' => true,
+			]
+		);
+		register_post_type( 'hg_flat', [ 'public' => true ] );
+		register_post_type( 'hg_hidden', [ 'hierarchical' => true ] );
+		update_option( Settings::OPTION, [ 'post_types' => [ 'hg_docs' ] ] );
+		$filter = static fn(): array => [ 'page' ];
+		add_filter( 'hierarchy_guard_post_types', $filter );
+
+		$candidates = Post_Types::candidates();
+		$chosen     = Post_Types::chosen();
+		remove_filter( 'hierarchy_guard_post_types', $filter );
+		unregister_post_type( 'hg_hidden' );
+
+		$this->assertSame( [ 'page', 'hg_docs' ], $candidates, 'Not a flat type, not a type that isn’t public; not narrowed by the choice or the filter.' );
+		$this->assertSame( [ 'hg_docs' ], $chosen, 'The choice, before the filter.' );
+	}
+
 	public function test_registering_a_type_resets_the_memoised_list(): void {
 		$this->assertNotContains( 'hg_docs', Post_Types::supported() );
 		register_post_type(

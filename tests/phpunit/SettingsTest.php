@@ -31,7 +31,8 @@ final class SettingsTest extends WP_UnitTestCase {
 	}
 
 	public function test_defaults_when_nothing_is_stored(): void {
-		$this->assertNull( Settings::get( 'post_types' ) );
+		$this->assertNull( Settings::post_types() );
+		$this->assertSame( Settings::POLICY_REPARENT, Settings::saved_trash_policy() );
 		$this->assertSame( Settings::POLICY_REPARENT, Settings::trash_policy() );
 		$this->assertFalse( Settings::serve_redirects() );
 	}
@@ -46,7 +47,28 @@ final class SettingsTest extends WP_UnitTestCase {
 		);
 		$this->assertTrue( Settings::serve_redirects() );
 		$this->assertSame( Settings::POLICY_TRASH_CHILDREN, Settings::trash_policy() );
-		$this->assertNull( Settings::get( 'post_types' ), 'Keys that were never saved keep their defaults.' );
+		$this->assertNull( Settings::post_types(), 'Keys that were never saved keep their defaults.' );
+	}
+
+	public function test_each_setting_is_read_by_its_own_typed_accessor(): void {
+		$this->register_docs();
+		update_option(
+			Settings::OPTION,
+			[
+				'post_types'      => [ 'page' ],
+				'trash_policy'    => 'keep',
+				'serve_redirects' => true,
+			]
+		);
+		$filter = static fn(): string => 'trash_children';
+		add_filter( 'hierarchy_guard_default_trash_policy', $filter );
+
+		$this->assertSame( [ 'page' ], Settings::post_types() );
+		$this->assertSame( 'keep', Settings::saved_trash_policy(), 'As saved, before the filter.' );
+		$this->assertSame( 'trash_children', Settings::trash_policy(), 'After the filter.' );
+		$this->assertTrue( Settings::serve_redirects() );
+		remove_filter( 'hierarchy_guard_default_trash_policy', $filter );
+		$this->assertSame( [ 'post_types', 'trash_policy', 'serve_redirects' ], [ Settings::KEY_POST_TYPES, Settings::KEY_TRASH_POLICY, Settings::KEY_SERVE_REDIRECTS ], 'The stored keys.' );
 	}
 
 	public function test_sanitize_normalizes_input(): void {
@@ -196,6 +218,19 @@ final class SettingsTest extends WP_UnitTestCase {
 	public function test_sanitize_rejects_non_array_input(): void {
 		$clean = Settings::sanitize( 'garbage' );
 		$this->assertSame( Settings::POLICY_REPARENT, $clean['trash_policy'] );
+	}
+
+	/**
+	 * A second public hierarchical type, so Pages alone is a partial choice.
+	 */
+	private function register_docs(): void {
+		register_post_type(
+			'hg_docs',
+			[
+				'public'       => true,
+				'hierarchical' => true,
+			]
+		);
 	}
 
 	public function test_default_trash_policy_filter(): void {
