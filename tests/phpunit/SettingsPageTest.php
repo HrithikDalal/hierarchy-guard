@@ -38,6 +38,10 @@ final class SettingsPageTest extends WP_UnitTestCase {
 	public function tear_down(): void {
 		// add_fields() and add_page() write core's globals; later tests must not see them.
 		unset( $GLOBALS['wp_settings_sections'][ Settings_Page::SLUG ], $GLOBALS['wp_settings_fields'][ Settings_Page::SLUG ], $GLOBALS['submenu']['options-general.php'], $GLOBALS['_registered_pages'][ Settings_Page::screen() ], $GLOBALS['_parent_pages'][ Settings_Page::SLUG ], $GLOBALS['admin_page_hooks']['options-general.php'] );
+		// The page's screen as before any page was added: each test adds the page it needs.
+		$screen = new \ReflectionProperty( Settings_Page::class, 'screen' );
+		$screen->setAccessible( true );
+		$screen->setValue( null, '' );
 		parent::tear_down();
 	}
 

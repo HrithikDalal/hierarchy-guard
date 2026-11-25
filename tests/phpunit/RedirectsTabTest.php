@@ -76,6 +76,10 @@ final class RedirectsTabTest extends WP_UnitTestCase {
 		$GLOBALS['wp_settings_errors'] = [];
 		unregister_post_type( 'hg_docs' );
 		unset( $GLOBALS['submenu']['options-general.php'], $GLOBALS['admin_page_hooks']['options-general.php'] );
+		// The page's screen as before any page was added: each test adds the page it needs.
+		$screen = new \ReflectionProperty( Settings_Page::class, 'screen' );
+		$screen->setAccessible( true );
+		$screen->setValue( null, '' );
 		set_current_screen( 'front' );
 		$this->set_permalink_structure( '' );
 		parent::tear_down();

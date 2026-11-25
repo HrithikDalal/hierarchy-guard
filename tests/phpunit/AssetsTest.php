@@ -52,8 +52,10 @@ final class AssetsTest extends WP_UnitTestCase {
 		}
 		wp_dequeue_style( 'wp-components' );
 		set_current_screen( 'front' );
-		// The page as later tests find it: under Settings.
-		$this->add_page( 'settings' );
+		// The page's screen as before any page was added: each test adds the page it needs.
+		$screen = new \ReflectionProperty( Settings_Page::class, 'screen' );
+		$screen->setAccessible( true );
+		$screen->setValue( null, '' );
 		unset( $GLOBALS['admin_page_hooks']['options-general.php'], $GLOBALS['submenu']['options-general.php'], $GLOBALS['_parent_pages'][ Settings_Page::SLUG ] );
 		parent::tear_down();
 	}
