@@ -318,8 +318,8 @@ final class PluginTest extends WP_UnitTestCase {
 				"Hierarchy_Controller::trash_preview 'trash'" => 1,
 				"Ledger::answer 'trash'"                   => 1,
 				"Ledger::newest_in_trash 'trash'"          => 1,
+				"List_Table::count_parts 'trash'"          => 1,
 				"List_Table::parent_cell 'trash'"          => 2,
-				"List_Table::render_column 'trash'"        => 1,
 				"List_Table::screen_counts 'trash'"        => 1,
 				"List_Table::trail 'trash'"                => 1,
 				// The box reading the editor model's trash_policy field.

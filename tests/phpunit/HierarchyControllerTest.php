@@ -789,6 +789,25 @@ final class HierarchyControllerTest extends WP_UnitTestCase {
 		$this->assertSame( [ 'iedit', 'author-self', 'post-' . $this->ids['team'], 'type-page', 'status-publish', 'hentry' ], $children[ $this->ids['team'] ]['classes'], 'Not the bare type name core adds outside wp-admin.' );
 	}
 
+	public function test_a_child_s_password_and_tag_classes_are_core_s(): void {
+		register_taxonomy_for_object_type( 'post_tag', 'page' );
+		wp_set_post_tags( $this->ids['team'], [ 'News' ] );
+		wp_update_post(
+			[
+				'ID'            => $this->ids['history'],
+				'post_password' => 'secret',
+			]
+		);
+		// As for a user whose browser holds the page's password.
+		add_filter( 'post_password_required', '__return_false' );
+
+		$children = array_column( $this->get( '/posts/' . $this->ids['about'] . '/hierarchy' )->get_data()['children'], 'classes', 'id' );
+		unregister_taxonomy_for_object_type( 'post_tag', 'page' );
+
+		$this->assertSame( [ 'iedit', 'author-self', 'post-' . $this->ids['history'], 'type-page', 'status-publish', 'post-password-protected', 'hentry' ], $children[ $this->ids['history'] ] );
+		$this->assertContains( 'tag-news', $children[ $this->ids['team'] ], 'As core: a tag takes the tag- prefix.' );
+	}
+
 	public function test_a_term_whose_slug_is_0_gives_no_class_as_core_gives_none(): void {
 		global $wpdb;
 		register_taxonomy_for_object_type( 'category', 'page' );

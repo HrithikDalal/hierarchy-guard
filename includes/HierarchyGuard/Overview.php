@@ -285,38 +285,64 @@ final class Overview {
 
 		$out = [];
 		foreach ( $posts as $index => $child ) {
-			$child_id = (int) $child->ID;
-			if ( ! current_user_can( 'read_post', $child_id ) ) {
-				continue;
+			if ( current_user_can( 'read_post', (int) $child->ID ) ) {
+				$out[] = self::child_row( $child, $counts[ (int) $child->ID ] ?? 0, null !== $total ? $offset + $index + 1 : null, $total, $holders[ (int) $child->ID ], $names );
 			}
-			$status = (string) $child->post_status;
-			$object = get_post_status_object( $status );
-			$out[]  = [
-				'id'              => $child_id,
-				'title'           => self::title( $child_id, false ),
-				// Core's row names an untitled post "no title" for assistive technology.
-				'untitled'        => empty( $child->post_title ),
-				// A live child, never in the Trash.
-				'edit_link'       => self::edit_link( $child_id ),
-				'status'          => $status,
-				'status_label'    => null !== $object ? (string) $object->label : $status,
-				'position'        => null !== $total ? $offset + $index + 1 : null,
-				'setsize'         => $total,
-				'classes'         => self::row_classes( $child ),
-				'children_count'  => min( $counts[ $child_id ] ?? 0, $cap ),
-				'children_capped' => ( $counts[ $child_id ] ?? 0 ) > $cap,
-				// Not get_the_author_meta(), which reads the loop's author for a post_author of 0.
-				'author'          => $names[ (int) $child->post_author ] ?? '',
-				// Core prints each state as HTML; the script sets text, so it gets the text the browser reads.
-				'states'          => array_values( array_map( static fn( $state ): string => self::text( wp_strip_all_tags( (string) $state ) ), (array) get_post_states( $child ) ) ),
-				'locked_by'       => $names[ $holders[ $child_id ] ] ?? null,
-				'date'            => self::date( $child ),
-				// As core's row: View for a page anyone can view, and for a private page of a viewable type, which this user may read.
-				'view_link'       => is_post_publicly_viewable( $child ) || ( 'private' === $status && is_post_type_viewable( $type ) ) ? (string) get_permalink( $child ) : null,
-				'trash_link'      => self::trash_link( $child ),
-			];
 		}
 		return $out;
+	}
+
+	/**
+	 * One child as the Tree view's rows show it.
+	 *
+	 * @param WP_Post           $child    The child, which the user may read.
+	 * @param int               $count    Its live children, up to the cap plus one.
+	 * @param int|null          $position Its place among all its siblings, or null past the cap.
+	 * @param int|null          $setsize  Its siblings in all, or null past the cap.
+	 * @param int               $holder   The user holding its edit lock, or 0.
+	 * @param array<int,string> $names    Display names of the page's authors and lock holders, by user ID.
+	 * @return array<string,mixed>
+	 */
+	private static function child_row( WP_Post $child, int $count, ?int $position, ?int $setsize, int $holder, array $names ): array {
+		$child_id = (int) $child->ID;
+		$status   = (string) $child->post_status;
+		$object   = get_post_status_object( $status );
+		$cap      = Subtree::count_cap();
+		return [
+			'id'              => $child_id,
+			'title'           => self::title( $child_id, false ),
+			// Core's row names an untitled post "no title" for assistive technology.
+			'untitled'        => empty( $child->post_title ),
+			// A live child, never in the Trash.
+			'edit_link'       => self::edit_link( $child_id ),
+			'status'          => $status,
+			'status_label'    => null !== $object ? (string) $object->label : $status,
+			'position'        => $position,
+			'setsize'         => $setsize,
+			'classes'         => self::row_classes( $child ),
+			'children_count'  => min( $count, $cap ),
+			'children_capped' => $count > $cap,
+			// Not get_the_author_meta(), which reads the loop's author for a post_author of 0.
+			'author'          => $names[ (int) $child->post_author ] ?? '',
+			// Core prints each state as HTML; the script sets text, so it gets the text the browser reads.
+			'states'          => array_values( array_map( static fn( $state ): string => self::text( wp_strip_all_tags( (string) $state ) ), (array) get_post_states( $child ) ) ),
+			'locked_by'       => $names[ $holder ] ?? null,
+			'date'            => self::date( $child ),
+			'view_link'       => self::view_link( $child ),
+			'trash_link'      => self::trash_link( $child ),
+		];
+	}
+
+	/**
+	 * The View link core's row prints: for a page anyone can view, and for a
+	 * private page of a viewable type, which this user may read.
+	 *
+	 * @param WP_Post $child The child.
+	 * @return string|null
+	 */
+	private static function view_link( WP_Post $child ): ?string {
+		$viewable = is_post_publicly_viewable( $child ) || ( 'private' === $child->post_status && is_post_type_viewable( (string) $child->post_type ) );
+		return $viewable ? (string) get_permalink( $child ) : null;
 	}
 
 	/**
@@ -395,7 +421,30 @@ final class Overview {
 			$format    = get_post_format( $post );
 			$classes[] = is_string( $format ) && '' !== $format ? 'format-' . sanitize_html_class( $format ) : 'format-standard';
 		}
-		$locked = post_password_required( $post );
+		$classes = array_merge( $classes, self::password_classes( $post ) );
+		if ( is_sticky( $id ) ) {
+			// As wp-admin marks a sticky post.
+			$classes[] = 'status-sticky';
+		}
+		$classes[] = 'hentry';
+		foreach ( get_taxonomies( [ 'public' => true ] ) as $taxonomy ) {
+			if ( is_object_in_taxonomy( $type, $taxonomy ) ) {
+				$classes = array_merge( $classes, self::term_classes( $post, $taxonomy ) );
+			}
+		}
+		return array_values( array_unique( array_map( 'esc_attr', $classes ) ) );
+	}
+
+	/**
+	 * A row's classes for its password and its thumbnail, as core's: a
+	 * thumbnail is not shown while a password is required.
+	 *
+	 * @param WP_Post $post Post.
+	 * @return string[]
+	 */
+	private static function password_classes( WP_Post $post ): array {
+		$locked  = post_password_required( $post );
+		$classes = [];
 		if ( $locked ) {
 			$classes[] = 'post-password-required';
 		} elseif ( '' !== (string) $post->post_password ) {
@@ -404,30 +453,32 @@ final class Overview {
 		if ( current_theme_supports( 'post-thumbnails' ) && has_post_thumbnail( $post ) && ! $locked ) {
 			$classes[] = 'has-post-thumbnail';
 		}
-		if ( is_sticky( $id ) ) {
-			// As wp-admin marks a sticky post.
-			$classes[] = 'status-sticky';
-		}
-		$classes[] = 'hentry';
-		foreach ( get_taxonomies( [ 'public' => true ] ) as $taxonomy ) {
-			if ( ! is_object_in_taxonomy( $type, $taxonomy ) ) {
+		return $classes;
+	}
+
+	/**
+	 * A row's classes for its terms in one public taxonomy, as core's.
+	 *
+	 * @param WP_Post $post     Post.
+	 * @param string  $taxonomy Taxonomy.
+	 * @return string[]
+	 */
+	private static function term_classes( WP_Post $post, string $taxonomy ): array {
+		$terms   = get_the_terms( $post, $taxonomy );
+		$classes = [];
+		foreach ( is_array( $terms ) ? $terms : [] as $term ) {
+			// As core: a slug of "0" is as empty as none.
+			if ( empty( $term->slug ) ) {
 				continue;
 			}
-			$terms = get_the_terms( $post, $taxonomy );
-			foreach ( is_array( $terms ) ? $terms : [] as $term ) {
-				// As core: a slug of "0" is as empty as none.
-				if ( empty( $term->slug ) ) {
-					continue;
-				}
-				$term_class = sanitize_html_class( $term->slug, (string) $term->term_id );
-				if ( is_numeric( $term_class ) || '' === trim( $term_class, '-' ) ) {
-					$term_class = (string) $term->term_id;
-				}
-				// As core: 'post_tag' takes the 'tag' prefix.
-				$classes[] = 'post_tag' === $taxonomy ? 'tag-' . $term_class : sanitize_html_class( $taxonomy . '-' . $term_class, $taxonomy . '-' . $term->term_id );
+			$term_class = sanitize_html_class( $term->slug, (string) $term->term_id );
+			if ( is_numeric( $term_class ) || '' === trim( $term_class, '-' ) ) {
+				$term_class = (string) $term->term_id;
 			}
+			// As core: 'post_tag' takes the 'tag' prefix.
+			$classes[] = 'post_tag' === $taxonomy ? 'tag-' . $term_class : sanitize_html_class( $taxonomy . '-' . $term_class, $taxonomy . '-' . $term->term_id );
 		}
-		return array_values( array_unique( array_map( 'esc_attr', $classes ) ) );
+		return $classes;
 	}
 
 	/**

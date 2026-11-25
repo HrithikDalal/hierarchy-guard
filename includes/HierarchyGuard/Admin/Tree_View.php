@@ -315,22 +315,44 @@ final class Tree_View {
 	 * @return string
 	 */
 	public static function place_url( string $post_type, int $open = 0, int $children_page = 1 ): string {
-		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- Read-only list arguments, carried over as core carries them.
-		$orderby = isset( $_GET['orderby'] ) && is_string( $_GET['orderby'] ) ? sanitize_text_field( wp_unslash( $_GET['orderby'] ) ) : '';
-		$order   = isset( $_GET['order'] ) && is_string( $_GET['order'] ) ? sanitize_key( wp_unslash( $_GET['order'] ) ) : '';
-		$month   = isset( $_GET['m'] ) && is_string( $_GET['m'] ) ? absint( wp_unslash( $_GET['m'] ) ) : 0;
-		$paged   = isset( $_GET['paged'] ) && is_string( $_GET['paged'] ) ? absint( wp_unslash( $_GET['paged'] ) ) : 0;
-		// phpcs:enable WordPress.Security.NonceVerification.Recommended
-		$args = [
-			// add_query_arg() doesn't encode: a sort with & or # would add arguments or a fragment.
-			'orderby'               => '' !== $orderby ? rawurlencode( $orderby ) : null,
-			'order'                 => in_array( $order, [ 'asc', 'desc' ], true ) ? $order : null,
-			'm'                     => $month > 0 ? $month : null,
-			'paged'                 => $paged > 1 ? $paged : null,
+		$args = self::carried() + [
 			self::OPEN_VAR          => $open > 0 ? $open : null,
 			self::CHILDREN_PAGE_VAR => $open > 0 && $children_page > 1 ? $children_page : null,
 		];
 		return add_query_arg( array_filter( $args, static fn( $value ): bool => null !== $value ), self::url( $post_type ) );
+	}
+
+	/**
+	 * The view's own arguments the request carries, as core carries them: a
+	 * sort, its order, a month and a page past the first. One left out is
+	 * null.
+	 *
+	 * @return array<string,int|string|null>
+	 */
+	private static function carried(): array {
+		$orderby = sanitize_text_field( self::argument( 'orderby' ) );
+		$order   = sanitize_key( self::argument( 'order' ) );
+		$month   = absint( self::argument( 'm' ) );
+		$paged   = absint( self::argument( 'paged' ) );
+		return [
+			// add_query_arg() doesn't encode: a sort with & or # would add arguments or a fragment.
+			'orderby' => '' !== $orderby ? rawurlencode( $orderby ) : null,
+			'order'   => in_array( $order, [ 'asc', 'desc' ], true ) ? $order : null,
+			'm'       => $month > 0 ? $month : null,
+			'paged'   => $paged > 1 ? $paged : null,
+		];
+	}
+
+	/**
+	 * A list argument of the request, unslashed: '' when it is missing or not
+	 * a string. Each caller sanitizes it for its own use.
+	 *
+	 * @param string $key Argument.
+	 * @return string
+	 */
+	private static function argument( string $key ): string {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- A read-only list argument, sanitized by each caller.
+		return isset( $_GET[ $key ] ) && is_string( $_GET[ $key ] ) ? wp_unslash( $_GET[ $key ] ) : '';
 	}
 
 	/**
@@ -544,35 +566,96 @@ final class Tree_View {
 		$ordered = array_map( 'intval', array_column( Subtree::ordered_children( [ $node ], $type, $cap ), 'ID' ) );
 		$found   = $next > 0 ? array_search( $next, $ordered, true ) : false;
 		// Fewer than the cap read in order are all of them; only a full read needs a count to know if more follow.
-		$total  = count( $ordered ) < $cap ? count( $ordered ) : Subtree::count_live_children( $node, $type, $cap + 1 );
-		$capped = $total > $cap;
-		// Every node already has its row: the top level's from open_levels(), a deeper one's from the level above.
-		$fact = $this->rows[ $node ];
+		$total = count( $ordered ) < $cap ? count( $ordered ) : Subtree::count_live_children( $node, $type, $cap + 1 );
 
 		if ( false !== $found ) {
-			// A level above the opened page: only the path down.
-			$page                = intdiv( (int) $found, self::PER_PAGE ) + 1;
-			$this->rows[ $node ] = array_merge(
-				$fact,
-				[
-					'open'  => true,
-					'shown' => $page,
-				]
-			);
-			$child               = get_post( $next );
-			if ( $child instanceof WP_Post ) {
-				$this->rows[ $next ] = self::fact( $level + 1, $node, $capped ? null : (int) $found + 1, $capped ? null : $total, $page );
-				$out[]               = $child;
-				$this->open( $chain, $level + 1, $type, $out );
-			}
+			$this->open_path( $chain, $level, $type, (int) $found, $total, $out );
 			return;
 		}
-
 		// The opened page, or a level whose next page lies past the cap: one page of 50.
-		$page = min( $next > 0 ? 1 : self::children_page(), max( 1, (int) ceil( count( $ordered ) / self::PER_PAGE ) ) );
+		$this->open_page( $chain, $level, $ordered, $total, $out );
+	}
+
+	/**
+	 * A level above the opened page: only the page that leads down, at its
+	 * place among its siblings, then the next level opened inside it.
+	 *
+	 * @param int[]             $chain Pages to open, top level first.
+	 * @param int               $level Index of the page opened here.
+	 * @param string            $type  Post type name.
+	 * @param int               $found Index of the page that leads down, among the subpages in order.
+	 * @param int               $total Live subpages, up to the cap plus one.
+	 * @param array<int,mixed> $out   Rows so far.
+	 */
+	private function open_path( array $chain, int $level, string $type, int $found, int $total, array &$out ): void {
+		$node   = $chain[ $level ];
+		$next   = $chain[ $level + 1 ];
+		$capped = $total > Subtree::count_cap();
+		$page   = intdiv( $found, self::PER_PAGE ) + 1;
+		// Every node already has its row: the top level's from open_levels(), a deeper one's from the level above.
+		$this->rows[ $node ] = array_merge(
+			$this->rows[ $node ],
+			[
+				'open'  => true,
+				'shown' => $page,
+			]
+		);
+		$child               = get_post( $next );
+		if ( $child instanceof WP_Post ) {
+			$this->rows[ $next ] = self::fact( $level + 1, $node, $capped ? null : $found + 1, $capped ? null : $total, $page );
+			$out[]               = $child;
+			$this->open( $chain, $level + 1, $type, $out );
+		}
+	}
+
+	/**
+	 * The opened page: one page of 50 of its subpages, the page the request
+	 * names clamped to the last, and what the row says under them.
+	 *
+	 * @param int[]             $chain   Pages to open, top level first.
+	 * @param int               $level   Index of the page opened here.
+	 * @param int[]             $ordered Its subpages in order, up to the cap.
+	 * @param int               $total   Live subpages, up to the cap plus one.
+	 * @param array<int,mixed> $out     Rows so far.
+	 */
+	private function open_page( array $chain, int $level, array $ordered, int $total, array &$out ): void {
+		$node = $chain[ $level ];
+		$cap  = Subtree::count_cap();
+		$page = min( isset( $chain[ $level + 1 ] ) ? 1 : self::children_page(), max( 1, (int) ceil( count( $ordered ) / self::PER_PAGE ) ) );
 		$ids  = array_slice( $ordered, ( $page - 1 ) * self::PER_PAGE, self::PER_PAGE );
 		// Every row put in core's results, the path down included, with its meta and terms in one go, as core's own query reads its rows.
 		_prime_post_caches( array_merge( array_slice( $chain, 1, $level ), $ids ), true, true );
+		$shown = $this->place_page( $ids, $level + 1, $node, $page, $total > $cap ? null : $total, $out );
+		if ( 0 === $total ) {
+			// A stale link to a page whose subpages have gone: it has none, and stays closed.
+			return;
+		}
+		$this->rows[ $node ] = array_merge(
+			$this->rows[ $node ],
+			[
+				'open'   => true,
+				'shown'  => $page,
+				'more'   => $page * self::PER_PAGE < min( $total, $cap ),
+				'capped' => $total > $cap && $page * self::PER_PAGE >= $cap,
+				// Subpages exist on this page, but none the user may read: the row says so, and keeps its toggle and count. The page is clamped to the last one, so it always holds some, as the script checks after deletions.
+				'hidden' => 0 === $shown && $total > ( $page - 1 ) * self::PER_PAGE,
+			]
+		);
+	}
+
+	/**
+	 * Puts one page of subpages the user may read into the output, each at
+	 * its place among all its siblings when that is known.
+	 *
+	 * @param int[]            $ids       The page's subpages, in order.
+	 * @param int              $level     Their level.
+	 * @param int              $parent_id Their parent.
+	 * @param int              $page      Which page of the parent's subpages they are.
+	 * @param int|null         $setsize   The parent's subpages, null past the cap, where no place is known.
+	 * @param array<int,mixed> $out       Rows so far.
+	 * @return int How many were put in.
+	 */
+	private function place_page( array $ids, int $level, int $parent_id, int $page, ?int $setsize, array &$out ): int {
 		$shown = 0;
 		foreach ( $ids as $index => $id ) {
 			$child = get_post( $id );
@@ -580,25 +663,11 @@ final class Tree_View {
 				continue;
 			}
 			$position          = ( $page - 1 ) * self::PER_PAGE + $index + 1;
-			$this->rows[ $id ] = self::fact( $level + 1, $node, $capped ? null : $position, $capped ? null : $total, $page );
+			$this->rows[ $id ] = self::fact( $level, $parent_id, null !== $setsize ? $position : null, $setsize, $page );
 			$out[]             = $child;
 			++$shown;
 		}
-		if ( 0 === $total ) {
-			// A stale link to a page whose subpages have gone: it has none, and stays closed.
-			return;
-		}
-		$this->rows[ $node ] = array_merge(
-			$fact,
-			[
-				'open'   => true,
-				'shown'  => $page,
-				'more'   => $page * self::PER_PAGE < min( $total, $cap ),
-				'capped' => $capped && $page * self::PER_PAGE >= $cap,
-				// Subpages exist on this page, but none the user may read: the row says so, and keeps its toggle and count. The page is clamped to the last one, so it always holds some, as the script checks after deletions.
-				'hidden' => 0 === $shown && $total > ( $page - 1 ) * self::PER_PAGE,
-			]
-		);
+		return $shown;
 	}
 
 	/**

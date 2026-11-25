@@ -356,6 +356,26 @@ final class ListTableTest extends WP_UnitTestCase {
 		$this->assertDoesNotMatchRegularExpression( '/post_parent = ' . $this->ids['leadership'] . '\b/', $counting, 'Leadership is past the page.' );
 	}
 
+	public function test_a_tree_page_counts_a_page_whose_parent_the_view_leaves_out_after_the_tree(): void {
+		update_user_option( get_current_user_id(), 'edit_page_per_page', 6 );
+		// Its parent is a draft the view doesn't list: core prints it after the tree, the sixth row of six.
+		$orphan = $this->page( 'orphan', $this->page( 'hidden-parent', 0, 'draft' ) );
+		$this->page( 'orphan-child', $orphan );
+		$this->screen_rows( [ $this->ids['company'], $this->ids['about'], $this->ids['history'], $this->ids['team'], $this->ids['leadership'], $orphan ], 'id=>parent' );
+
+		$counts = 0;
+		$log    = static function ( string $statement ) use ( &$counts ): string {
+			$counts += false !== strpos( $statement, 'post_status NOT IN' ) ? 1 : 0;
+			return $statement;
+		};
+		add_filter( 'query', $log );
+		$cells = [ $this->cell( $this->ids['company'] ), $this->cell( $orphan ) ];
+		remove_filter( 'query', $log );
+
+		$this->assertStringContainsString( 'data-children="1"', $cells[1] );
+		$this->assertSame( 1, $counts, 'The page after the tree is on the screen, counted with the others.' );
+	}
+
 	public function test_a_trashed_page_whose_subpages_were_trashed_counts_zero(): void {
 		foreach ( [ 'about', 'history', 'team', 'leadership' ] as $slug ) {
 			$this->trash_raw( $this->ids[ $slug ] );
