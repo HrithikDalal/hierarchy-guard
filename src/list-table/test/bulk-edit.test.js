@@ -11,8 +11,8 @@ const { default: bindBulkEdit, updateBulkWarning } =
 	await import( '../bulk-edit' );
 
 /**
- * Core's list rows, each with its inline data (its current parent) and its
- * Hierarchy cell, and its Bulk Edit form.
+ * Core's list rows, each with its Hierarchy cell, which holds the row's
+ * current parent, and its Bulk Edit form.
  *
  * @param {Array<{id: number, children: number, status: string, checked: boolean, parent: number}>} rows Rows.
  */
@@ -33,7 +33,7 @@ function render( rows ) {
 			${ rows
 				.map(
 					( row ) =>
-						`<tr id="post-${ row.id }"><th><input type="checkbox" name="post[]" value="${ row.id }"${ row.checked ? ' checked' : '' }></th><td><div class="hidden" id="inline_${ row.id }"><div class="post_parent">${ row.parent }</div></div><span class="hierarchy-guard-cell" data-id="${ row.id }" data-children="${ row.children }" data-status="${ row.status }"></span></td></tr>`
+						`<tr id="post-${ row.id }"><th><input type="checkbox" name="post[]" value="${ row.id }"${ row.checked ? ' checked' : '' }></th><td><span class="hierarchy-guard-cell" data-id="${ row.id }" data-children="${ row.children }" data-capped="0" data-status="${ row.status }" data-parent="${ row.parent }"></span></td></tr>`
 				)
 				.join( '' ) }
 		</tbody></table>`;

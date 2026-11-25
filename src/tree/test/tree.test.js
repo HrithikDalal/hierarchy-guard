@@ -2,7 +2,7 @@
 /**
  * The tree grid on core's list table.
  */
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import apiFetch from '@wordpress/api-fetch';
 import { speak } from '@wordpress/a11y';
 import { setLocaleData } from '@wordpress/i18n';
@@ -53,7 +53,7 @@ const topLevel = () =>
 describe( 'the tree grid', () => {
 	let fetchChildren;
 
-	beforeAll( () => {
+	beforeEach( () => {
 		// As the server prints them by default.
 		config.cap = 1000;
 		config.namespace = 'hierarchy-guard/v1';
@@ -1219,6 +1219,29 @@ describe( 'the tree grid', () => {
 			expect.any( String ),
 			'You can’t view these subpages.',
 			'Show more · 0 of 128 subpages shown',
+			expect.any( String ),
+		] );
+	} );
+
+	it( 'says under a row the server opened past the cap that only the oldest are shown', () => {
+		config.cap = 2;
+		mountScreen(
+			coreRow( {
+				id: 9,
+				title: 'Locations',
+				children: 2,
+				capped: true,
+				open: 1,
+				extra: '<span aria-hidden="true"> · </span><span class="hierarchy-guard-capped">Only the 2 oldest subpages are shown.</span>',
+			} ) + coreRow( { id: 8, title: 'Contact', position: 2 } )
+		);
+
+		bindTree( document, fetchChildren );
+		config.cap = 1000;
+
+		expect( rows().map( ( item ) => item.textContent ) ).toEqual( [
+			expect.any( String ),
+			'Only the 2 oldest subpages are shown.',
 			expect.any( String ),
 		] );
 	} );

@@ -10,7 +10,8 @@
  * @param {string}  row.title    Title.
  * @param {number}  row.level    Level, from 0.
  * @param {number}  row.parent   Parent ID.
- * @param {number}  row.children Live subpages.
+ * @param {number}  row.children Live subpages, at most the cap.
+ * @param {boolean} row.capped   Whether more than the cap exist.
  * @param {number}  row.position Place among its siblings.
  * @param {number}  row.setsize  Number of its siblings.
  * @param {boolean} row.toggle   Whether the user may open it.
@@ -26,6 +27,7 @@ export function coreRow( {
 	level = 0,
 	parent = 0,
 	children = 0,
+	capped = false,
 	position = 1,
 	setsize = 3,
 	toggle = children > 0,
@@ -49,7 +51,7 @@ export function coreRow( {
 		: '<span aria-hidden="true">—</span>';
 	return `<tr id="post-${ id }" class="iedit level-${ level }">
 		<${ cell } class="title column-title has-row-actions column-primary page-title" data-colname="Title"${ name }><div class="locked-info"><span class="locked-avatar"></span> <span class="locked-text"></span></div><strong><a class="row-title" href="post.php?post=${ id }&action=edit">${ title }${ trimmed }</a></strong><div class="row-actions"><span class="trash"><a href="post.php?post=${ id }&action=trash" class="submitdelete">Trash</a></span></div></${ cell }>
-		<td class="hierarchy_guard column-hierarchy_guard" data-colname="Hierarchy"><span class="hierarchy-guard-cell" data-id="${ id }" data-children="${ children }" data-status="publish" data-level="${ level }" data-parent="${ parent }" data-page="1" data-position="${ position }" data-setsize="${ setsize }"${ open ? ` data-open="${ open }"` : '' }>${ toggleLink }${ count }${ extra }</span></td>
+		<td class="hierarchy_guard column-hierarchy_guard" data-colname="Hierarchy"><span class="hierarchy-guard-cell" data-id="${ id }" data-children="${ children }" data-capped="${ capped ? 1 : 0 }" data-status="publish" data-level="${ level }" data-parent="${ parent }" data-page="1" data-position="${ position }" data-setsize="${ setsize }"${ open ? ` data-open="${ open }"` : '' }>${ toggleLink }${ count }${ extra }</span></td>
 		<td class="author column-author" data-colname="Author">Sam</td>
 		<td class="comments column-comments hidden" data-colname="Comments"></td>
 		<td class="date column-date" data-colname="Date">Published<br>2026/09/02 at 3:04 pm</td>

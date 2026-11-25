@@ -234,6 +234,23 @@ describe( 'a row title', () => {
 		expect( rowTitle( doc( {} ), 7 ) ).toBe( '' );
 	} );
 
+	it( 'counts the row’s subpages before the preview arrives, with a plus past the cap', () => {
+		expect(
+			dialogSentence( {
+				preview: null,
+				policy: 'reparent',
+				selected: 1,
+				withChildren: 1,
+				previewed: 1,
+				title: 'Team',
+				children: 1000,
+				capped: true,
+			} )
+		).toBe(
+			'“Team” has 1,000+ subpages. The subpages move up one level and get new URLs.'
+		);
+	} );
+
 	it( 'names a page titled 0 “(no title)” before and after the preview arrives, as core’s list does', () => {
 		const doc = {
 			querySelector: ( selector ) =>

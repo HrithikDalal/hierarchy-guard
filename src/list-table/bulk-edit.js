@@ -11,8 +11,8 @@ const BOX = 'hierarchy-guard-bulk-edit';
 
 /**
  * How many selected rows are published pages with subpages that the chosen
- * parent moves, from their Hierarchy cells and core's inline data, which
- * holds each row's current parent. Core skips a page chosen as its own
+ * parent moves, from their Hierarchy cells, which hold each row's current
+ * parent. Core skips a page chosen as its own
  * parent, so it isn't counted. A page chosen under one of its own subpages
  * is skipped by core too, but the screen doesn't hold the subtree to tell.
  *
@@ -27,15 +27,12 @@ function parentsSelected( doc, chosen ) {
 			const cell = doc.querySelector(
 				`#post-${ box.value } .${ contract.CLASS_CELL }`
 			);
-			const current = doc.querySelector(
-				`#inline_${ box.value } .post_parent`
-			);
 			if (
 				cell &&
 				Number( cell.dataset.children || 0 ) > 0 &&
 				'publish' === cell.dataset.status &&
 				box.value !== chosen &&
-				! ( current && current.textContent.trim() === chosen )
+				cell.dataset.parent !== chosen
 			) {
 				count++;
 			}
