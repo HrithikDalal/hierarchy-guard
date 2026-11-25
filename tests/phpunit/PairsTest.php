@@ -1543,6 +1543,77 @@ final class PairsTest extends WP_UnitTestCase {
 		);
 	}
 
+	public function test_the_status_filter_decides_whether_a_pair_is_listed_as_temporary_as_it_decides_what_is_served(): void {
+		$change = $this->rename( $this->ids['about'], 'about-us' );
+		$filter = static fn( int $status, ?\WP_Post $post, string $path ): int => ( null !== $post && 'team' === $post->post_name ) || 'company/about/history' === $path ? 302 : $status;
+		add_filter( 'hierarchy_guard_redirect_status', $filter, 10, 3 );
+
+		$this->assertSame(
+			[
+				'/company/about/ -> /company/about-us/' => [ 301, 301 ],
+				'/company/about/history/ -> /company/about-us/history/' => [ 302, 302 ],
+				'/company/about/team/ -> /company/about-us/team/' => [ 302, 302 ],
+				'/company/about/team/leadership/ -> /company/about-us/team/leadership/' => [ 301, 301 ],
+			],
+			$this->statuses( $this->pairs->collect_change( $change ) ),
+			'The filter gets the page redirected to and the requested path, as the server passes them.'
+		);
+	}
+
+	public function test_the_status_filter_gets_a_custom_type_s_requested_path_with_its_rewrite_prefix(): void {
+		global $wp_rewrite;
+		register_post_type(
+			'hg_docs',
+			[
+				'public'       => true,
+				'hierarchical' => true,
+				'rewrite'      => [ 'slug' => 'docs' ],
+			]
+		);
+		Post_Types::reset();
+		$wp_rewrite->flush_rules();
+		$guide = self::factory()->post->create(
+			[
+				'post_type' => 'hg_docs',
+				'post_name' => 'guide',
+			]
+		);
+		self::factory()->post->create(
+			[
+				'post_type'   => 'hg_docs',
+				'post_name'   => 'install',
+				'post_parent' => $guide,
+			]
+		);
+		$change = $this->rename( $guide, 'handbook' );
+		add_filter( 'hierarchy_guard_redirect_status', static fn( int $status, ?\WP_Post $post, string $path ): int => 'docs/guide/install' === $path ? 302 : $status, 10, 3 );
+
+		$this->assertSame(
+			[
+				'/docs/guide/'         => false,
+				'/docs/guide/install/' => true,
+			],
+			array_column( $this->pairs->all( $this->pairs->collect_change( $change ) ), 'temporary', 'old' )
+		);
+	}
+
+	public function test_a_filtered_307_is_listed_as_temporary_and_a_308_as_permanent(): void {
+		$change = $this->rename( $this->ids['about'], 'about-us' );
+		add_filter( 'hierarchy_guard_redirect_status', static fn( int $status, ?\WP_Post $post ): int => null !== $post && 'team' === $post->post_name ? 307 : 308, 10, 2 );
+
+		$listed = array_column( $this->pairs->all( $this->pairs->collect_change( $change ) ), 'temporary', 'old' );
+
+		$this->assertSame(
+			[
+				'/company/about/'                 => false,
+				'/company/about/history/'         => false,
+				'/company/about/team/'            => true,
+				'/company/about/team/leadership/' => false,
+			],
+			$listed
+		);
+	}
+
 	public function test_an_edit_to_a_root_entry_shows_in_a_list_already_cached(): void {
 		$services = $this->page( 'services' );
 		$this->page( 'web', $services );
