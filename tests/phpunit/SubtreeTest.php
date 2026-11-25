@@ -96,6 +96,36 @@ final class SubtreeTest extends WP_UnitTestCase {
 		$this->assertSame( 0, Subtree::nearest_live_ancestor( get_post( $this->ids['company'] ) ) );
 	}
 
+	public function test_an_ancestor_in_core_s_internal_statuses_is_not_live_either(): void {
+		global $wpdb;
+		$wpdb->update( $wpdb->posts, [ 'post_status' => 'auto-draft' ], [ 'ID' => $this->ids['team'] ] );
+		$wpdb->update( $wpdb->posts, [ 'post_status' => 'inherit' ], [ 'ID' => $this->ids['about'] ] );
+		clean_post_cache( $this->ids['team'] );
+		clean_post_cache( $this->ids['about'] );
+
+		$this->assertSame( $this->ids['company'], Subtree::nearest_live_ancestor( get_post( $this->ids['leadership'] ) ), 'As the counts read them: neither auto-draft nor inherit is live.' );
+	}
+
+	public function test_every_query_leaves_out_children_in_the_trash_and_core_s_internal_statuses(): void {
+		global $wpdb;
+		$about = $this->ids['about'];
+		$draft = $this->page( 'plans', $about, 'draft' );
+		$this->trash_raw( $this->ids['history'] );
+		foreach ( [ 'auto-draft', 'inherit' ] as $status ) {
+			$id = $this->page( 'internal-' . $status, $about );
+			$wpdb->update( $wpdb->posts, [ 'post_status' => $status ], [ 'ID' => $id ] );
+			clean_post_cache( $id );
+		}
+		$live = [ $this->ids['team'], $draft ];
+
+		$this->assertSame( $live, Subtree::live_children( $about, 'page', 10 ) );
+		$this->assertSame( 2, Subtree::count_live_children( $about, 'page', 10 ) );
+		$this->assertSame( 3, Subtree::count_live_descendants( $about, 'page', 10 ), 'Team, its leadership page and the draft.' );
+		$this->assertSame( [ $about ], Subtree::with_live_children( [ $about, $this->ids['history'] ], 'page' ) );
+		$this->assertSame( [ $about => 2 ], Subtree::child_counts( [ $about ], 'page', 10 ) );
+		$this->assertEqualsCanonicalizing( [ $this->ids['leadership'], $this->ids['team'], $draft ], array_map( 'intval', array_column( Subtree::ordered_children( [ $about, $this->ids['team'] ], 'page', 10 ), 'ID' ) ) );
+	}
+
 	public function test_child_counts_counts_live_children_per_post_in_one_query(): void {
 		$this->page( 'draft-child', $this->ids['about'], 'draft' );
 		$this->trash_raw( $this->page( 'gone', $this->ids['about'] ) );
