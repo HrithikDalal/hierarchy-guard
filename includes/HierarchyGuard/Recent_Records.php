@@ -477,18 +477,7 @@ final class Recent_Records {
 			Option_Writer::apply(
 				self::OPTION,
 				static function ( array $all ) use ( $added, $gone, $cap, $supported, &$short ): array {
-					$short = false;
-					foreach ( array_keys( $all + $added ) as $type ) {
-						$list = is_array( $all[ $type ] ?? null ) ? $all[ $type ] : [];
-						$hit  = [] !== array_intersect( array_map( 'intval', (array) ( $list['ids'] ?? [] ) ), $gone );
-						if ( ! $hit && ! isset( $added[ $type ] ) ) {
-							continue;
-						}
-						$all[ $type ] = self::merge( $list, $added[ $type ] ?? [], $gone, $cap );
-						// Older entries left out of a list deletes took below the cap: the rebuild reads them back.
-						$short = $short || ( $hit && $all[ $type ]['more'] && count( $all[ $type ]['ids'] ) < $cap && in_array( (string) $type, $supported, true ) );
-					}
-					return $all;
+					return self::merged( $all, $added, $gone, $cap, $supported, $short );
 				}
 			);
 		} catch ( RuntimeException $e ) {
@@ -506,6 +495,57 @@ final class Recent_Records {
 		if ( $short ) {
 			self::rebuild_soon();
 		}
+	}
+
+	/**
+	 * Every type's list with the entries just recorded added and the deleted
+	 * ones taken out; a list neither touches is left as stored.
+	 *
+	 * @param array<string,mixed> $all       The lists as stored, by post type.
+	 * @param array<string,int[]> $added     Meta IDs recorded, by post type, oldest first.
+	 * @param int[]               $gone      Meta IDs deleted.
+	 * @param int                 $cap       Entries kept per list.
+	 * @param string[]            $supported The supported post types.
+	 * @param bool                $short     Set: whether deletes left a full list of a supported type short.
+	 * @return array<string,mixed>
+	 */
+	private static function merged( array $all, array $added, array $gone, int $cap, array $supported, bool &$short ): array {
+		$short = false;
+		foreach ( array_keys( $all + $added ) as $type ) {
+			$list = self::list_of( $all, (string) $type );
+			$hit  = [] !== array_intersect( array_map( 'intval', (array) ( $list['ids'] ?? [] ) ), $gone );
+			if ( $hit || isset( $added[ $type ] ) ) {
+				$all[ $type ] = self::merge( $list, $added[ $type ] ?? [], $gone, $cap );
+				// Older entries left out of a list deletes took below the cap: the rebuild reads them back.
+				$short = $short || ( $hit && self::left_short( $all[ $type ], $cap, (string) $type, $supported ) );
+			}
+		}
+		return $all;
+	}
+
+	/**
+	 * One type's list as stored, or none.
+	 *
+	 * @param array<string,mixed> $all  The lists, by post type.
+	 * @param string              $type Post type.
+	 * @return array<string,mixed>
+	 */
+	private static function list_of( array $all, string $type ): array {
+		return is_array( $all[ $type ] ?? null ) ? $all[ $type ] : [];
+	}
+
+	/**
+	 * Whether a list of a supported type has older entries left out while it
+	 * holds fewer than the cap, which only the rebuild can read back.
+	 *
+	 * @param array<string,mixed> $kept      The list after a delete.
+	 * @param int                 $cap       Entries kept per list.
+	 * @param string              $type      Its post type.
+	 * @param string[]            $supported The supported post types.
+	 * @return bool
+	 */
+	private static function left_short( array $kept, int $cap, string $type, array $supported ): bool {
+		return $kept['more'] && count( $kept['ids'] ) < $cap && in_array( $type, $supported, true );
 	}
 
 	/**
