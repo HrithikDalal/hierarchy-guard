@@ -10,6 +10,7 @@ declare( strict_types=1 );
 namespace HierarchyGuard\Batch;
 
 use HierarchyGuard\Trash\Operations;
+use Throwable;
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -73,15 +74,23 @@ final class CLI_Command {
 		$processed = 0;
 		$skipped   = [];
 		$idle      = [];
+		$failed    = [];
 
 		for ( $pass = 0; $pass < 100; $pass++ ) {
-			$roots = array_diff( $this->queue->roots(), $skipped, $idle );
+			$roots = array_diff( $this->queue->roots(), $skipped, $idle, $failed );
 			if ( [] === $roots ) {
 				break;
 			}
 			$before = $processed;
 			foreach ( $roots as $root_id ) {
-				$result = $this->drain( (int) $root_id, $pause );
+				try {
+					$result = $this->drain( (int) $root_id, $pause );
+				} catch ( Throwable $e ) {
+					// As a cron run does: the root is passed over, and the roots behind it go on.
+					\WP_CLI::warning( sprintf( 'Page %d: its job failed, so it is left for the next run: %s', $root_id, $e->getMessage() ) );
+					$failed[] = $root_id;
+					continue;
+				}
 				if ( 'busy' === $result['state'] ) {
 					\WP_CLI::log( sprintf( 'Page %d: skipped, another process is working on it.', $root_id ) );
 					$skipped[] = $root_id;
@@ -102,11 +111,21 @@ final class CLI_Command {
 			}
 		}
 
-		if ( 0 === $processed && [] === $skipped ) {
-			\WP_CLI::success( 'No queued jobs.' );
-			return;
+		\WP_CLI::success( self::summary( $processed, [] !== $skipped || [] !== $failed ) );
+	}
+
+	/**
+	 * The run's last line.
+	 *
+	 * @param int  $processed Jobs run to completion.
+	 * @param bool $passed    Whether a root was passed over, busy or failing.
+	 * @return string
+	 */
+	private static function summary( int $processed, bool $passed ): string {
+		if ( 0 === $processed && ! $passed ) {
+			return 'No queued jobs.';
 		}
-		\WP_CLI::success( 1 === $processed ? 'Processed 1 job.' : sprintf( 'Processed %d jobs.', $processed ) );
+		return 1 === $processed ? 'Processed 1 job.' : sprintf( 'Processed %d jobs.', $processed );
 	}
 
 	/**

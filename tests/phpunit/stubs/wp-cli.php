@@ -31,6 +31,15 @@ class WP_CLI {
 	}
 
 	/**
+	 * Records a warning line.
+	 *
+	 * @param string $message Line.
+	 */
+	public static function warning( $message ): void {
+		self::$lines[] = 'Warning: ' . $message;
+	}
+
+	/**
 	 * Records a success line.
 	 *
 	 * @param string $message Line.
