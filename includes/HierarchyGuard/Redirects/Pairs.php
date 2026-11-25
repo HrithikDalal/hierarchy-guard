@@ -41,6 +41,23 @@ final class Pairs {
 	public const CACHE_TTL = 5 * MINUTE_IN_SECONDS;
 
 	/**
+	 * Why an old URL has no new one: a live page uses it, the page it leads
+	 * to isn't published, it is in the Trash, or nothing is served there.
+	 * The scripts word each one.
+	 */
+	public const REASON_IN_USE      = 'in_use';
+	public const REASON_UNPUBLISHED = 'unpublished';
+	public const REASON_TRASH       = 'trash';
+	public const REASON_NONE        = 'none';
+
+	public const REASONS = [
+		self::REASON_IN_USE,
+		self::REASON_UNPUBLISHED,
+		self::REASON_TRASH,
+		self::REASON_NONE,
+	];
+
+	/**
 	 * Every pair of a change: one block per page a save moved or renamed, or
 	 * per root of a trash whose subpages moved up, while it is in the trash.
 	 * Once one of those pages is deleted for good, the list is gone, with no
@@ -146,7 +163,7 @@ final class Pairs {
 				$in_use[ $index ] = true;
 				$unresolved[]     = [
 					'old'    => $old,
-					'reason' => 'in_use',
+					'reason' => self::REASON_IN_USE,
 				];
 			}
 		}
@@ -185,11 +202,10 @@ final class Pairs {
 					'id'  => $head,
 				];
 			} else {
-				$reason             = (string) $block['reason'];
 				$headless[ $index ] = true;
 				$unresolved[]       = [
 					'old'    => $old,
-					'reason' => '' !== $reason ? $reason : 'unpublished',
+					'reason' => (string) $block['reason'],
 				];
 			}
 
@@ -312,7 +328,7 @@ final class Pairs {
 		$temporary = [];
 		$chosen    = [];
 		$served    = Batch_Resolver::served( array_values( array_unique( array_merge( array_column( $left, 'old' ), array_values( $heads ) ) ) ), $post_type, $facts, $temporary, $chosen );
-		$reason    = static fn( int $target, bool $trashed ): string => 0 !== $target ? 'in_use' : ( $trashed ? 'trash' : 'none' );
+		$reason    = static fn( int $target, bool $trashed ): string => 0 !== $target ? self::REASON_IN_USE : ( $trashed ? self::REASON_TRASH : self::REASON_NONE );
 
 		foreach ( $heads as $old ) {
 			$unresolved[] = [

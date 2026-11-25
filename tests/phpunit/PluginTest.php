@@ -14,8 +14,10 @@ use HierarchyGuard\Ledger;
 use HierarchyGuard\Meta_Guard;
 use HierarchyGuard\Plugin;
 use HierarchyGuard\Recent_Records;
-use HierarchyGuard\Settings;
+use HierarchyGuard\Redirects\Pairs;
+use HierarchyGuard\Redirects\Records;
 use HierarchyGuard\Redirects\Server;
+use HierarchyGuard\Settings;
 use HierarchyGuard\Subtree;
 use HierarchyGuard\Trash\Change_Log;
 use HierarchyGuard\Trash\Operations;
@@ -268,6 +270,8 @@ final class PluginTest extends WP_UnitTestCase {
 				// The count keys moved and trashed.
 				"Change_Log 'moved'"                       => 1,
 				"Change_Log 'trashed'"                     => 1,
+				// Yoast's import format named plain.
+				"Csv::row 'plain'"                         => 1,
 				"Hierarchy_Controller::trash_preview 'trash'" => 1,
 				"Ledger::answer 'trash'"                   => 1,
 				"Ledger::newest_in_trash 'trash'"          => 1,
@@ -288,15 +292,17 @@ final class PluginTest extends WP_UnitTestCase {
 				"Overview::lock_holder 'trash'"            => 1,
 				"Overview::ref 'trash'"                    => 1,
 				"Overview::trash_link 'trash'"             => 1,
-				"Pairs::served_only 'trash'"               => 1,
 				"Pairs_Blocks::live_target 'trash'"        => 1,
-				"Pairs_Blocks::trash_blocks 'trash'"       => 2,
+				"Pairs_Blocks::trash_blocks 'trash'"       => 1,
 				"Records::page_reason 'trash'"             => 1,
 				"Records::reachable 'trash'"               => 1,
 				// The Redirects tab's own Save action.
 				"Redirect_Edit::handle 'save'"             => 1,
 				"Request::core_ids 'trash'"                => 1,
+				// The route kind none.
+				"Rules::is_404 'none'"                     => 1,
 				"Rules::rewrite_once 'trash'"              => 1,
+				"Rules::route 'none'"                      => 1,
 				"Subtree 'trash'"                          => 1,
 				"Trash_Choice::chosen 'trash'"             => 2,
 				"Trash_Handler::on_transition 'trash'"     => 2,
@@ -322,6 +328,8 @@ final class PluginTest extends WP_UnitTestCase {
 			[ Operations::class, 'PHASE_', false ],
 			[ Change_Log::class, 'ACTION_', false ],
 			[ Change_Log::class, 'ORIGIN_', false ],
+			[ Records::class, 'STATUS_', false ],
+			[ Pairs::class, 'REASON_', false ],
 		];
 	}
 

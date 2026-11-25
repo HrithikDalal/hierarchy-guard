@@ -88,7 +88,8 @@ final class Pairs_Blocks {
 			$blocks[] = [
 				'old'      => Paths::normalize( (string) $root['path'] ),
 				'head'     => $id,
-				'reason'   => '',
+				// Unresolved only when the saved page isn't published now.
+				'reason'   => Pairs::REASON_UNPUBLISHED,
 				'base'     => Paths::uri( $post ),
 				'from'     => $id,
 				'children' => [],
@@ -151,7 +152,7 @@ final class Pairs_Blocks {
 			$blocks[] = [
 				'old'      => Paths::normalize( (string) $root['path'] ),
 				'head'     => 0,
-				'reason'   => 'trash',
+				'reason'   => Pairs::REASON_TRASH,
 				'base'     => $parent instanceof WP_Post ? Paths::uri( $parent ) : '',
 				'from'     => 0,
 				// The markers keep each subpage's slug from before the move.
