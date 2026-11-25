@@ -69,7 +69,7 @@ export function updateBulkWarning( doc = window.document ) {
 	if ( ! box ) {
 		box = doc.createElement( 'div' );
 		box.id = BOX;
-		box.className = 'notice notice-warning notice-alt inline';
+		box.className = `notice notice-warning notice-alt inline ${ BOX }`;
 		box.hidden = true;
 		box.appendChild( doc.createElement( 'p' ) );
 		bar.insertBefore( box, bar.firstChild );
