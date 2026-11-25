@@ -1164,17 +1164,21 @@ final class TrashHandlerTest extends WP_UnitTestCase {
 				'Skipped 2 subpages the user cannot change.',
 				'698 more are queued. Run `wp hierarchy-guard process-jobs` to finish now.',
 			],
-			Trash_Handler::cli_lines( 'trash', $job, true )
+			Trash_Handler::cli_lines( $job, true )
 		);
 
 		$job['to']               = 0;
 		$job['counts']['denied'] = 0;
-		$this->assertSame( [ 'Moved 200 subpages of page 12 to the top level.' ], Trash_Handler::cli_lines( 'trash', $job, false ) );
+		$this->assertSame( [ 'Moved 200 subpages of page 12 to the top level.' ], Trash_Handler::cli_lines( $job, false ) );
 
 		$restore                       = Operations::new_job( Operations::TYPE_RESTORE, 12, 'page', 0 );
 		$restore['counts']['moved']    = 1;
 		$restore['counts']['restored'] = 3;
-		$this->assertSame( [ 'Moved 1 subpage back under page 12.', 'Restored 3 subpages of page 12 from the trash.' ], Trash_Handler::cli_lines( 'restore', $restore, false ) );
+		$this->assertSame( [ 'Moved 1 subpage back under page 12.', 'Restored 3 subpages of page 12 from the trash.' ], Trash_Handler::cli_lines( $restore, false ) );
+
+		$cleanup                     = Operations::new_job( Operations::TYPE_CLEANUP, 12, 'page', 0, [ 'total' => 900 ] );
+		$cleanup['counts']['denied'] = 2;
+		$this->assertSame( [], Trash_Handler::cli_lines( $cleanup, true ), 'A cleanup after a page deleted for good says nothing, queued or not.' );
 	}
 
 	public function test_a_subpage_with_its_parent_s_slug_leaves_the_parent_its_url(): void {

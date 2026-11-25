@@ -119,24 +119,31 @@ final class CLI_Command {
 		$root   = (int) $job['root'];
 		$counts = (array) $job['counts'];
 
-		switch ( $job['type'] ) {
-			case Operations::TYPE_REPARENT:
-				if ( (int) $job['to'] > 0 ) {
-					return sprintf( 'Page %d: moved %s up under page %d.', $root, self::subpages( (int) $counts['moved'] ), (int) $job['to'] );
-				}
-				return sprintf( 'Page %d: moved %s to the top level.', $root, self::subpages( (int) $counts['moved'] ) );
-			case Operations::TYPE_TRASH:
-				return sprintf( 'Page %d: trashed %s.', $root, self::subpages( (int) $counts['trashed'] ) );
-			case Operations::TYPE_RESTORE:
-				if ( (int) $counts['restored'] > 0 && 0 === (int) $counts['moved'] ) {
-					return sprintf( 'Page %d: restored %s from the trash.', $root, self::subpages( (int) $counts['restored'] ) );
-				}
-				if ( (int) $counts['restored'] > 0 ) {
-					return sprintf( 'Page %d: moved %s back and restored %s from the trash.', $root, self::subpages( (int) $counts['moved'] ), number_format( (int) $counts['restored'] ) );
-				}
-				return sprintf( 'Page %d: moved %s back.', $root, self::subpages( (int) $counts['moved'] ) );
+		return match ( $job['type'] ) {
+			Operations::TYPE_REPARENT => (int) $job['to'] > 0
+				? sprintf( 'Page %d: moved %s up under page %d.', $root, self::subpages( (int) $counts['moved'] ), (int) $job['to'] )
+				: sprintf( 'Page %d: moved %s to the top level.', $root, self::subpages( (int) $counts['moved'] ) ),
+			Operations::TYPE_TRASH    => sprintf( 'Page %d: trashed %s.', $root, self::subpages( (int) $counts['trashed'] ) ),
+			Operations::TYPE_RESTORE  => self::describe_restore( $root, $counts ),
+			Operations::TYPE_CLEANUP  => sprintf( 'Page %d: cleaned up after the deleted page.', $root ),
+		};
+	}
+
+	/**
+	 * One line about a finished restore.
+	 *
+	 * @param int               $root   Root page.
+	 * @param array<string,int> $counts The job's counts.
+	 * @return string
+	 */
+	private static function describe_restore( int $root, array $counts ): string {
+		if ( (int) $counts['restored'] > 0 && 0 === (int) $counts['moved'] ) {
+			return sprintf( 'Page %d: restored %s from the trash.', $root, self::subpages( (int) $counts['restored'] ) );
 		}
-		return sprintf( 'Page %d: cleaned up after the deleted page.', $root );
+		if ( (int) $counts['restored'] > 0 ) {
+			return sprintf( 'Page %d: moved %s back and restored %s from the trash.', $root, self::subpages( (int) $counts['moved'] ), number_format( (int) $counts['restored'] ) );
+		}
+		return sprintf( 'Page %d: moved %s back.', $root, self::subpages( (int) $counts['moved'] ) );
 	}
 
 	/**

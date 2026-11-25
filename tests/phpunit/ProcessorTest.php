@@ -188,6 +188,28 @@ final class ProcessorTest extends WP_UnitTestCase {
 		}
 	}
 
+	public function test_a_stored_job_of_a_type_it_does_not_know_is_a_failing_step_not_a_finished_one(): void {
+		$this->queue->delete( $this->ids['about'] );
+		$job         = Operations::new_job( Operations::TYPE_REPARENT, $this->ids['about'], 'page', 0, [ 'to' => 0 ] );
+		$job['type'] = 'trash_childrn';
+		$this->queue->save( $job );
+		$finished = 0;
+		add_action(
+			'hierarchy_guard_job_finished',
+			static function () use ( &$finished ): void {
+				++$finished;
+			}
+		);
+
+		$reports = $this->reports( fn() => $this->processor->handle() );
+
+		$this->assertSame( 0, $finished, 'Not reported as finished.' );
+		$this->assertSame( [ $this->ids['about'] ], $this->queue->roots(), 'Left for the watchdog, as any failing step.' );
+		if ( null !== $reports ) {
+			$this->assertSame( [ "HierarchyGuard\\Batch\\Processor::handle(): The background job for post {$this->ids['about']} failed: Unhandled match case 'trash_childrn'" ], $reports );
+		}
+	}
+
 	/**
 	 * Queues a trashed top-level page with subpages behind About.
 	 *

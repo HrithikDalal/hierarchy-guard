@@ -12,6 +12,7 @@ namespace HierarchyGuard\Trash;
 use HierarchyGuard\Ledger;
 use HierarchyGuard\Meta_Guard;
 use HierarchyGuard\Paths;
+use HierarchyGuard\Settings;
 use HierarchyGuard\Subtree;
 use WP_Post;
 
@@ -27,10 +28,20 @@ if ( ! defined( 'ABSPATH' ) ) {
  */
 final class Operations {
 
+	/**
+	 * A job's type. Each place that reads one matches every type, with no
+	 * default, so a stored job of a type it doesn't know fails its step.
+	 */
 	public const TYPE_REPARENT = 'reparent';
 	public const TYPE_TRASH    = 'trash_children';
 	public const TYPE_RESTORE  = 'restore';
 	public const TYPE_CLEANUP  = 'cleanup';
+
+	/**
+	 * A restore's phase: moving subpages back, then restoring those trashed with it.
+	 */
+	public const PHASE_MOVED   = 'moved';
+	public const PHASE_TRASHED = 'trashed';
 
 	public const DEFAULT_THRESHOLD      = 200;
 	public const DEFAULT_CORE_THRESHOLD = 25;
@@ -100,6 +111,35 @@ final class Operations {
 	}
 
 	/**
+	 * The job a trash policy starts, or none for leaving subpages where they are.
+	 *
+	 * @param string $policy One of Settings::POLICIES.
+	 * @return string|null One of the TYPE_ constants.
+	 */
+	public static function type_for_policy( string $policy ): ?string {
+		return match ( $policy ) {
+			Settings::POLICY_REPARENT       => self::TYPE_REPARENT,
+			Settings::POLICY_TRASH_CHILDREN => self::TYPE_TRASH,
+			Settings::POLICY_KEEP           => null,
+		};
+	}
+
+	/**
+	 * The change a job's work is part of, or none for a cleanup after a page
+	 * deleted for good.
+	 *
+	 * @param string $type One of the TYPE_ constants.
+	 * @return string|null One of the Change_Log::ACTION_ constants.
+	 */
+	public static function action_for( string $type ): ?string {
+		return match ( $type ) {
+			self::TYPE_REPARENT, self::TYPE_TRASH => Change_Log::ACTION_TRASH,
+			self::TYPE_RESTORE => Change_Log::ACTION_RESTORE,
+			self::TYPE_CLEANUP => null,
+		};
+	}
+
+	/**
 	 * A fresh job.
 	 *
 	 * @param string              $type      One of the TYPE_ constants.
@@ -130,7 +170,7 @@ final class Operations {
 			],
 			'total'     => (int) ( $args['total'] ?? 0 ),
 			'cursor'    => 0,
-			'phase'     => 'moved',
+			'phase'     => self::PHASE_MOVED,
 			'stack'     => [ [ $root_id, 0 ] ],
 			'counts'    => Change_Log::empty_counts(),
 			'kept_ids'  => [],
@@ -160,19 +200,12 @@ final class Operations {
 		$moves       = max( 0, $moves );
 		$calls       = max( 0, $calls );
 
-		switch ( $job['type'] ?? '' ) {
-			case self::TYPE_REPARENT:
-				return $this->step_reparent( $job, $moves );
-			case self::TYPE_TRASH:
-				return $this->step_trash_children( $job, $moves, $calls );
-			case self::TYPE_RESTORE:
-				return $this->step_restore( $job, $moves, $calls );
-			case self::TYPE_CLEANUP:
-				return $this->step_cleanup( $job, $moves );
-		}
-
-		$job['finished'] = true;
-		return $job;
+		return match ( $job['type'] ) {
+			self::TYPE_REPARENT => $this->step_reparent( $job, $moves ),
+			self::TYPE_TRASH    => $this->step_trash_children( $job, $moves, $calls ),
+			self::TYPE_RESTORE  => $this->step_restore( $job, $moves, $calls ),
+			self::TYPE_CLEANUP  => $this->step_cleanup( $job, $moves ),
+		};
 	}
 
 	/**
@@ -389,11 +422,12 @@ final class Operations {
 			return $job;
 		}
 
-		if ( 'moved' === $job['phase'] ) {
-			$job = $this->restore_moved( $job, $moves );
-			if ( 'moved' === $job['phase'] ) {
-				return $job;
-			}
+		$job = match ( $job['phase'] ) {
+			self::PHASE_MOVED   => $this->restore_moved( $job, $moves ),
+			self::PHASE_TRASHED => $job,
+		};
+		if ( self::PHASE_MOVED === $job['phase'] ) {
+			return $job;
 		}
 
 		$job = $this->restore_trashed( $job, $calls );
@@ -477,7 +511,7 @@ final class Operations {
 		}
 		$job['work']['moves'] = count( $rows );
 		if ( count( $rows ) < $moves || [] === Markers::rows( Markers::moved_key( $root ), 1, (int) $job['cursor'] ) ) {
-			$job['phase']  = 'trashed';
+			$job['phase']  = self::PHASE_TRASHED;
 			$job['cursor'] = 0;
 		}
 
