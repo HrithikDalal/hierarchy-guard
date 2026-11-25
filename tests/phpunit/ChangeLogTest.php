@@ -57,6 +57,18 @@ final class ChangeLogTest extends WP_UnitTestCase {
 		];
 	}
 
+	public function test_a_stored_change_of_an_action_the_code_does_not_know_reads_as_no_change(): void {
+		$this->log->record( $this->admin, Change_Log::ACTION_SAVE, 'page', $this->entry( 12, [] ) );
+		Change_Log::reset_request();
+		$this->assertSame( 'save', $this->log->latest( $this->admin )['action'], 'Precondition: a stored change is read.' );
+		$stored           = get_transient( Change_Log::key( $this->admin ) );
+		$stored['action'] = 'archive';
+		set_transient( Change_Log::key( $this->admin ), $stored, Change_Log::TTL );
+
+		$this->assertNull( $this->log->latest( $this->admin ), 'Read at its edge, so no screen matches an action it has no arm for.' );
+		$this->assertSame( [ 'trash', 'restore', 'save' ], Change_Log::ACTIONS );
+	}
+
 	public function test_records_one_change_with_its_root(): void {
 		$id = $this->log->record( $this->admin, 'trash', 'page', $this->entry( 12, [ 'moved' => 2 ] ) );
 

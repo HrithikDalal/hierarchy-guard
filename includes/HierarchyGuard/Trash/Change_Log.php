@@ -44,11 +44,18 @@ final class Change_Log {
 
 	/**
 	 * What a change did. Each place that reads one matches every action,
-	 * with no default, so a new one fails until each place handles it.
+	 * with no default, so a new one fails until each place handles it. A
+	 * stored change of an action not on ACTIONS is read as no change.
 	 */
 	public const ACTION_TRASH   = 'trash';
 	public const ACTION_RESTORE = 'restore';
 	public const ACTION_SAVE    = 'save';
+
+	public const ACTIONS = [
+		self::ACTION_TRASH,
+		self::ACTION_RESTORE,
+		self::ACTION_SAVE,
+	];
 
 	/**
 	 * Where a save was made: the classic editor's form, the Pages list's
@@ -229,7 +236,9 @@ final class Change_Log {
 
 	/**
 	 * The latest change for a user: the one this request has waiting, or the
-	 * stored one, with each of its jobs' records laid over its root.
+	 * stored one, with each of its jobs' records laid over its root. A
+	 * stored change of an action the code doesn't know, as a renamed action
+	 * would leave for up to its TTL, is none.
 	 *
 	 * @param int $user_id User ID.
 	 * @return array<string,mixed>|null
@@ -237,7 +246,7 @@ final class Change_Log {
 	public function latest( int $user_id ): ?array {
 		$site   = get_current_blog_id();
 		$change = self::$pending[ $site ][ $user_id ] ?? get_transient( self::key( $user_id ) );
-		if ( ! is_array( $change ) || ! isset( $change['id'] ) ) {
+		if ( ! is_array( $change ) || ! isset( $change['id'] ) || ! in_array( $change['action'] ?? null, self::ACTIONS, true ) ) {
 			return null;
 		}
 		self::lay_jobs_over( $user_id, $change );
