@@ -27,6 +27,19 @@ if ( ! defined( 'ABSPATH' ) ) {
  */
 final class Redirect_Edit {
 
+	public const ACTION_EDIT   = 'edit';
+	public const ACTION_SAVE   = 'save';
+	public const ACTION_DELETE = 'delete';
+
+	/**
+	 * Every action the tab runs, from a link, the Edit form or the bulk selector.
+	 */
+	public const ACTIONS = [
+		self::ACTION_EDIT,
+		self::ACTION_SAVE,
+		self::ACTION_DELETE,
+	];
+
 	public const NONCE_EDIT   = 'hierarchy_guard_edit_';
 	public const NONCE_SAVE   = 'hierarchy_guard_save_';
 	public const NONCE_DELETE = 'hierarchy_guard_delete_';
@@ -65,7 +78,7 @@ final class Redirect_Edit {
 	 * @return string
 	 */
 	public static function edit_url( string $id, ?array $listing = null ): string {
-		return self::action_url( 'edit', $id, $listing, self::NONCE_EDIT );
+		return self::action_url( self::ACTION_EDIT, $id, $listing, self::NONCE_EDIT );
 	}
 
 	/**
@@ -77,13 +90,13 @@ final class Redirect_Edit {
 	 * @return string
 	 */
 	public static function delete_url( string $id, ?array $listing = null ): string {
-		return self::action_url( 'delete', $id, $listing, self::NONCE_DELETE );
+		return self::action_url( self::ACTION_DELETE, $id, $listing, self::NONCE_DELETE );
 	}
 
 	/**
 	 * A link that runs an action on one record, behind the action's nonce.
 	 *
-	 * @param string                    $action  edit or delete.
+	 * @param string                    $action  ACTION_EDIT or ACTION_DELETE.
 	 * @param string                    $id      Record ID.
 	 * @param array<string,string>|null $listing The list's arguments; null for the request's.
 	 * @param string                    $nonce   The action's nonce prefix.
@@ -123,20 +136,30 @@ final class Redirect_Edit {
 		if ( ! current_user_can( 'manage_options' ) ) {
 			wp_die( esc_html__( 'Sorry, you are not allowed to change redirects.', 'hierarchy-guard' ), 403 );
 		}
-		if ( 'edit' === $action ) {
-			$id = self::requested_id();
-			check_admin_referer( self::NONCE_EDIT . $id );
-			return null === $this->records->find( $id ) ? $this->gone() : null;
-		}
-		if ( 'save' === $action ) {
-			$id = self::requested_id();
-			check_admin_referer( self::NONCE_SAVE . $id );
-			return $this->save( $id );
-		}
-		if ( 'delete' !== $action ) {
-			return null;
-		}
+		return match ( $action ) {
+			self::ACTION_EDIT   => $this->open( self::requested_id() ),
+			self::ACTION_SAVE   => $this->save( self::requested_id() ),
+			self::ACTION_DELETE => $this->delete(),
+		};
+	}
 
+	/**
+	 * Opens the Edit view of a record, behind its nonce.
+	 *
+	 * @param string $id Record ID.
+	 * @return string|null The Redirects tab when the record is gone, or null to print the view.
+	 */
+	private function open( string $id ): ?string {
+		check_admin_referer( self::NONCE_EDIT . $id );
+		return null === $this->records->find( $id ) ? $this->gone() : null;
+	}
+
+	/**
+	 * Deletes what a Delete link or the bulk selector names, behind its nonce.
+	 *
+	 * @return string The Redirects tab.
+	 */
+	private function delete(): string {
 		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- Each branch checks its nonce before it changes anything.
 		$ids   = isset( $_REQUEST['redirect'] ) ? map_deep( wp_unslash( $_REQUEST['redirect'] ), 'sanitize_text_field' ) : '';
 		$nonce = isset( $_REQUEST['_wpnonce'] ) && is_string( $_REQUEST['_wpnonce'] ) ? sanitize_key( wp_unslash( $_REQUEST['_wpnonce'] ) ) : '';
@@ -167,7 +190,7 @@ final class Redirect_Edit {
 			$url    = $this->refused['url'];
 			$code   = $this->refused['code'];
 		} else {
-			$record = 'edit' === self::action() ? $this->records->find( self::requested_id() ) : null;
+			$record = self::ACTION_EDIT === self::action() ? $this->records->find( self::requested_id() ) : null;
 			if ( null === $record ) {
 				return false;
 			}
@@ -197,7 +220,7 @@ final class Redirect_Edit {
 
 		echo '<h2>' . esc_html__( 'Edit redirect', 'hierarchy-guard' ) . '</h2>';
 		printf( '<form method="post" action="%s">', esc_url( Settings_Page::url( Settings_Page::TAB_REDIRECTS ) ) );
-		echo '<input type="hidden" name="action" value="save">';
+		printf( '<input type="hidden" name="action" value="%s">', esc_attr( self::ACTION_SAVE ) );
 		printf( '<input type="hidden" name="redirect" value="%s">', esc_attr( (string) $record['id'] ) );
 		// The list's search, filter and page, for Save to return to.
 		foreach ( Redirects_Table::list_args() as $key => $value ) {
@@ -258,7 +281,7 @@ final class Redirect_Edit {
 	 * @return bool
 	 */
 	public function is_editing(): bool {
-		return null !== $this->refused || 'edit' === self::action();
+		return null !== $this->refused || self::ACTION_EDIT === self::action();
 	}
 
 	/**
@@ -272,12 +295,14 @@ final class Redirect_Edit {
 	}
 
 	/**
-	 * Saves an edit; a refused one is kept for the form to print again.
+	 * Saves an edit, behind its nonce; a refused one is kept for the form to
+	 * print again.
 	 *
 	 * @param string $id Record ID.
 	 * @return string|null The Redirects tab, or null to print the form again.
 	 */
 	private function save( string $id ): ?string {
+		check_admin_referer( self::NONCE_SAVE . $id );
 		$record = $this->records->find( $id );
 		if ( null === $record ) {
 			return $this->gone();
@@ -297,8 +322,7 @@ final class Redirect_Edit {
 				'url'     => $url,
 				'code'    => $code,
 				'message' => (string) $result->get_error_message(),
-				// A storage failure isn't a fault in what was typed.
-				'invalid' => 'hierarchy_guard_not_saved' !== $result->get_error_code(),
+				'invalid' => [ 'invalid' => true ] === $result->get_error_data(),
 			];
 			return null;
 		}
@@ -307,9 +331,10 @@ final class Redirect_Edit {
 
 	/**
 	 * The action asked for: the top bulk selector's, or the bottom one's, or
-	 * a link's. Pressing Filter runs none, as in core's list tables.
+	 * a link's, read in any case. Pressing Filter runs none, as in core's
+	 * list tables, and nor does an action the tab doesn't have.
 	 *
-	 * @return string
+	 * @return string One of ACTIONS, or ''.
 	 */
 	private static function action(): string {
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read only, to run nothing.
@@ -320,7 +345,7 @@ final class Redirect_Edit {
 			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- The action's nonce is checked before it runs.
 			$value = isset( $_REQUEST[ $key ] ) ? sanitize_key( wp_unslash( $_REQUEST[ $key ] ) ) : '';
 			if ( '' !== $value && '-1' !== $value ) {
-				return $value;
+				return in_array( $value, self::ACTIONS, true ) ? $value : '';
 			}
 		}
 		return '';

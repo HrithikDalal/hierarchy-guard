@@ -368,6 +368,20 @@ final class RecordsTest extends WP_UnitTestCase {
 		$this->assertSame( [], $this->ledger->paths_for( $this->ids['team'] ) );
 	}
 
+	public function test_a_refusal_says_whether_what_was_entered_is_at_fault(): void {
+		$this->ledger->record( $this->ids['about'], 'old-about' );
+		$record = $this->records->find( Records::id( $this->ids['about'], 'page', 'old-about' ) );
+
+		$this->assertSame( [ 'invalid' => true ], $this->records->save( $record, 'ftp://example.org/', 0 )->get_error_data() );
+		$this->assertSame( [ 'invalid' => true ], $this->records->save( $record, '/old-about/', 0 )->get_error_data() );
+
+		add_filter( 'hierarchy_guard_should_record', '__return_false' );
+		$result = $this->records->save( $record, get_permalink( $this->ids['team'] ), 0 );
+		remove_filter( 'hierarchy_guard_should_record', '__return_false' );
+		$this->assertSame( 'hierarchy_guard_not_saved', $result->get_error_code() );
+		$this->assertSame( [ 'invalid' => false ], $result->get_error_data(), 'A save that fails to store is no fault in what was typed.' );
+	}
+
 	public function test_saving_a_page_of_the_same_type_moves_the_record_onto_it(): void {
 		$this->ledger->record( $this->ids['about'], 'old-about' );
 		$this->ledger->set_target( 'page', 'old-about', $this->ids['about'], '', 302 );

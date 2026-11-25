@@ -61,6 +61,18 @@ final class Records {
 	];
 
 	/**
+	 * Why a save was refused, as the WP_Error's code. Its data says whether
+	 * what was entered is at fault: ['invalid' => bool].
+	 */
+	public const ERROR_NO_URL      = 'hierarchy_guard_no_url';
+	public const ERROR_NOT_HTTP    = 'hierarchy_guard_not_http';
+	public const ERROR_OWN_URL     = 'hierarchy_guard_own_url';
+	public const ERROR_REDIRECTED  = 'hierarchy_guard_redirected';
+	public const ERROR_SAME_PATH   = 'hierarchy_guard_same_path';
+	public const ERROR_UNPUBLISHED = 'hierarchy_guard_unpublished';
+	public const ERROR_NOT_SAVED   = 'hierarchy_guard_not_saved';
+
+	/**
 	 * Ledger.
 	 *
 	 * @var Ledger
@@ -436,7 +448,7 @@ final class Records {
 			return true;
 		}
 		if ( '' === $url ) {
-			return new WP_Error( 'hierarchy_guard_no_url', __( 'Enter the URL or path to redirect to.', 'hierarchy-guard' ) );
+			return self::refused( self::ERROR_NO_URL, __( 'Enter the URL or path to redirect to.', 'hierarchy-guard' ) );
 		}
 		$clean = Overrides::url( $url );
 
@@ -448,7 +460,7 @@ final class Records {
 			return true;
 		}
 		if ( '' === $clean ) {
-			return new WP_Error( 'hierarchy_guard_not_http', __( 'Enter a URL that starts with http:// or https://, or a path on this site that starts with /.', 'hierarchy-guard' ) );
+			return self::refused( self::ERROR_NOT_HTTP, __( 'Enter a URL that starts with http:// or https://, or a path on this site that starts with /.', 'hierarchy-guard' ) );
 		}
 
 		// phpcs:ignore WordPressVIPMinimum.Functions.RestrictedFunctions.url_to_postid_url_to_postid -- Once per save on an admin screen, never on the front end.
@@ -457,11 +469,11 @@ final class Records {
 		if ( ! $page instanceof WP_Post || $page->post_type !== $type ) {
 			// The server refuses a redirect to the URL being requested, as a loop.
 			if ( self::loops( $type, $path, $clean ) ) {
-				return new WP_Error( 'hierarchy_guard_own_url', __( 'That URL is the old URL itself.', 'hierarchy-guard' ) );
+				return self::refused( self::ERROR_OWN_URL, __( 'That URL is the old URL itself.', 'hierarchy-guard' ) );
 			}
 			// Nor to another old URL this plugin redirects: the server never sends that, as redirects that send each other round would loop.
 			if ( Server::is_here( $clean ) && Server::redirected( new Resolver( $this->ledger ), $clean ) ) {
-				return new WP_Error( 'hierarchy_guard_redirected', __( 'That URL is another old URL this plugin recorded.', 'hierarchy-guard' ) );
+				return self::refused( self::ERROR_REDIRECTED, __( 'That URL is another old URL this plugin recorded.', 'hierarchy-guard' ) );
 			}
 			// Another type's page, or any other URL: the record stays where it is.
 			$this->ledger->set_target( $type, $path, $record['holder'], $clean, $code );
@@ -473,20 +485,32 @@ final class Records {
 		}
 		if ( Paths::uri( $page ) === $path ) {
 			/* translators: %s: the old URL, such as /about/team/. */
-			return new WP_Error( 'hierarchy_guard_same_path', sprintf( __( 'That page is at %s, so it needs no redirect.', 'hierarchy-guard' ), $record['old'] ) );
+			return self::refused( self::ERROR_SAME_PATH, sprintf( __( 'That page is at %s, so it needs no redirect.', 'hierarchy-guard' ), $record['old'] ) );
 		}
 		// url_to_postid() reads ?page_id= whatever the page's status: the record would move where nothing is served from, a page in the Trash taking another holder's redirect with it.
 		if ( ! self::reachable( $page, '' ) ) {
-			return new WP_Error( 'hierarchy_guard_unpublished', __( 'That page isn’t published.', 'hierarchy-guard' ) );
+			return self::refused( self::ERROR_UNPUBLISHED, __( 'That page isn’t published.', 'hierarchy-guard' ) );
 		}
 
 		$this->ledger->record( (int) $page->ID, $path );
 		if ( ! $this->ledger->holds( (int) $page->ID, $path ) ) {
-			return new WP_Error( 'hierarchy_guard_not_saved', __( 'The redirect could not be saved.', 'hierarchy-guard' ) );
+			return self::refused( self::ERROR_NOT_SAVED, __( 'The redirect could not be saved.', 'hierarchy-guard' ), false );
 		}
 		$this->delete( $record );
 		$this->ledger->set_target( $type, $path, (int) $page->ID, '', $code );
 		return true;
+	}
+
+	/**
+	 * A refused save: why, and whether what was entered is at fault.
+	 *
+	 * @param string $code    One of the ERROR_ constants.
+	 * @param string $message Why, for the screen.
+	 * @param bool   $invalid Whether what was entered is at fault; a save that fails to store isn't.
+	 * @return WP_Error
+	 */
+	private static function refused( string $code, string $message, bool $invalid = true ): WP_Error {
+		return new WP_Error( $code, $message, [ 'invalid' => $invalid ] );
 	}
 
 	/**

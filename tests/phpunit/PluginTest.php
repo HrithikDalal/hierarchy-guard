@@ -9,6 +9,7 @@ declare( strict_types=1 );
 
 namespace HierarchyGuard\Tests;
 
+use HierarchyGuard\Admin\Redirect_Edit;
 use HierarchyGuard\Admin\Settings_Page;
 use HierarchyGuard\Admin\Tree_View;
 use HierarchyGuard\Batch\Queue;
@@ -291,6 +292,9 @@ final class PluginTest extends WP_UnitTestCase {
 				"Assets::enqueue_admin 'classic'"          => 1,
 				"Assets::enqueue_admin 'redirects'"        => 1,
 				"Assets::enqueue_editor 'editor'"          => 1,
+				// Core's screen base edit, the Pages list.
+				"Assets::enqueue_list_table 'edit'"        => 1,
+				// The script bundle named tree.
 				"Assets::enqueue_list_table 'tree'"        => 1,
 				// A ledger fact's trashed holders, an array key.
 				"Batch_Resolver::holders 'trashed'"        => 1,
@@ -323,6 +327,8 @@ final class PluginTest extends WP_UnitTestCase {
 				// Core's trashed message.
 				"Notices::append 'trashed'"                => 1,
 				"Notices::core_slot 'trashed'"             => 1,
+				// Core's screen base edit, the Pages list.
+				"Notices::render 'edit'"                   => 1,
 				"Operations::restore_moved 'trash'"        => 1,
 				"Operations::restore_trashed 'trash'"      => 2,
 				"Operations::step_reparent 'trash'"        => 1,
@@ -346,8 +352,6 @@ final class PluginTest extends WP_UnitTestCase {
 				"Providers::all 'active'"                  => 7,
 				"Records::page_reason 'trash'"             => 1,
 				"Records::reachable 'trash'"               => 1,
-				// The Redirects tab's own Save action.
-				"Redirect_Edit::handle 'save'"             => 1,
 				"Request::core_ids 'trash'"                => 1,
 				// The route kinds none and other.
 				"Rules::is_404 'none'"                     => 1,
@@ -389,6 +393,8 @@ final class PluginTest extends WP_UnitTestCase {
 			[ Tree_View::class, 'MODE_', false ],
 			[ Settings_Page::class, 'TAB_', false ],
 			[ Recent_Records::class, 'STATE_', false ],
+			[ Records::class, 'ERROR_', false ],
+			[ Redirect_Edit::class, 'ACTION_', false ],
 		];
 	}
 

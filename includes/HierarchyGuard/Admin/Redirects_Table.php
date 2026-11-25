@@ -166,7 +166,7 @@ final class Redirects_Table extends WP_List_Table {
 	 * @return array<string,string>
 	 */
 	protected function get_bulk_actions(): array {
-		return [ 'delete' => __( 'Delete', 'hierarchy-guard' ) ];
+		return [ Redirect_Edit::ACTION_DELETE => __( 'Delete', 'hierarchy-guard' ) ];
 	}
 
 	/**
@@ -396,14 +396,14 @@ final class Redirects_Table extends WP_List_Table {
 		$delete = sprintf( __( 'Delete the redirect from %s', 'hierarchy-guard' ), $old );
 		return $this->row_actions(
 			[
-				'edit'   => sprintf(
+				Redirect_Edit::ACTION_EDIT   => sprintf(
 					'<a href="%1$s" aria-label="%2$s">%3$s</a>',
 					esc_url( Redirect_Edit::edit_url( $id, $this->list ) ),
 					/* translators: %s: an old URL, such as /about/team/. */
 					esc_attr( sprintf( __( 'Edit the redirect from %s', 'hierarchy-guard' ), $old ) ),
 					esc_html__( 'Edit', 'hierarchy-guard' )
 				),
-				'delete' => sprintf(
+				Redirect_Edit::ACTION_DELETE => sprintf(
 					'<a href="%1$s" class="submitdelete" aria-label="%2$s" data-hierarchy-guard-confirm="%3$s">%4$s</a>',
 					esc_url( Redirect_Edit::delete_url( $id, $this->list ) ),
 					esc_attr( $delete ),
