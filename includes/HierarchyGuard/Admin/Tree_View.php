@@ -254,29 +254,48 @@ final class Tree_View {
 			return $posts;
 		}
 		if ( [] === $posts && (int) $query->get( 'paged' ) > 1 ) {
-			// Past the last page core finds nothing and counts every page of the type instead; one row of the view's own query gives its count.
-			$count                = new WP_Query(
-				array_merge(
-					$query->query_vars,
-					[
-						'paged'                  => 1,
-						'posts_per_page'         => 1,
-						'fields'                 => 'ids',
-						'no_found_rows'          => false,
-						'update_post_meta_cache' => false,
-						'update_post_term_cache' => false,
-					]
-				)
-			);
-			$per_page             = (int) $query->get( 'posts_per_page' );
-			$query->found_posts   = (int) $count->found_posts;
-			$query->max_num_pages = $per_page > 0 ? (int) ceil( $query->found_posts / $per_page ) : 1;
+			self::count_past_the_last_page( $query );
 			return $posts;
 		}
-		if ( self::MODE_TREE !== $mode ) {
-			return $posts;
-		}
+		return self::MODE_TREE === $mode ? $this->place_top_level( $posts, $query, $type ) : $posts;
+	}
 
+	/**
+	 * Past the last page core finds nothing and counts every page of the
+	 * type instead; one row of the view's own query gives its count, so core
+	 * sends the user to its last page.
+	 *
+	 * @param WP_Query $query The list's query.
+	 */
+	private static function count_past_the_last_page( WP_Query $query ): void {
+		$count                = new WP_Query(
+			array_merge(
+				$query->query_vars,
+				[
+					'paged'                  => 1,
+					'posts_per_page'         => 1,
+					'fields'                 => 'ids',
+					'no_found_rows'          => false,
+					'update_post_meta_cache' => false,
+					'update_post_term_cache' => false,
+				]
+			)
+		);
+		$per_page             = (int) $query->get( 'posts_per_page' );
+		$query->found_posts   = (int) $count->found_posts;
+		$query->max_num_pages = $per_page > 0 ? (int) ceil( $query->found_posts / $per_page ) : 1;
+	}
+
+	/**
+	 * Notes each top-level row's place, and puts the opened page's rows after
+	 * their parent.
+	 *
+	 * @param array<int,mixed> $posts Core's top-level rows.
+	 * @param WP_Query         $query The list's query.
+	 * @param string           $type  Post type name.
+	 * @return array<int,mixed> The rows core prints.
+	 */
+	private function place_top_level( array $posts, WP_Query $query, string $type ): array {
 		$start      = ( max( 1, (int) $query->get( 'paged' ) ) - 1 ) * List_Table::per_page( $type );
 		$total      = (int) $query->found_posts;
 		$chain      = $this->chain( self::opened(), $type );

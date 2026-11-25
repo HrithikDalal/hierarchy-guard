@@ -270,10 +270,20 @@ final class Notices {
 			$this->render_save( $screen );
 			return;
 		}
-		if ( 'edit' !== $screen->base ) {
-			return;
+		if ( 'edit' === $screen->base ) {
+			$this->render_list( (string) $screen->post_type );
 		}
+	}
 
+	/**
+	 * The list screen's notices: the URLs notice of this load's trash or
+	 * restore, which already says what is still running and what to do;
+	 * otherwise a save's URLs notice; otherwise background progress and the
+	 * redirects nudge.
+	 *
+	 * @param string $post_type The list's post type.
+	 */
+	private function render_list( string $post_type ): void {
 		if ( null !== $this->shown ) {
 			$notice = $this->urls_notice( $this->shown );
 			if ( null !== $notice ) {
@@ -281,14 +291,12 @@ final class Notices {
 				do_action( List_Table::SCRIPT ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.DynamicHooknameFound -- The plugin's own hook, by its constant: hierarchy_guard_list_script.
 				self::print_urls( $notice );
 			}
-			// The trash notice on this load already says what is still running and what to do.
 			return;
 		}
-		if ( $this->render_list_save( (string) $screen->post_type ) ) {
+		if ( $this->render_list_save( $post_type ) ) {
 			return;
 		}
-
-		foreach ( $this->progress_sentences( (string) $screen->post_type ) as $sentence ) {
+		foreach ( $this->progress_sentences( $post_type ) as $sentence ) {
 			wp_admin_notice(
 				esc_html( $sentence ),
 				[
@@ -297,24 +305,30 @@ final class Notices {
 				]
 			);
 		}
-
 		if ( $this->wants_nudge() ) {
-			/** This action is documented in includes/HierarchyGuard/Admin/List_Table.php */
-			do_action( List_Table::SCRIPT ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.DynamicHooknameFound -- The plugin's own hook, by its constant: hierarchy_guard_list_script.
-			wp_admin_notice(
-				sprintf(
-					'%1$s <a href="%2$s">%3$s</a>',
-					esc_html__( 'Hierarchy Guard has recorded old page URLs, but nothing on this site redirects them yet.', 'hierarchy-guard' ),
-					esc_url( Settings_Page::redirects_url() ),
-					esc_html__( 'Set up redirects', 'hierarchy-guard' )
-				),
-				[
-					'type'               => 'info',
-					'dismissible'        => true,
-					'additional_classes' => [ Contract::CLASS_NUDGE ],
-				]
-			);
+			$this->render_nudge();
 		}
+	}
+
+	/**
+	 * The one-time nudge: old URLs are recorded, but nothing redirects them.
+	 */
+	private function render_nudge(): void {
+		/** This action is documented in includes/HierarchyGuard/Admin/List_Table.php */
+		do_action( List_Table::SCRIPT ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.DynamicHooknameFound -- The plugin's own hook, by its constant: hierarchy_guard_list_script.
+		wp_admin_notice(
+			sprintf(
+				'%1$s <a href="%2$s">%3$s</a>',
+				esc_html__( 'Hierarchy Guard has recorded old page URLs, but nothing on this site redirects them yet.', 'hierarchy-guard' ),
+				esc_url( Settings_Page::redirects_url() ),
+				esc_html__( 'Set up redirects', 'hierarchy-guard' )
+			),
+			[
+				'type'               => 'info',
+				'dismissible'        => true,
+				'additional_classes' => [ Contract::CLASS_NUDGE ],
+			]
+		);
 	}
 
 	/**
