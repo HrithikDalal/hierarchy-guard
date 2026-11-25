@@ -265,6 +265,9 @@ final class PluginTest extends WP_UnitTestCase {
 				"Change_Listener::on_post_updated 'trash'" => 2,
 				"Change_Listener::on_status_changed 'trash'" => 2,
 				"Change_Listener::record_on_children 'trash'" => 1,
+				// The count keys moved and trashed.
+				"Change_Log 'moved'"                       => 1,
+				"Change_Log 'trashed'"                     => 1,
 				"Hierarchy_Controller::trash_preview 'trash'" => 1,
 				"Ledger::answer 'trash'"                   => 1,
 				"Ledger::newest_in_trash 'trash'"          => 1,
@@ -273,6 +276,9 @@ final class PluginTest extends WP_UnitTestCase {
 				"List_Table::trail 'trash'"                => 1,
 				// The editor model's trash_policy field, which Overview writes and the box reads.
 				"Meta_Box::trash_sentence 'trash_policy'"  => 1,
+				// Core's trashed message.
+				"Notices::append 'trashed'"                => 1,
+				"Notices::core_slot 'trashed'"             => 1,
 				"Operations::restore_moved 'trash'"        => 1,
 				"Operations::restore_trashed 'trash'"      => 2,
 				"Operations::step_reparent 'trash'"        => 1,
@@ -293,10 +299,7 @@ final class PluginTest extends WP_UnitTestCase {
 				"Rules::rewrite_once 'trash'"              => 1,
 				"Subtree 'trash'"                          => 1,
 				"Trash_Choice::chosen 'trash'"             => 2,
-				"Trash_Handler::dispatch 'cleanup'"        => 2,
-				"Trash_Handler::on_deleted 'cleanup'"      => 1,
 				"Trash_Handler::on_transition 'trash'"     => 2,
-				"Trash_Handler::summarize 'cleanup'"       => 1,
 				"Tree_View::chain 'trash'"                 => 1,
 			],
 			self::set_literals_outside_their_owners(),
@@ -316,6 +319,7 @@ final class PluginTest extends WP_UnitTestCase {
 			[ Settings::class, 'KEY_', true ],
 			[ Settings::class, 'POLICY_', false ],
 			[ Operations::class, 'TYPE_', false ],
+			[ Operations::class, 'PHASE_', false ],
 			[ Change_Log::class, 'ACTION_', false ],
 			[ Change_Log::class, 'ORIGIN_', false ],
 		];

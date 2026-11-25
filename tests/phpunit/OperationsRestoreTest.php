@@ -14,6 +14,7 @@ use HierarchyGuard\Post_Types;
 use HierarchyGuard\Redirects\Resolver;
 use HierarchyGuard\Root_List;
 use HierarchyGuard\Settings;
+use HierarchyGuard\Trash\Change_Log;
 use HierarchyGuard\Trash\Guard;
 use HierarchyGuard\Trash\Markers;
 use HierarchyGuard\Trash\Mover;
@@ -282,6 +283,35 @@ final class OperationsRestoreTest extends WP_UnitTestCase {
 
 		$this->assertFalse( $job['finished'] );
 		$this->assertSame( 2, $job['counts']['restored'] );
+	}
+
+	public function test_a_restore_in_a_phase_it_does_not_know_fails_loudly_rather_than_restoring_the_trashed(): void {
+		$this->trash_out();
+		$this->untrash_raw( $this->ids['about'] );
+		$job          = Operations::new_job( Operations::TYPE_RESTORE, $this->ids['about'], 'page', 0 );
+		$job['phase'] = 'moving';
+
+		$this->expectException( \UnhandledMatchError::class );
+		$this->operations->step( $job, 200, 25 );
+	}
+
+	public function test_a_job_of_a_type_it_does_not_know_fails_loudly_rather_than_finishing(): void {
+		$job         = Operations::new_job( Operations::TYPE_REPARENT, $this->ids['about'], 'page', 0 );
+		$job['type'] = 'trash_childrn';
+
+		$this->expectException( \UnhandledMatchError::class );
+		$this->operations->step( $job, 200, 25 );
+	}
+
+	public function test_each_policy_has_its_job_and_each_job_its_change(): void {
+		$this->assertSame( Operations::TYPE_REPARENT, Operations::type_for_policy( Settings::POLICY_REPARENT ) );
+		$this->assertSame( Operations::TYPE_TRASH, Operations::type_for_policy( Settings::POLICY_TRASH_CHILDREN ) );
+		$this->assertNull( Operations::type_for_policy( Settings::POLICY_KEEP ), 'Leaving subpages where they are needs no job.' );
+		$this->assertSame( Change_Log::ACTION_TRASH, Operations::action_for( Operations::TYPE_REPARENT ) );
+		$this->assertSame( Change_Log::ACTION_TRASH, Operations::action_for( Operations::TYPE_TRASH ) );
+		$this->assertSame( Change_Log::ACTION_RESTORE, Operations::action_for( Operations::TYPE_RESTORE ) );
+		$this->assertNull( Operations::action_for( Operations::TYPE_CLEANUP ), 'A cleanup after a page deleted for good records no change.' );
+		$this->assertSame( [ 'reparent', 'trash_children', 'restore', 'cleanup', 'moved', 'trashed' ], [ Operations::TYPE_REPARENT, Operations::TYPE_TRASH, Operations::TYPE_RESTORE, Operations::TYPE_CLEANUP, Operations::PHASE_MOVED, Operations::PHASE_TRASHED ], 'The stored types and phases.' );
 	}
 
 	public function test_cleanup_deletes_the_moved_rows_of_a_deleted_root(): void {

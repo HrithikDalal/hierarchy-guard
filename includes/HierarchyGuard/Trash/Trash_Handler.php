@@ -205,16 +205,17 @@ final class Trash_Handler {
 		$snapshot = $this->snapshots[ $id ];
 		unset( $this->snapshots[ $id ] );
 
-		$type = (string) $snapshot['post_type'];
-		$user = get_current_user_id();
-		$cap  = Subtree::count_cap();
+		$post_type = (string) $snapshot['post_type'];
+		$user      = get_current_user_id();
+		$cap       = Subtree::count_cap();
+		$type      = Operations::type_for_policy( (string) $snapshot['policy'] );
 
-		if ( Settings::POLICY_KEEP === $snapshot['policy'] ) {
-			$kept = Subtree::count_live_children( $id, $type, $cap );
+		if ( null === $type ) {
+			$kept = Subtree::count_live_children( $id, $post_type, $cap );
 			$this->log->record(
 				$user,
 				Change_Log::ACTION_TRASH,
-				$type,
+				$post_type,
 				[
 					'root'   => $id,
 					'to'     => (int) $snapshot['to'],
@@ -227,11 +228,10 @@ final class Trash_Handler {
 			return;
 		}
 
-		$reparent = Settings::POLICY_REPARENT === $snapshot['policy'];
-		$job      = Operations::new_job(
-			$reparent ? Operations::TYPE_REPARENT : Operations::TYPE_TRASH,
-			$id,
+		$job = Operations::new_job(
 			$type,
+			$id,
+			$post_type,
 			$user,
 			[
 				'to'       => (int) $snapshot['to'],
@@ -239,11 +239,11 @@ final class Trash_Handler {
 				'fallback' => (bool) $snapshot['fallback'],
 				'paths'    => $snapshot['paths'],
 				'urls'     => $snapshot['urls'],
-				'total'    => $reparent ? Subtree::count_live_children( $id, $type, $cap ) : (int) $snapshot['urls']['count'],
+				'total'    => Operations::TYPE_REPARENT === $type ? Subtree::count_live_children( $id, $post_type, $cap ) : (int) $snapshot['urls']['count'],
 			]
 		);
 
-		$this->dispatch( Change_Log::ACTION_TRASH, $job );
+		$this->dispatch( $job );
 	}
 
 	/**
@@ -307,7 +307,7 @@ final class Trash_Handler {
 			return;
 		}
 		if ( [] !== Markers::rows( Markers::moved_key( $id ), 1 ) ) {
-			$this->dispatch( 'cleanup', Operations::new_job( Operations::TYPE_CLEANUP, $id, (string) $post->post_type, 0 ) );
+			$this->dispatch( Operations::new_job( Operations::TYPE_CLEANUP, $id, (string) $post->post_type, 0 ) );
 			return;
 		}
 		if ( null === $this->queue->load( $id ) && null === $this->queue->offered( $id ) ) {
@@ -324,34 +324,22 @@ final class Trash_Handler {
 	}
 
 	/**
-	 * WP-CLI lines about a trash or restore.
+	 * WP-CLI lines about a trash or restore; none for a cleanup.
 	 *
-	 * @param string              $action trash or restore.
 	 * @param array<string,mixed> $job    Job after its inline step.
 	 * @param bool                $queued Whether work is left for the queue.
 	 * @return string[]
 	 */
-	public static function cli_lines( string $action, array $job, bool $queued ): array {
-		$root   = (int) $job['root'];
+	public static function cli_lines( array $job, bool $queued ): array {
 		$counts = (array) $job['counts'];
-		$lines  = [];
-
-		if ( Change_Log::ACTION_TRASH === $action ) {
-			if ( (int) $counts['moved'] > 0 ) {
-				$lines[] = (int) $job['to'] > 0
-					? sprintf( 'Moved %s of page %d up under page %d.', CLI_Command::subpages( (int) $counts['moved'] ), $root, (int) $job['to'] )
-					: sprintf( 'Moved %s of page %d to the top level.', CLI_Command::subpages( (int) $counts['moved'] ), $root );
-			}
-			if ( (int) $counts['trashed'] > 0 ) {
-				$lines[] = sprintf( 'Trashed %s of page %d with it.', CLI_Command::subpages( (int) $counts['trashed'] ), $root );
-			}
-		} elseif ( Change_Log::ACTION_RESTORE === $action ) {
-			if ( (int) $counts['moved'] > 0 ) {
-				$lines[] = sprintf( 'Moved %s back under page %d.', CLI_Command::subpages( (int) $counts['moved'] ), $root );
-			}
-			if ( (int) $counts['restored'] > 0 ) {
-				$lines[] = sprintf( 'Restored %s of page %d from the trash.', CLI_Command::subpages( (int) $counts['restored'] ), $root );
-			}
+		$lines  = match ( Operations::action_for( (string) $job['type'] ) ) {
+			Change_Log::ACTION_TRASH   => self::trash_lines( $job ),
+			Change_Log::ACTION_RESTORE => self::restore_lines( $job ),
+			// A cleanup after a page deleted for good says nothing.
+			null                       => null,
+		};
+		if ( null === $lines ) {
+			return [];
 		}
 		if ( (int) $counts['denied'] > 0 ) {
 			$lines[] = sprintf( 'Skipped %s the user cannot change.', CLI_Command::subpages( (int) $counts['denied'] ) );
@@ -369,6 +357,46 @@ final class Trash_Handler {
 	}
 
 	/**
+	 * WP-CLI lines about the subpages a trash moved up or trashed.
+	 *
+	 * @param array<string,mixed> $job Job after its inline step.
+	 * @return string[]
+	 */
+	private static function trash_lines( array $job ): array {
+		$root   = (int) $job['root'];
+		$counts = (array) $job['counts'];
+		$lines  = [];
+		if ( (int) $counts['moved'] > 0 ) {
+			$lines[] = (int) $job['to'] > 0
+				? sprintf( 'Moved %s of page %d up under page %d.', CLI_Command::subpages( (int) $counts['moved'] ), $root, (int) $job['to'] )
+				: sprintf( 'Moved %s of page %d to the top level.', CLI_Command::subpages( (int) $counts['moved'] ), $root );
+		}
+		if ( (int) $counts['trashed'] > 0 ) {
+			$lines[] = sprintf( 'Trashed %s of page %d with it.', CLI_Command::subpages( (int) $counts['trashed'] ), $root );
+		}
+		return $lines;
+	}
+
+	/**
+	 * WP-CLI lines about the subpages a restore moved back or restored.
+	 *
+	 * @param array<string,mixed> $job Job after its inline step.
+	 * @return string[]
+	 */
+	private static function restore_lines( array $job ): array {
+		$root   = (int) $job['root'];
+		$counts = (array) $job['counts'];
+		$lines  = [];
+		if ( (int) $counts['moved'] > 0 ) {
+			$lines[] = sprintf( 'Moved %s back under page %d.', CLI_Command::subpages( (int) $counts['moved'] ), $root );
+		}
+		if ( (int) $counts['restored'] > 0 ) {
+			$lines[] = sprintf( 'Restored %s of page %d from the trash.', CLI_Command::subpages( (int) $counts['restored'] ), $root );
+		}
+		return $lines;
+	}
+
+	/**
 	 * Starts the restore of a page that left the trash, if the trash flow changed anything under it.
 	 *
 	 * @param int    $root_id Restored page.
@@ -380,7 +408,7 @@ final class Trash_Handler {
 		if ( 0 === $size ) {
 			return;
 		}
-		$this->dispatch( Change_Log::ACTION_RESTORE, Operations::new_job( Operations::TYPE_RESTORE, $root_id, $type, get_current_user_id(), [ 'total' => $size ] ), $inline );
+		$this->dispatch( Operations::new_job( Operations::TYPE_RESTORE, $root_id, $type, get_current_user_id(), [ 'total' => $size ] ), $inline );
 	}
 
 	/**
@@ -390,18 +418,17 @@ final class Trash_Handler {
 	 * update the job before this request ends: it writes the job's own record,
 	 * not the change this request writes once at its end (Change_Log).
 	 *
-	 * @param string              $action trash, restore or cleanup.
 	 * @param array<string,mixed> $job    Job.
 	 * @param bool                $inline Whether to do any work in this request.
 	 */
-	private function dispatch( string $action, array $job, bool $inline = true ): void {
+	private function dispatch( array $job, bool $inline = true ): void {
 		$root  = (int) $job['root'];
 		$token = $this->queue->lock( $root );
 		if ( 0 === $token ) {
-			$job['change'] = $this->summarize( $action, $job, true );
+			$job['change'] = $this->summarize( $job, true );
 			$this->queue->offer( $job );
 			$this->queue->schedule();
-			$this->cli( 'cleanup' === $action ? [] : self::cli_lines( $action, $job, true ) );
+			$this->cli( self::cli_lines( $job, true ) );
 			return;
 		}
 
@@ -420,7 +447,7 @@ final class Trash_Handler {
 			}
 
 			$running       = empty( $job['finished'] );
-			$job['change'] = $this->summarize( $action, $job, $running );
+			$job['change'] = $this->summarize( $job, $running );
 			if ( $running ) {
 				$this->queue->save( $job );
 			} else {
@@ -434,7 +461,7 @@ final class Trash_Handler {
 		if ( $running || null !== $this->queue->offered( $root ) ) {
 			$this->queue->schedule();
 		}
-		$this->cli( 'cleanup' === $action ? [] : self::cli_lines( $action, $job, $running ) );
+		$this->cli( self::cli_lines( $job, $running ) );
 	}
 
 	/**
@@ -453,15 +480,16 @@ final class Trash_Handler {
 	}
 
 	/**
-	 * Records the job's root in the user's change summary.
+	 * Records the job's root in the user's change summary. A cleanup after a
+	 * page deleted for good is no change.
 	 *
-	 * @param string              $action  trash, restore or cleanup.
 	 * @param array<string,mixed> $job     Job.
 	 * @param bool                $running Whether work is left for the queue.
 	 * @return string Change ID, or an empty string when nothing was recorded.
 	 */
-	private function summarize( string $action, array $job, bool $running ): string {
-		if ( 'cleanup' === $action ) {
+	private function summarize( array $job, bool $running ): string {
+		$action = Operations::action_for( (string) $job['type'] );
+		if ( null === $action ) {
 			return '';
 		}
 		return $this->log->record(
