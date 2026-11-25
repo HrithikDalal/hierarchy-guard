@@ -93,30 +93,52 @@ final class SettingsTest extends WP_UnitTestCase {
 	}
 
 	/**
-	 * @dataProvider stored_serve_redirects_values
+	 * Stored values as a write that bypassed the save could leave them: SQL,
+	 * an import, a write while the plugin was inactive, or a filter on the
+	 * option. Each is read only in the shape a save writes; anything else is
+	 * read as the default. Pages and a second type are registered.
 	 *
-	 * @param mixed $stored   Raw stored value, as a filter on the option could hand it over.
-	 * @param bool  $expected Whether serving is on.
+	 * @return array<string,array{0:string,1:mixed,2:array{0:string[]|null,1:string,2:bool}}> The key, its stored value, what post_types(), saved_trash_policy() and serve_redirects() read.
 	 */
-	public function test_serve_redirects_reads_the_stored_bool_as_it_is( $stored, bool $expected ): void {
-		$raw = static fn(): array => [ 'serve_redirects' => $stored ];
-		add_filter( 'pre_option_' . Settings::OPTION, $raw );
-		$this->assertSame( $expected, Settings::serve_redirects() );
-		remove_filter( 'pre_option_' . Settings::OPTION, $raw );
+	public static function stored_shapes(): array {
+		$defaults = [ null, 'reparent', false ];
+		return [
+			'serving: true'            => [ 'serve_redirects', true, [ null, 'reparent', true ] ],
+			'serving: false'           => [ 'serve_redirects', false, $defaults ],
+			'serving: the string 1'    => [ 'serve_redirects', '1', $defaults ],
+			'serving: the number 1'    => [ 'serve_redirects', 1, $defaults ],
+			'serving: the string true' => [ 'serve_redirects', 'true', $defaults ],
+			'policy: a known one'      => [ 'trash_policy', 'keep', [ null, 'keep', false ] ],
+			'policy: the number 5'     => [ 'trash_policy', 5, $defaults ],
+			'policy: null'             => [ 'trash_policy', null, $defaults ],
+			'policy: unknown'          => [ 'trash_policy', 'delete', $defaults ],
+			'policy: a list'           => [ 'trash_policy', [ 'keep' ], $defaults ],
+			'types: a list of names'   => [ 'post_types', [ 'page' ], [ [ 'page' ], 'reparent', false ] ],
+			'types: none'              => [ 'post_types', [], [ [], 'reparent', false ] ],
+			'types: every one'         => [ 'post_types', null, $defaults ],
+			'types: a string'          => [ 'post_types', 'page', $defaults ],
+			'types: the number 5'      => [ 'post_types', 5, $defaults ],
+			'types: a number in it'    => [ 'post_types', [ 'page', 5 ], $defaults ],
+			'types: keyed by name'     => [ 'post_types', [ 'a' => 'page' ], $defaults ],
+		];
 	}
 
 	/**
-	 * A save stores only true or false, so only true is on.
+	 * @dataProvider stored_shapes
 	 *
-	 * @return array<string,array{0:mixed,1:bool}>
+	 * @param string                                        $key    The stored key.
+	 * @param mixed                                         $stored Its stored value.
+	 * @param array{0:string[]|null,1:string,2:bool}        $read   What the three accessors read.
 	 */
-	public static function stored_serve_redirects_values(): array {
-		return [
-			'boolean true'  => [ true, true ],
-			'boolean false' => [ false, false ],
-			'string 1'      => [ '1', false ],
-			'string true'   => [ 'true', false ],
-		];
+	public function test_a_stored_value_is_read_only_in_the_shape_a_save_writes( string $key, $stored, array $read ): void {
+		$this->register_docs();
+		$raw = static fn(): array => [ $key => $stored ];
+		add_filter( 'pre_option_' . Settings::OPTION, $raw );
+
+		$this->assertSame( $read, [ Settings::post_types(), Settings::saved_trash_policy(), Settings::serve_redirects() ], 'A TypeError fails the test too.' );
+		$this->assertFalse( Settings::overridden( Settings::KEY_TRASH_POLICY ), 'No code changes the policy.' );
+		$this->assertFalse( Settings::overridden( Settings::KEY_POST_TYPES ), 'No code changes the types.' );
+		remove_filter( 'pre_option_' . Settings::OPTION, $raw );
 	}
 
 	/**
@@ -282,9 +304,17 @@ final class SettingsTest extends WP_UnitTestCase {
 		$this->assertTrue( Settings::serve_redirects() );
 	}
 
-	public function test_sanitize_rejects_non_array_input(): void {
-		$clean = Settings::sanitize( 'garbage' );
-		$this->assertSame( Settings::POLICY_REPARENT, $clean['trash_policy'] );
+	public function test_a_save_it_cannot_read_at_all_keeps_every_stored_value(): void {
+		$this->register_docs();
+		$stored = [
+			'post_types'      => [ 'page' ],
+			'trash_policy'    => 'keep',
+			'serve_redirects' => true,
+		];
+		update_option( Settings::OPTION, $stored );
+
+		$this->assertSame( $stored, Settings::sanitize( 'garbage' ), 'Serving stays on, as the other two stay as stored.' );
+		$this->assertSame( $stored, Settings::sanitize( null ) );
 	}
 
 	/**

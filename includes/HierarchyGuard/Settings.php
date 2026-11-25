@@ -140,15 +140,18 @@ final class Settings {
 	/**
 	 * Sanitize callback for register_setting(): the one place a saved value
 	 * is read. A value it can't read keeps the one stored, or the default
-	 * when none is. An unticked box sends nothing, so a missing
-	 * serve_redirects is off.
+	 * when none is, and so does a key it isn't sent; input that isn't an
+	 * array keeps every stored value. An unticked box sends nothing, so a
+	 * missing serve_redirects is off.
 	 *
 	 * @param mixed $input Raw option value.
 	 * @return array{post_types:string[]|null,trash_policy:string,serve_redirects:bool}
 	 */
 	public static function sanitize( $input ): array {
-		$input  = is_array( $input ) ? $input : [];
 		$stored = self::stored();
+		if ( ! is_array( $input ) ) {
+			return $stored;
+		}
 		$types  = array_key_exists( self::KEY_POST_TYPES, $input ) ? self::read_post_types( $input[ self::KEY_POST_TYPES ] ) : false;
 		$policy = self::read_policy( $input[ self::KEY_TRASH_POLICY ] ?? null );
 		$serve  = $input[ self::KEY_SERVE_REDIRECTS ] ?? false;
@@ -204,13 +207,36 @@ final class Settings {
 	}
 
 	/**
-	 * The stored values merged over the defaults. A save writes every key, so
-	 * each holds what sanitize() gave it.
+	 * The stored values over the defaults. A save writes every key in its
+	 * own shape; a value in any other shape, as a write that bypassed the
+	 * save could leave, is read as the default.
 	 *
 	 * @return array{post_types:string[]|null,trash_policy:string,serve_redirects:bool}
 	 */
 	private static function stored(): array {
 		$stored = get_option( self::OPTION, [] );
-		return array_merge( self::defaults(), is_array( $stored ) ? $stored : [] );
+		$stored = is_array( $stored ) ? $stored : [];
+		$read   = self::defaults();
+		foreach ( array_keys( $read ) as $key ) {
+			if ( array_key_exists( $key, $stored ) && self::saved_shape( $key, $stored[ $key ] ) ) {
+				$read[ $key ] = $stored[ $key ];
+			}
+		}
+		return $read;
+	}
+
+	/**
+	 * Whether a stored value has the shape a save writes for its key.
+	 *
+	 * @param string $key   One of the KEY_ constants.
+	 * @param mixed  $value Stored value.
+	 * @return bool
+	 */
+	private static function saved_shape( string $key, $value ): bool {
+		return match ( $key ) {
+			self::KEY_POST_TYPES      => null === $value || ( is_array( $value ) && array_values( $value ) === $value && [] === array_filter( $value, static fn( $type ): bool => ! is_string( $type ) ) ),
+			self::KEY_TRASH_POLICY    => in_array( $value, self::POLICIES, true ),
+			self::KEY_SERVE_REDIRECTS => is_bool( $value ),
+		};
 	}
 }
