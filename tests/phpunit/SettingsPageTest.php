@@ -161,8 +161,7 @@ final class SettingsPageTest extends WP_UnitTestCase {
 		$this->assertStringContainsString( 'value="page"', $html );
 		$this->assertMatchesRegularExpression( '/value="page"[^>]*checked/', $html );
 		$this->assertStringNotContainsString( 'value="post"', $html );
-		$this->assertStringContainsString( 'Public hierarchical post types appear here automatically.', $html );
-		$this->assertStringNotContainsString( 'messages say', $html, 'Pages is the only type listed: nothing to explain.' );
+		$this->assertStringContainsString( '<p class="description">Public hierarchical post types appear here automatically. While every type is ticked, post types added later are included too.</p>', $html, 'Pages is the only type listed: nothing to explain about messages, and nothing overrides the choice.' );
 	}
 
 	public function test_with_another_type_listed_the_field_says_messages_speak_of_pages(): void {
@@ -178,7 +177,7 @@ final class SettingsPageTest extends WP_UnitTestCase {
 		$html = (string) ob_get_clean();
 		unregister_post_type( 'hg_docs' );
 
-		$this->assertStringContainsString( '<p class="description">Public hierarchical post types appear here automatically. Hierarchy Guard’s messages say “page” and “subpage” for every post type.</p>', $html );
+		$this->assertStringContainsString( '<p class="description">Public hierarchical post types appear here automatically. While every type is ticked, post types added later are included too. Hierarchy Guard’s messages say “page” and “subpage” for every post type.</p>', $html );
 	}
 
 	public function test_post_types_field_always_submits_the_key(): void {
@@ -211,6 +210,21 @@ final class SettingsPageTest extends WP_UnitTestCase {
 		unregister_post_type( 'hg_docs' );
 
 		$this->assertMatchesRegularExpression( '/value="hg_docs"[^>]*checked/', $html, 'With the all-types default stored, a filtered-out type still renders checked.' );
+		$this->assertStringContainsString( 'for every post type. Code on this site changes this setting.</p>', $html, 'And the field says the filter acts otherwise.' );
+	}
+
+	public function test_the_policy_field_says_when_code_changes_the_setting_and_still_shows_the_saved_choice(): void {
+		update_option( Settings::OPTION, [ 'trash_policy' => Settings::POLICY_REPARENT ] );
+		$filter = static fn(): string => Settings::POLICY_TRASH_CHILDREN;
+		add_filter( 'hierarchy_guard_default_trash_policy', $filter );
+
+		ob_start();
+		$this->page->render_trash_policy();
+		$html = (string) ob_get_clean();
+		remove_filter( 'hierarchy_guard_default_trash_policy', $filter );
+
+		$this->assertMatchesRegularExpression( '/value="reparent"\s+checked/', $html, 'The saved choice, so a save never stores the filter\'s answer.' );
+		$this->assertStringContainsString( 'With JavaScript on, the Pages list asks each time. Code on this site changes this setting.</p>', $html );
 	}
 
 	public function test_serve_redirects_field_names_the_detected_provider_or_says_none_found(): void {
@@ -254,6 +268,7 @@ final class SettingsPageTest extends WP_UnitTestCase {
 		$this->assertStringContainsString( 'Leave subpages where they are', $html );
 		$this->assertStringContainsString( 'Applies whenever there’s no chance to ask, for example in the editor, the REST API or WP-CLI. With JavaScript on, the Pages list asks each time.', $html );
 		$this->assertStringNotContainsString( 'The Trash is turned off', $html, 'This test site keeps its Trash.' );
+		$this->assertStringNotContainsString( 'Code on this site', $html, 'No filter changes it.' );
 	}
 
 	public function test_each_trash_policy_says_what_it_does_to_the_subpages(): void {
