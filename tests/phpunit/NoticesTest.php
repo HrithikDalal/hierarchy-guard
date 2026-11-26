@@ -255,12 +255,47 @@ final class NoticesTest extends WP_UnitTestCase {
 		$this->assertSame( $this->core_messages(), $this->notice->append( $this->core_messages(), [ 'trashed' => 1 ] ), 'Another post type.' );
 	}
 
-	public function test_a_bulk_restore_without_ids_matches_a_change_made_moments_ago(): void {
+	public function test_a_restore_notice_without_ids_matches_no_change(): void {
 		$this->change( 'restore', [ $this->about( [ 'counts' => [ 'moved' => 2 ] ] ) ] );
 
-		$messages = $this->notice->append( $this->core_messages(), [ 'untrashed' => 2 ] );
+		$this->assertSame( $this->core_messages(), $this->notice->append( $this->core_messages(), [ 'untrashed' => 2 ] ), 'However recent the change, nothing names its page.' );
+	}
 
+	public function test_a_bulk_restore_carries_the_ids_it_restored_back_to_the_list(): void {
+		global $wp_filter;
+		$registered = false;
+		foreach ( $wp_filter['load-edit.php']->callbacks[10] ?? [] as $callback ) {
+			if ( is_array( $callback['function'] ) && $callback['function'][0] instanceof Notices && 'carry_restored_ids' === $callback['function'][1] ) {
+				$registered = true;
+			}
+		}
+		$this->assertTrue( $registered, 'The plugin hooks it.' );
+		$this->trash_raw( $this->ids['about'] );
+		$this->trash_raw( $this->ids['history'] );
+		$this->start_core_bulk( 'untrash', [ $this->ids['about'], $this->ids['history'] ] );
+		$list = admin_url( 'edit.php?post_type=page&untrashed=2' );
+
+		$this->notice->carry_restored_ids();
+
+		$location = apply_filters( 'wp_redirect', $list, 302 ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Core's filter, run the way wp_redirect() runs it.
+		$this->assertSame( add_query_arg( 'ids', $this->ids['about'] . ',' . $this->ids['history'], $list ), $location );
+
+		$this->end_core_bulk();
+		Harness::new_request();
+		$this->change( 'restore', [ $this->about( [ 'counts' => [ 'moved' => 2 ] ] ) ] );
+		$_REQUEST['ids'] = (string) wp_parse_args( (string) wp_parse_url( $location, PHP_URL_QUERY ) )['ids'];
+		$messages        = $this->notice->append( $this->core_messages(), [ 'untrashed' => 2 ] );
 		$this->assertStringEndsWith( '2 subpages moved back under “About”.', $messages['page']['untrashed'] );
+	}
+
+	public function test_a_bulk_trash_s_redirect_is_left_as_core_builds_it(): void {
+		$this->start_core_bulk( 'trash', [ $this->ids['about'] ] );
+		$list = admin_url( 'edit.php?post_type=page&paged=2' );
+
+		$this->notice->carry_restored_ids();
+
+		$this->assertSame( $list, apply_filters( 'wp_redirect', $list, 302 ), 'Core adds a trash’s IDs itself.' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Core's filter, run the way wp_redirect() runs it.
+		$this->end_core_bulk();
 	}
 
 	public function test_a_save_change_leaves_core_s_trash_and_restore_notices_alone(): void {
