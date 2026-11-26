@@ -14,6 +14,14 @@
 	"REASON_TRASH": "trash",
 	"REASON_NONE": "none",
 	"TREE_PER_PAGE": 50,
+	"POLICY_REPARENT": "reparent",
+	"POLICY_TRASH_CHILDREN": "trash_children",
+	"POLICY_KEEP": "keep",
+	"POLICIES": [
+		"reparent",
+		"trash_children",
+		"keep"
+	],
 	"CLASS_CELL": "hierarchy-guard-cell",
 	"CLASS_TOGGLE": "hierarchy-guard-toggle",
 	"CLASS_MORE": "hierarchy-guard-more",
@@ -52,7 +60,7 @@
 	"CONFIG_SETUP_URL": "setupUrl",
 	"CONFIG_POLICY_URL": "policyUrl",
 	"CONFIG_POLICY": "policy",
-	"CONFIG_POLICIES": "policies",
+	"CONFIG_POLICY_COPY": "policyCopy",
 	"CONFIG_POST_TYPES": "postTypes",
 	"CONFIG_CAP": "cap",
 	"CONFIG_LOCALE": "locale",

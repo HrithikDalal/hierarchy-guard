@@ -446,35 +446,19 @@ final class Settings_Page {
 	 */
 	public function render_trash_policy(): void {
 		$current = Settings::saved_trash_policy();
-		$options = [
-			Settings::POLICY_REPARENT       => __( 'Move subpages up one level', 'hierarchy-guard' ),
-			Settings::POLICY_TRASH_CHILDREN => __( 'Trash subpages too', 'hierarchy-guard' ),
-			Settings::POLICY_KEEP           => __( 'Leave subpages where they are', 'hierarchy-guard' ),
-		];
-
-		// The trash dialog's own descriptions; under plain permalinks no URL changes, so none says one does.
-		$urls         = Paths::pretty();
-		$descriptions = [
-			/* translators: "Their" are the subpages of the page being trashed. */
-			Settings::POLICY_REPARENT       => $urls ? __( 'Their URLs change.', 'hierarchy-guard' ) : '',
-			/* translators: "Their parent" is the page being trashed; "them" are its subpages. */
-			Settings::POLICY_TRASH_CHILDREN => __( 'Restoring their parent restores them with their original status.', 'hierarchy-guard' ),
-			/* translators: "Their" and "them" are the subpages of the page being trashed. */
-			Settings::POLICY_KEEP           => $urls ? __( 'Their URLs will contain “__trashed” until you move them.', 'hierarchy-guard' ) : '',
-		];
 
 		echo '<fieldset id="' . esc_attr( self::ANCHOR_TRASH_POLICY ) . '"><legend class="screen-reader-text"><span>' . esc_html__( 'Trashing a page with subpages', 'hierarchy-guard' ) . '</span></legend>';
 		// Each description sits under its own label's text, with space after it, so it reads as that option's.
-		foreach ( $options as $value => $label ) {
-			$described = '' !== $descriptions[ $value ];
+		foreach ( Settings::policy_copy() as $value => $copy ) {
+			$described = '' !== $copy['description'];
 			printf(
 				'<div style="margin-bottom:12px"><label><input type="radio" name="%1$s" value="%2$s" %3$s%4$s> %5$s</label>%6$s</div>',
 				esc_attr( Settings::OPTION . '[' . Settings::KEY_TRASH_POLICY . ']' ),
 				esc_attr( $value ),
 				checked( $current, $value, false ),
 				$described ? ' aria-describedby="hierarchy-guard-policy-' . esc_attr( $value ) . '"' : '',
-				esc_html( $label ),
-				$described ? '<p class="description" id="hierarchy-guard-policy-' . esc_attr( $value ) . '" style="margin-top:0;margin-inline-start:24px">' . esc_html( $descriptions[ $value ] ) . '</p>' : '' // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Each part is escaped.
+				esc_html( $copy['label'] ),
+				$described ? '<p class="description" id="hierarchy-guard-policy-' . esc_attr( $value ) . '" style="margin-top:0;margin-inline-start:24px">' . esc_html( $copy['description'] ) . '</p>' : '' // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Each part is escaped.
 			);
 		}
 

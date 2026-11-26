@@ -9,7 +9,7 @@ const empty = {
 	provider: null,
 	setupUrl: '',
 	policyUrl: '',
-	policies: [],
+	policyCopy: {},
 	postTypes: [],
 	locale: '',
 	restNonce: '',

@@ -279,7 +279,7 @@ final class Assets {
 			Contract::CONFIG_SETUP_URL   => Notices::setup_url( $provider ),
 			Contract::CONFIG_POLICY_URL  => current_user_can( 'manage_options' ) ? Settings_Page::policy_url() : '',
 			Contract::CONFIG_POLICY      => Settings::trash_policy(),
-			Contract::CONFIG_POLICIES    => Settings::POLICIES,
+			Contract::CONFIG_POLICY_COPY => Settings::policy_copy(),
 			Contract::CONFIG_POST_TYPES  => Post_Types::supported(),
 			Contract::CONFIG_CAP         => Subtree::count_cap(),
 			Contract::CONFIG_LOCALE      => str_replace( '_', '-', get_user_locale() ),
