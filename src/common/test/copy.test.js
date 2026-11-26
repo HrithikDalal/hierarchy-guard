@@ -3,6 +3,7 @@
  */
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import config from '../config';
+import contract from '../contract.json';
 import {
 	bulkEditWarning,
 	bulkSentence,
@@ -15,7 +16,6 @@ import {
 	formatCount,
 	importNotes,
 	initialSentence,
-	optionNote,
 	keptUrl,
 	optionDescription,
 	optionLabel,
@@ -48,11 +48,37 @@ const team = {
 	denied_trash: false,
 };
 
+/**
+ * Each policy's label and description as the server prints them,
+ * Settings::policy_copy(), with pretty permalinks or plain ones.
+ *
+ * @param {boolean} urls Whether URLs change: pretty permalinks.
+ * @return {Object} Copy, by policy.
+ */
+const printedCopy = ( urls ) => ( {
+	reparent: {
+		label: 'Move subpages up one level',
+		description: urls ? 'Their URLs change.' : '',
+	},
+	trash_children: {
+		label: 'Trash subpages too',
+		description:
+			'Restoring their parent restores them with their original status.',
+	},
+	keep: {
+		label: 'Leave subpages where they are',
+		description: urls
+			? 'Their URLs will contain “__trashed” until you move them.'
+			: '',
+	},
+} );
+
 beforeAll( () => {
 	// Numbers print the same under any machine locale.
 	config.locale = 'en-US';
 	// The count cap, as the server prints it by default.
 	config.cap = 1000;
+	config.policyCopy = printedCopy( true );
 } );
 
 describe( 'counts', () => {
@@ -243,6 +269,66 @@ describe( 'the trash dialog', () => {
 		);
 	} );
 
+	it( 'has words for every policy the contract lists, in every sentence', () => {
+		expect( contract.POLICIES ).toEqual( [
+			'reparent',
+			'trash_children',
+			'keep',
+		] );
+		contract.POLICIES.forEach( ( policy ) => {
+			const words = [
+				optionLabel( policy, team ),
+				optionLabel( policy, null ),
+				optionDescription( policy, team, 1000 ),
+				optionDescription( policy, null, 1000 ),
+				initialSentence( 'Team', 2, false, policy, true ),
+				initialSentence( 'Team', 2, false, policy, false ),
+				trashSentence( team, policy, 1000, true ),
+				trashSentence( team, policy, 1000, false ),
+				bulkSentence(
+					{ pages: [ team ], total: team.descendants, more: 0 },
+					policy,
+					1,
+					1000,
+					true
+				),
+				previewError( policy ),
+			];
+			expect( {
+				policy,
+				empty: words.filter( ( text ) => ! text ),
+			} ).toEqual( { policy, empty: [] } );
+		} );
+	} );
+
+	it( 'fails loudly for a policy it has no words for', () => {
+		expect( () => optionLabel( 'delete', team ) ).toThrow();
+		expect( () => optionLabel( 'delete', null ) ).toThrow();
+		expect( () => optionDescription( 'delete', team, 1000 ) ).toThrow();
+		expect( () => optionDescription( 'delete', null, 1000 ) ).toThrow();
+		expect( () =>
+			initialSentence( 'Team', 2, false, 'delete', true )
+		).toThrow();
+		expect( () => trashSentence( team, 'delete', 1000, true ) ).toThrow();
+		expect( () => previewError( 'delete' ) ).toThrow();
+	} );
+
+	it( 'reads the label and description of a policy for several pages from the server', () => {
+		try {
+			config.policyCopy = {
+				...printedCopy( true ),
+				keep: { label: 'Printed label', description: 'Printed words.' },
+			};
+			expect( optionLabel( 'keep', null ) ).toBe( 'Printed label' );
+			expect( optionDescription( 'keep', null, 1000 ) ).toBe(
+				'Printed words.'
+			);
+			expect( optionLabel( 'keep', team ) ).toBe( 'Printed label' );
+		} finally {
+			config.policyCopy = printedCopy( true );
+		}
+	} );
+
 	it( 'labels and describes each option like the settings', () => {
 		expect( optionLabel( 'reparent', team ) ).toBe(
 			'Move the subpages up under “Studio”'
@@ -339,14 +425,25 @@ describe( 'the trash dialog', () => {
 		).toBe(
 			'3 of the selected pages have subpages, 19 in all. The subpages stay where they are.'
 		);
-		expect( optionNote( 'reparent', team, 1000, false ) ).toBe( '' );
-		expect( optionNote( 'keep', null, 1000, false ) ).toBe( '' );
-		expect( optionNote( 'trash_children', null, 1000, false ) ).toBe(
-			'Restoring their parent restores them with their original status.'
-		);
-		expect( optionNote( 'keep', null, 1000, true ) ).toBe(
+		try {
+			config.policyCopy = printedCopy( false );
+			// The server sends no example under plain permalinks.
+			const plain = { ...team, example: null };
+			expect( optionDescription( 'reparent', plain, 1000 ) ).toBe( '' );
+			expect( optionDescription( 'keep', plain, 1000 ) ).toBe( '' );
+			expect( optionDescription( 'keep', null, 1000 ) ).toBe( '' );
+			expect( optionDescription( 'trash_children', null, 1000 ) ).toBe(
+				'Restoring their parent restores them with their original status.'
+			);
+		} finally {
+			config.policyCopy = printedCopy( true );
+		}
+		expect( optionDescription( 'keep', null, 1000 ) ).toBe(
 			'Their URLs will contain “__trashed” until you move them.'
 		);
+		expect(
+			optionDescription( 'reparent', { ...team, example: null }, 1000 )
+		).toBe( 'Their URLs change.' );
 	} );
 
 	it( 'names the right that is missing, and what an error leads to', () => {

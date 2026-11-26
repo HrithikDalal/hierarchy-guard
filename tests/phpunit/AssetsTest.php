@@ -175,8 +175,15 @@ final class AssetsTest extends WP_UnitTestCase {
 		$this->assertSame( admin_url( 'options-general.php?page=hierarchy-guard&tab=redirects' ), $config['setupUrl'], 'This test site has plain permalinks and built-in redirects off: the Redirects tab names both.' );
 		$this->assertSame( admin_url( 'options-general.php?page=hierarchy-guard#hierarchy-guard-trash-policy' ), $config['policyUrl'] );
 		$this->assertSame( Settings::POLICY_REPARENT, $config['policy'] );
-		$this->assertSame( [ 'reparent', 'trash_children', 'keep' ], $config['policies'], 'The trash dialog’s options, in order.' );
-		$this->assertSame( Settings::POLICIES, $config['policies'], 'Every policy the setting accepts.' );
+		$this->assertSame( [ 'reparent', 'trash_children', 'keep' ], array_keys( $config['policyCopy'] ), 'The trash dialog’s options, in order.' );
+		$this->assertSame(
+			[
+				'label'       => 'Leave subpages where they are',
+				'description' => '',
+			],
+			$config['policyCopy']['keep'],
+			'Their labels and descriptions, as the Settings tab shows them: none about URLs under plain permalinks.'
+		);
 		$this->assertContains( 'page', $config['postTypes'] );
 		$this->assertSame( 1000, $config['cap'] );
 		$this->assertSame( 'en-US', $config['locale'] );

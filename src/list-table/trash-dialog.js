@@ -13,11 +13,12 @@ import { __ } from '@wordpress/i18n';
 import { chevronDown, chevronUp } from '@wordpress/icons';
 import { trashPreview } from '../common/api';
 import config from '../common/config';
+import contract from '../common/contract.json';
 import {
 	deniedSentence,
 	dialogTitle,
 	keptUrl,
-	optionNote,
+	optionDescription,
 	optionLabel,
 	previewError,
 } from '../common/copy';
@@ -40,11 +41,12 @@ import {
  * @return {Element} Description.
  */
 function Description( { policy, page } ) {
-	const text = optionNote( policy, page, config.cap, config.urlsChange );
+	const text = optionDescription( policy, page, config.cap );
 	if ( ! page || ! page.example || ! text.includes( '<from />' ) ) {
 		return text;
 	}
-	const to = 'keep' === policy ? keptUrl( page ) : page.example.to;
+	const to =
+		contract.POLICY_KEEP === policy ? keptUrl( page ) : page.example.to;
 	return createInterpolateElement( text, {
 		from: <Url value={ page.example.from } />,
 		to: <Url value={ to } />,
@@ -202,7 +204,7 @@ export default function TrashDialog( {
 						{ policyOptions().map( ( value ) => {
 							const id = `hierarchy-guard-policy-${ value }`;
 							const disabled =
-								'trash_children' === value &&
+								contract.POLICY_TRASH_CHILDREN === value &&
 								!! single &&
 								true === single.fallback;
 							return (

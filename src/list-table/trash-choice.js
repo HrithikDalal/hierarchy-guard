@@ -10,12 +10,12 @@ import { bulkSentence, initialSentence, trashSentence } from '../common/copy';
 
 /**
  * The policies the dialog offers, in order: the ones the setting accepts,
- * as the server prints them.
+ * as the contract mirrors them from PHP.
  *
  * @return {string[]} Policies.
  */
 export function policyOptions() {
-	return config.policies;
+	return contract.POLICIES;
 }
 
 /**
@@ -132,9 +132,11 @@ export function dialogSentence( {
 export function showsDenied( preview, policy ) {
 	return (
 		!! preview &&
-		'keep' !== policy &&
+		contract.POLICY_KEEP !== policy &&
 		preview.pages.some( ( page ) =>
-			'trash_children' === policy ? page.denied_trash : page.denied
+			contract.POLICY_TRASH_CHILDREN === policy
+				? page.denied_trash
+				: page.denied
 		)
 	);
 }

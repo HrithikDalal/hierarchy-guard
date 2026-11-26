@@ -27,6 +27,7 @@ final class SettingsTest extends WP_UnitTestCase {
 		unregister_post_type( 'hg_docs' );
 		unregister_post_type( 'hg_later' );
 		Post_Types::reset();
+		$this->set_permalink_structure( '' );
 		parent::tear_down();
 	}
 
@@ -374,6 +375,42 @@ final class SettingsTest extends WP_UnitTestCase {
 	public function test_asking_whether_an_unknown_setting_is_overridden_fails_loudly(): void {
 		$this->expectException( \UnhandledMatchError::class );
 		Settings::overridden( 'post_type' );
+	}
+
+	public function test_each_policy_has_its_label_and_description_in_the_setting_s_order(): void {
+		$this->set_permalink_structure( '/%postname%/' );
+
+		$this->assertSame(
+			[
+				'reparent'       => [
+					'label'       => 'Move subpages up one level',
+					'description' => 'Their URLs change.',
+				],
+				'trash_children' => [
+					'label'       => 'Trash subpages too',
+					'description' => 'Restoring their parent restores them with their original status.',
+				],
+				'keep'           => [
+					'label'       => 'Leave subpages where they are',
+					'description' => 'Their URLs will contain “__trashed” until you move them.',
+				],
+			],
+			Settings::policy_copy()
+		);
+		$this->assertSame( Settings::POLICIES, array_keys( Settings::policy_copy() ), 'One entry for each policy, none other.' );
+	}
+
+	public function test_under_plain_permalinks_no_policy_s_description_names_a_url(): void {
+		$this->set_permalink_structure( '' );
+
+		$this->assertSame(
+			[
+				'reparent'       => '',
+				'trash_children' => 'Restoring their parent restores them with their original status.',
+				'keep'           => '',
+			],
+			array_map( static fn( array $copy ): string => $copy['description'], Settings::policy_copy() )
+		);
 	}
 
 	public function test_default_trash_policy_filter(): void {

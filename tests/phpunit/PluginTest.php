@@ -382,6 +382,8 @@ final class PluginTest extends WP_UnitTestCase {
 			[
 				// Other names that share a value with the Hierarchy column's key: the object cache group, and the settings group, which is the settings-error slug too, and section.
 				"Ledger::CACHE_GROUP 'hierarchy_guard'"    => 1,
+				// The job type that trashes subpages, a closed set of its own, which shares its value with the policy.
+				"Operations::TYPE_TRASH 'trash_children'"  => 1,
 				// The redirect status in use, a closed set of its own, which shares its value with the unresolved reason.
 				"Records::STATUS_IN_USE 'in_use'"          => 1,
 				"Settings::GROUP 'hierarchy_guard'"        => 1,

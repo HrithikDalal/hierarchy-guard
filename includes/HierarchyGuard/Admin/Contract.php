@@ -11,6 +11,7 @@ namespace HierarchyGuard\Admin;
 
 use HierarchyGuard\Export\Csv;
 use HierarchyGuard\Redirects\Pairs;
+use HierarchyGuard\Settings;
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -54,6 +55,15 @@ final class Contract {
 	public const REASON_TRASH       = Pairs::REASON_TRASH;
 	public const REASON_NONE        = Pairs::REASON_NONE;
 	public const TREE_PER_PAGE      = Tree_View::PER_PAGE;
+
+	/**
+	 * The trash policies, each, and all of them in the setting's order: the
+	 * dialog offers them, sends one, and keeps words for each.
+	 */
+	public const POLICY_REPARENT       = Settings::POLICY_REPARENT;
+	public const POLICY_TRASH_CHILDREN = Settings::POLICY_TRASH_CHILDREN;
+	public const POLICY_KEEP           = Settings::POLICY_KEEP;
+	public const POLICIES              = Settings::POLICIES;
 
 	/**
 	 * Classes: the Hierarchy cell and its parts in the Tree view, the Tree
@@ -109,7 +119,7 @@ final class Contract {
 	public const CONFIG_SETUP_URL   = 'setupUrl';
 	public const CONFIG_POLICY_URL  = 'policyUrl';
 	public const CONFIG_POLICY      = 'policy';
-	public const CONFIG_POLICIES    = 'policies';
+	public const CONFIG_POLICY_COPY = 'policyCopy';
 	public const CONFIG_POST_TYPES  = 'postTypes';
 	public const CONFIG_CAP         = 'cap';
 	public const CONFIG_LOCALE      = 'locale';

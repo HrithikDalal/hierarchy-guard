@@ -105,6 +105,50 @@ final class Settings {
 	}
 
 	/**
+	 * Each trash policy's label and description, in the order of POLICIES:
+	 * the Settings tab shows them, and the trash dialog offers them when
+	 * several pages are selected. Under plain permalinks no URL changes, so
+	 * no description says one does.
+	 *
+	 * @return array<string,array{label:string,description:string}> By policy.
+	 */
+	public static function policy_copy(): array {
+		$urls = Paths::pretty();
+		$copy = [];
+		foreach ( self::POLICIES as $policy ) {
+			$copy[ $policy ] = self::copy_of( $policy, $urls );
+		}
+		return $copy;
+	}
+
+	/**
+	 * One policy's label and description.
+	 *
+	 * @param string $policy One of POLICIES.
+	 * @param bool   $urls   Whether a page's URL changes when it moves.
+	 * @return array{label:string,description:string}
+	 */
+	private static function copy_of( string $policy, bool $urls ): array {
+		return match ( $policy ) {
+			self::POLICY_REPARENT       => [
+				'label'       => __( 'Move subpages up one level', 'hierarchy-guard' ),
+				/* translators: "Their" are the subpages of the page being trashed. */
+				'description' => $urls ? __( 'Their URLs change.', 'hierarchy-guard' ) : '',
+			],
+			self::POLICY_TRASH_CHILDREN => [
+				'label'       => __( 'Trash subpages too', 'hierarchy-guard' ),
+				/* translators: "Their parent" is the page being trashed; "them" are its subpages. */
+				'description' => __( 'Restoring their parent restores them with their original status.', 'hierarchy-guard' ),
+			],
+			self::POLICY_KEEP           => [
+				'label'       => __( 'Leave subpages where they are', 'hierarchy-guard' ),
+				/* translators: "Their" and "them" are the subpages of the page being trashed. */
+				'description' => $urls ? __( 'Their URLs will contain “__trashed” until you move them.', 'hierarchy-guard' ) : '',
+			],
+		};
+	}
+
+	/**
 	 * Whether code on the site makes a setting act otherwise than saved,
 	 * through its filter: hierarchy_guard_post_types for the post types,
 	 * hierarchy_guard_default_trash_policy for the policy. Built-in redirects

@@ -141,6 +141,32 @@ export function dialogTitle( selected ) {
 }
 
 /**
+ * The entry for a trash policy in a map keyed by the contract's policies.
+ * A policy with no entry is one the scripts have no words for: it fails
+ * here, loudly, and a test passes every policy the contract lists through
+ * each sentence.
+ *
+ * @param {Object} map    Entries, by policy.
+ * @param {string} policy Policy.
+ * @return {string|Object} The policy's entry: a sentence, a function that builds one, or copy.
+ */
+function byPolicy( map, policy ) {
+	if ( ! Object.prototype.hasOwnProperty.call( map, policy ) ) {
+		throw new Error( `No words for the trash policy “${ policy }”.` );
+	}
+	return map[ policy ];
+}
+
+/**
+ * A policy's label and description as the server prints them for the
+ * Settings tab: config.policyCopy, from Settings::policy_copy().
+ *
+ * @param {string} policy Policy.
+ * @return {{label: string, description: string}} Copy.
+ */
+const printed = ( policy ) => byPolicy( config.policyCopy, policy );
+
+/**
  * What a policy does, without any page's details. Under plain permalinks no
  * URL changes, so the sentence names none.
  *
@@ -149,17 +175,14 @@ export function dialogTitle( selected ) {
  * @return {string} Sentence.
  */
 function genericTail( policy, urlsChange ) {
-	if ( ! urlsChange && 'trash_children' !== policy ) {
-		return 'keep' === policy
-			? __( 'The subpages stay where they are.', 'hierarchy-guard' )
-			: __( 'The subpages move up one level.', 'hierarchy-guard' );
-	}
 	const tails = {
-		reparent: __(
-			'The subpages move up one level and get new URLs.',
-			'hierarchy-guard'
-		),
-		trash_children:
+		[ contract.POLICY_REPARENT ]: urlsChange
+			? __(
+					'The subpages move up one level and get new URLs.',
+					'hierarchy-guard'
+				)
+			: __( 'The subpages move up one level.', 'hierarchy-guard' ),
+		[ contract.POLICY_TRASH_CHILDREN ]:
 			__( 'The subpages go to the Trash too.', 'hierarchy-guard' ) +
 			' ' +
 			/* translators: "Their parent" is the page being trashed; "them" are its subpages. */
@@ -167,12 +190,14 @@ function genericTail( policy, urlsChange ) {
 				'Restoring their parent restores them with their original status.',
 				'hierarchy-guard'
 			),
-		keep: __(
-			'The subpages stay where they are, and their URLs will contain “__trashed” until you move them.',
-			'hierarchy-guard'
-		),
+		[ contract.POLICY_KEEP ]: urlsChange
+			? __(
+					'The subpages stay where they are, and their URLs will contain “__trashed” until you move them.',
+					'hierarchy-guard'
+				)
+			: __( 'The subpages stay where they are.', 'hierarchy-guard' ),
 	};
-	return tails[ policy ] || tails.reparent;
+	return byPolicy( tails, policy );
 }
 
 /**
@@ -213,38 +238,62 @@ export function initialSentence( title, children, capped, policy, urlsChange ) {
  * @return {string} Sentence.
  */
 export function trashSentence( page, policy, cap, urlsChange ) {
+	const tails = {
+		[ contract.POLICY_REPARENT ]: () => movedUpTail( page, urlsChange ),
+		[ contract.POLICY_TRASH_CHILDREN ]: () => trashedTail( page, cap ),
+		[ contract.POLICY_KEEP ]: () => keptTail( page.children, urlsChange ),
+	};
+	return [ trashHead( page ), ...byPolicy( tails, policy )() ].join( ' ' );
+}
+
+/**
+ * How many subpages a previewed page has, naming what each number counts.
+ *
+ * @param {Object} page A page from the trash preview.
+ * @return {string} Sentence.
+ */
+function trashHead( page ) {
 	const children = page.children;
 	const all = page.descendants.count;
-	const head =
-		all > children
-			? sprintf(
-					/* translators: 1: page title, 2: number of direct subpages, 3: number of subpages at every level. */
-					_n(
-						'“%1$s” has %2$s subpage directly under it, %3$s in all.',
-						'“%1$s” has %2$s subpages directly under it, %3$s in all.',
-						children,
-						'hierarchy-guard'
-					),
-					page.title,
-					formatCount( children ),
-					formatCount( all, page.descendants.capped )
-				)
-			: sprintf(
-					/* translators: 1: page title, 2: number of subpages. */
-					_n(
-						'“%1$s” has %2$s subpage.',
-						'“%1$s” has %2$s subpages.',
-						children,
-						'hierarchy-guard'
-					),
-					page.title,
-					formatCount( children, page.descendants.capped )
-				);
+	if ( all > children ) {
+		return sprintf(
+			/* translators: 1: page title, 2: number of direct subpages, 3: number of subpages at every level. */
+			_n(
+				'“%1$s” has %2$s subpage directly under it, %3$s in all.',
+				'“%1$s” has %2$s subpages directly under it, %3$s in all.',
+				children,
+				'hierarchy-guard'
+			),
+			page.title,
+			formatCount( children ),
+			formatCount( all, page.descendants.capped )
+		);
+	}
+	return sprintf(
+		/* translators: 1: page title, 2: number of subpages. */
+		_n(
+			'“%1$s” has %2$s subpage.',
+			'“%1$s” has %2$s subpages.',
+			children,
+			'hierarchy-guard'
+		),
+		page.title,
+		formatCount( children, page.descendants.capped )
+	);
+}
 
+/**
+ * Where the subpages go when trashing them too, or why they move up instead.
+ *
+ * @param {Object} page A page from the trash preview.
+ * @param {number} cap  Count cap.
+ * @return {string[]} Sentences.
+ */
+function trashedTail( page, cap ) {
+	const all = page.descendants.count;
 	// Each sentence is passed as an argument, so the minifier keeps its translator comment beside it.
-	const parts = [ head ];
-	if ( 'trash_children' === policy && true === page.fallback ) {
-		parts.push(
+	if ( true === page.fallback ) {
+		return [
 			sprintf(
 				/* translators: %s: the most subpages trashed together with a page, such as 1,000; "they" are the page's subpages. */
 				__(
@@ -252,57 +301,69 @@ export function trashSentence( page, policy, cap, urlsChange ) {
 					'hierarchy-guard'
 				),
 				formatCount( cap )
-			)
-		);
-	} else if ( 'trash_children' === policy ) {
-		parts.push(
-			/* translators: "It" or "They" are the subpages of the page being trashed. */
+			),
+		];
+	}
+	return [
+		/* translators: "It" or "They" are the subpages of the page being trashed. */
+		_n(
+			'It goes to the Trash too.',
+			'They go to the Trash too.',
+			all,
+			'hierarchy-guard'
+		),
+		sprintf(
+			/* translators: %s: page title; "it" or "them" are its subpages. */
 			_n(
-				'It goes to the Trash too.',
-				'They go to the Trash too.',
+				'Restoring “%s” restores it with its original status.',
+				'Restoring “%s” restores them with their original status.',
 				all,
 				'hierarchy-guard'
 			),
-			sprintf(
-				/* translators: %s: page title; "it" or "them" are its subpages. */
-				_n(
-					'Restoring “%s” restores it with its original status.',
-					'Restoring “%s” restores them with their original status.',
-					all,
-					'hierarchy-guard'
-				),
-				page.title
-			)
-		);
-	} else if ( urlsChange ) {
-		movedTail( parts, page, policy, children );
-	} else {
-		plainMovedTail( parts, page, policy, children );
-	}
-	return parts.join( ' ' );
+			page.title
+		),
+	];
 }
 
 /**
- * Where the subpages go when they stay or move up, and that their URLs change.
+ * That the subpages stay where they are, and, where URLs change, that
+ * theirs do.
  *
- * @param {string[]} parts    Sentences so far; the one is added.
- * @param {Object}   page     A page from the trash preview.
- * @param {string}   policy   Policy: reparent or keep.
- * @param {number}   children Direct subpages.
+ * @param {number}  children   Direct subpages.
+ * @param {boolean} urlsChange Whether a page's URL changes when it moves.
+ * @return {string[]} Sentences.
  */
-function movedTail( parts, page, policy, children ) {
-	if ( 'keep' === policy ) {
-		parts.push(
-			/* translators: "It" or "They" are the subpages of the page being trashed. */
-			_n(
-				'It stays where it is, and its URL changes until you move it.',
-				'They stay where they are, and their URLs change until you move them.',
-				children,
-				'hierarchy-guard'
-			)
-		);
-	} else if ( page.to ) {
-		parts.push(
+function keptTail( children, urlsChange ) {
+	return [
+		urlsChange
+			? /* translators: "It" or "They" are the subpages of the page being trashed. */
+				_n(
+					'It stays where it is, and its URL changes until you move it.',
+					'They stay where they are, and their URLs change until you move them.',
+					children,
+					'hierarchy-guard'
+				)
+			: /* translators: "It" or "They" are the subpages of the page being trashed. */
+				_n(
+					'It stays where it is.',
+					'They stay where they are.',
+					children,
+					'hierarchy-guard'
+				),
+	];
+}
+
+/**
+ * Where the subpages move up to, and, where URLs change, that theirs do.
+ *
+ * @param {Object}  page       A page from the trash preview.
+ * @param {boolean} urlsChange Whether a page's URL changes when it moves.
+ * @return {string[]} Sentences.
+ */
+function movedUpTail( page, urlsChange ) {
+	const children = page.children;
+	if ( page.to && urlsChange ) {
+		return [
 			sprintf(
 				/* translators: %s: title of the page the subpages move under; "It" or "They" are the subpages. */
 				_n(
@@ -312,43 +373,11 @@ function movedTail( parts, page, policy, children ) {
 					'hierarchy-guard'
 				),
 				page.to.title
-			)
-		);
-	} else {
-		parts.push(
-			/* translators: "It" or "They" are the subpages of the page being trashed. */
-			_n(
-				'It’ll become a top-level page and get a new URL.',
-				'They’ll become top-level pages and get new URLs.',
-				children,
-				'hierarchy-guard'
-			)
-		);
+			),
+		];
 	}
-}
-
-/**
- * Where the subpages go when they stay or move up, under plain permalinks,
- * where no URL changes.
- *
- * @param {string[]} parts    Sentences so far; the one is added.
- * @param {Object}   page     A page from the trash preview.
- * @param {string}   policy   Policy: reparent or keep.
- * @param {number}   children Direct subpages.
- */
-function plainMovedTail( parts, page, policy, children ) {
-	if ( 'keep' === policy ) {
-		parts.push(
-			/* translators: "It" or "They" are the subpages of the page being trashed. */
-			_n(
-				'It stays where it is.',
-				'They stay where they are.',
-				children,
-				'hierarchy-guard'
-			)
-		);
-	} else if ( page.to ) {
-		parts.push(
+	if ( page.to ) {
+		return [
 			sprintf(
 				/* translators: %s: title of the page the subpages move under; "It" or "They" are the subpages. */
 				_n(
@@ -358,19 +387,26 @@ function plainMovedTail( parts, page, policy, children ) {
 					'hierarchy-guard'
 				),
 				page.to.title
-			)
-		);
-	} else {
-		parts.push(
-			/* translators: "It" or "They" are the subpages of the page being trashed. */
-			_n(
-				'It’ll become a top-level page.',
-				'They’ll become top-level pages.',
-				children,
-				'hierarchy-guard'
-			)
-		);
+			),
+		];
 	}
+	return [
+		urlsChange
+			? /* translators: "It" or "They" are the subpages of the page being trashed. */
+				_n(
+					'It’ll become a top-level page and get a new URL.',
+					'They’ll become top-level pages and get new URLs.',
+					children,
+					'hierarchy-guard'
+				)
+			: /* translators: "It" or "They" are the subpages of the page being trashed. */
+				_n(
+					'It’ll become a top-level page.',
+					'They’ll become top-level pages.',
+					children,
+					'hierarchy-guard'
+				),
+	];
 }
 
 /**
@@ -403,7 +439,7 @@ export function bulkSentence( preview, policy, withChildren, cap, urlsChange ) {
 		' ' +
 		genericTail( policy, urlsChange );
 	if (
-		'trash_children' === policy &&
+		contract.POLICY_TRASH_CHILDREN === policy &&
 		preview.pages.some( ( page ) => false !== page.fallback )
 	) {
 		out +=
@@ -423,138 +459,113 @@ export function bulkSentence( preview, policy, withChildren, cap, urlsChange ) {
 }
 
 /**
- * The label of a policy option in the trash dialog.
+ * The label of a policy option in the trash dialog: for one page, what it
+ * does to that page's subpages; for several, the label the Settings tab
+ * shows.
  *
  * @param {string}      policy Policy.
  * @param {Object|null} page   The only page with subpages, or null for several.
  * @return {string} Label.
  */
 export function optionLabel( policy, page ) {
-	if ( 'trash_children' === policy ) {
-		return page
-			? sprintf(
-					/* translators: %s: number of subpages at every level. */
-					_n(
-						'Trash its %s subpage too',
-						'Trash all %s subpages too',
-						page.descendants.count,
-						'hierarchy-guard'
-					),
-					formatCount(
-						page.descendants.count,
-						page.descendants.capped
+	if ( ! page ) {
+		return printed( policy ).label;
+	}
+	const labels = {
+		[ contract.POLICY_REPARENT ]: () =>
+			page.to
+				? sprintf(
+						/* translators: %s: title of the page the subpages move under. */
+						__(
+							'Move the subpages up under “%s”',
+							'hierarchy-guard'
+						),
+						page.to.title
 					)
-				)
-			: __( 'Trash subpages too', 'hierarchy-guard' );
-	}
-	if ( 'keep' === policy ) {
-		return __( 'Leave subpages where they are', 'hierarchy-guard' );
-	}
-	if ( page && page.to ) {
-		return sprintf(
-			/* translators: %s: title of the page the subpages move under. */
-			__( 'Move the subpages up under “%s”', 'hierarchy-guard' ),
-			page.to.title
-		);
-	}
-	return page
-		? __( 'Make the subpages top-level pages', 'hierarchy-guard' )
-		: __( 'Move subpages up one level', 'hierarchy-guard' );
+				: __( 'Make the subpages top-level pages', 'hierarchy-guard' ),
+		[ contract.POLICY_TRASH_CHILDREN ]: () =>
+			sprintf(
+				/* translators: %s: number of subpages at every level. */
+				_n(
+					'Trash its %s subpage too',
+					'Trash all %s subpages too',
+					page.descendants.count,
+					'hierarchy-guard'
+				),
+				formatCount( page.descendants.count, page.descendants.capped )
+			),
+		[ contract.POLICY_KEEP ]: () => printed( contract.POLICY_KEEP ).label,
+	};
+	return byPolicy( labels, policy )();
 }
 
 /**
- * The description under a policy option. A sentence with URLs in it is a
- * template: <from /> and <to /> mark where the dialog puts the URLs.
+ * The description under a policy option: for one page, what it does to
+ * that page's subpages where the preview tells more than the Settings tab;
+ * otherwise the description the Settings tab shows, which under plain
+ * permalinks says nothing about URLs, and may be empty. A sentence with
+ * URLs in it is a template: <from /> and <to /> mark where the dialog puts
+ * the URLs. The server sends an example only where URLs change.
  *
  * @param {string}      policy Policy.
  * @param {Object|null} page   The only page with subpages, or null for several.
  * @param {number}      cap    Count cap.
- * @return {string} Description or template.
+ * @return {string} Description or template, or ''.
  */
 export function optionDescription( policy, page, cap ) {
-	// Each sentence is passed as an argument, as in trashSentence(), so the
-	// minifier keeps its translator comment beside it.
-	const sentence = [];
-	if ( 'trash_children' === policy && page && true === page.fallback ) {
-		sentence.push(
-			sprintf(
-				/* translators: %s: the most subpages trashed together with a page, such as 1,000. */
-				__(
-					'Not available: there are more than %s.',
-					'hierarchy-guard'
-				),
-				formatCount( cap )
-			)
-		);
-	} else if ( 'trash_children' === policy && ! page ) {
-		sentence.push(
-			/* translators: "Their parent" is the page being trashed; "them" are its subpages. */
-			__(
-				'Restoring their parent restores them with their original status.',
-				'hierarchy-guard'
-			)
-		);
-	} else if ( 'trash_children' === policy ) {
-		sentence.push(
-			sprintf(
-				/* translators: %s: page title; "it" or "them" are its subpages. */
-				_n(
-					'Restoring “%s” restores it with its original status.',
-					'Restoring “%s” restores them with their original status.',
-					page.descendants.count,
-					'hierarchy-guard'
-				),
-				page.title
-			)
-		);
-	} else if ( 'keep' === policy && page && keptUrl( page ) ) {
-		sentence.push(
-			/* translators: "Their" and "them" are the subpages; <from /> and <to /> are replaced by URLs. */
-			__(
-				'Their URLs change until you move them, for example <from /> becomes <to />.',
-				'hierarchy-guard'
-			)
-		);
-	} else if ( 'keep' === policy ) {
-		sentence.push(
-			/* translators: "Their" and "them" are the subpages of the page being trashed. */
-			__(
-				'Their URLs will contain “__trashed” until you move them.',
-				'hierarchy-guard'
-			)
-		);
-	} else if ( page && page.example ) {
-		sentence.push(
-			/* translators: "Their" are the subpages; <from /> and <to /> are replaced by URLs. */
-			__(
-				'Their URLs change, for example <from /> becomes <to />.',
-				'hierarchy-guard'
-			)
-		);
-	} else {
-		sentence.push(
-			/* translators: "Their" are the subpages of the page being trashed. */
-			__( 'Their URLs change.', 'hierarchy-guard' )
-		);
-	}
-	return sentence[ 0 ];
+	const own = page ? byPolicy( pageDescriptions( page, cap ), policy )() : '';
+	return own || printed( policy ).description;
 }
 
 /**
- * The description under a policy option, as optionDescription() words it;
- * none for a policy whose description is about URLs while no URL changes,
- * under plain permalinks.
+ * What each policy does to one previewed page's subpages, where the
+ * preview tells more than the Settings tab: '' where it doesn't.
  *
- * @param {string}      policy     Policy.
- * @param {Object|null} page       The only page with subpages, or null for several.
- * @param {number}      cap        Count cap.
- * @param {boolean}     urlsChange Whether a page's URL changes when it moves: config.urlsChange.
- * @return {string} Description or template, or ''.
+ * @param {Object} page A page from the trash preview.
+ * @param {number} cap  Count cap.
+ * @return {Object<string, () => string>} Descriptions, by policy.
  */
-export function optionNote( policy, page, cap, urlsChange ) {
-	return urlsChange || 'trash_children' === policy
-		? optionDescription( policy, page, cap )
-		: '';
+function pageDescriptions( page, cap ) {
+	// Each sentence is passed as an argument, as in trashSentence(), so the
+	// minifier keeps its translator comment beside it.
+	return {
+		[ contract.POLICY_REPARENT ]: () =>
+			page.example
+				? /* translators: "Their" are the subpages; <from /> and <to /> are replaced by URLs. */
+					__(
+						'Their URLs change, for example <from /> becomes <to />.',
+						'hierarchy-guard'
+					)
+				: '',
+		[ contract.POLICY_TRASH_CHILDREN ]: () =>
+			true === page.fallback
+				? sprintf(
+						/* translators: %s: the most subpages trashed together with a page, such as 1,000. */
+						__(
+							'Not available: there are more than %s.',
+							'hierarchy-guard'
+						),
+						formatCount( cap )
+					)
+				: sprintf(
+						/* translators: %s: page title; "it" or "them" are its subpages. */
+						_n(
+							'Restoring “%s” restores it with its original status.',
+							'Restoring “%s” restores them with their original status.',
+							page.descendants.count,
+							'hierarchy-guard'
+						),
+						page.title
+					),
+		[ contract.POLICY_KEEP ]: () =>
+			keptUrl( page )
+				? /* translators: "Their" and "them" are the subpages; <from /> and <to /> are replaced by URLs. */
+					__(
+						'Their URLs change until you move them, for example <from /> becomes <to />.',
+						'hierarchy-guard'
+					)
+				: '',
+	};
 }
 
 /**
@@ -565,7 +576,7 @@ export function optionNote( policy, page, cap, urlsChange ) {
  */
 export function deniedSentence( policy ) {
 	const first =
-		'trash_children' === policy
+		contract.POLICY_TRASH_CHILDREN === policy
 			? __(
 					'You can’t move some of the subpages to the Trash.',
 					'hierarchy-guard'
@@ -588,17 +599,17 @@ export function deniedSentence( policy ) {
 export function previewError( policy ) {
 	const outcomes = {
 		/* translators: "they" are the subpages of the page being trashed. */
-		reparent: __(
+		[ contract.POLICY_REPARENT ]: __(
 			'If you continue, they’ll move up one level.',
 			'hierarchy-guard'
 		),
 		/* translators: "they" are the subpages of the page being trashed. */
-		trash_children: __(
+		[ contract.POLICY_TRASH_CHILDREN ]: __(
 			'If you continue, they’ll go to the Trash too.',
 			'hierarchy-guard'
 		),
 		/* translators: "they" are the subpages of the page being trashed. */
-		keep: __(
+		[ contract.POLICY_KEEP ]: __(
 			'If you continue, they’ll stay where they are.',
 			'hierarchy-guard'
 		),
@@ -606,7 +617,7 @@ export function previewError( policy ) {
 	return (
 		__( 'The subpages couldn’t be checked.', 'hierarchy-guard' ) +
 		' ' +
-		( outcomes[ policy ] || outcomes.reparent )
+		byPolicy( outcomes, policy )
 	);
 }
 
