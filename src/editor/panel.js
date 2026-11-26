@@ -359,15 +359,22 @@ function useSaveNotice( {
 			removeNotice( NOTICE );
 			const current = () => change === baseline.current;
 			const source = { change };
-			const view = () =>
-				setModal( { source, redirects: result.redirects } );
+			// The modal offers what the change's notice offers, as the editor's screen has no type of its own in the Site Editor.
+			const view = ( setup ) => () =>
+				setModal( { source, redirects: result.redirects, setup } );
 			fetchPairs( source, 1, 1 )
 				.then( ( pairs ) => {
 					if ( current() && pairs.notice ) {
-						changeNoticeOf( pairs.notice, createNotice, view );
+						changeNoticeOf(
+							pairs.notice,
+							createNotice,
+							view( pairs.notice.setup )
+						);
 					}
 				} )
-				.catch( () => current() && failedNotice( createNotice, view ) );
+				.catch(
+					() => current() && failedNotice( createNotice, view( '' ) )
+				);
 		} );
 	}, [
 		saving,
@@ -482,6 +489,7 @@ export default function HierarchyPlugin() {
 				<RedirectsModal
 					source={ modal.source }
 					redirects={ modal.redirects }
+					setup={ modal.setup }
 					editor
 					onClose={ () => setModal( null ) }
 				/>
