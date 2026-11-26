@@ -75,6 +75,9 @@ final class Mover {
 			],
 			[ 'ID' => $post_id ]
 		);
+		if ( false === $updated ) {
+			self::report( $post_id );
+		}
 		clean_post_cache( $post_id );
 
 		return [
@@ -99,8 +102,31 @@ final class Mover {
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery -- Mirrors wp_delete_post()'s re-parent; the post cache is cleared next.
 		$updated = $wpdb->update( $wpdb->posts, [ 'post_parent' => $new_parent_id ], [ 'ID' => $post_id ] );
+		if ( false === $updated ) {
+			self::report( $post_id );
+		}
 		clean_post_cache( $post_id );
 
 		return false !== $updated;
+	}
+
+	/**
+	 * Reports under WP_DEBUG a move the database refused, with its error;
+	 * the caller counts the post as left where it is.
+	 *
+	 * @param int $post_id Post that did not move.
+	 */
+	private static function report( int $post_id ): void {
+		global $wpdb;
+
+		wp_trigger_error(
+			__METHOD__,
+			sprintf(
+				/* translators: 1: post ID, 2: the database's error message. */
+				__( 'Post %1$d could not be moved: %2$s', 'hierarchy-guard' ),
+				$post_id,
+				$wpdb->last_error
+			)
+		);
 	}
 }

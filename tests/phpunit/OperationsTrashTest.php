@@ -67,6 +67,29 @@ final class OperationsTrashTest extends WP_UnitTestCase {
 		$this->assertSame( [], $job['stack'] );
 	}
 
+	public function test_a_retry_after_a_trash_that_failed_marks_the_subpage_once(): void {
+		$history = $this->ids['history'];
+		$failed  = false;
+		$fail    = static function ( $post_id ) use ( $history, &$failed ): void {
+			if ( $history === (int) $post_id && ! $failed ) {
+				$failed = true;
+				throw new \RuntimeException( 'Another plugin failed.' );
+			}
+		};
+		add_action( 'wp_trash_post', $fail, 1 );
+		try {
+			$this->operations->run( $this->job() );
+			$this->fail( 'The trash of history throws.' );
+		} catch ( \RuntimeException $e ) {
+			$this->assertSame( 'publish', get_post_status( $history ), 'Precondition: marked, not trashed.' );
+		}
+
+		$this->operations->run( $this->job() );
+
+		$this->assertSame( 'trash', get_post_status( $history ) );
+		$this->assertSame( [ $history ], array_values( array_filter( $this->marked_ids( Markers::trashed_key( $this->ids['about'] ) ), static fn( int $id ): bool => $history === $id ) ), 'One row, however often its trash was tried.' );
+	}
+
 	public function test_covers_each_subpage_while_trashing_it(): void {
 		$covered = [];
 		add_action(

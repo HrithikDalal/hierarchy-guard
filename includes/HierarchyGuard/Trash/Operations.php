@@ -391,8 +391,10 @@ final class Operations {
 				}
 
 				++$used;
-				// Marked first, so the row exists even if this request dies right after the trash.
-				Markers::add( $kid, Markers::trashed_key( $root ), '1' );
+				// Marked first, so the row exists even if this request dies right after the trash; once, however often a step that died tried it.
+				if ( ! metadata_exists( 'post', $kid, Markers::trashed_key( $root ) ) ) {
+					Markers::add( $kid, Markers::trashed_key( $root ), '1' );
+				}
 				Guard::run( [ $kid ], static fn() => wp_trash_post( $kid ) );
 				// A pre_trash_post filter can answer true without trashing, so the status decides.
 				if ( 'trash' === Subtree::status( $kid ) ) {
@@ -458,7 +460,10 @@ final class Operations {
 	}
 
 	/**
-	 * Moves subpages back under the restored root.
+	 * Moves subpages back under the restored root. Listeners hear of the
+	 * pages back before their rows go, and a row whose page is already back
+	 * counts as moved back, so a step that died after moving some tells of
+	 * them on its retry.
 	 *
 	 * @param array<string,mixed> $job   Job.
 	 * @param int                 $moves Most rows to handle.
@@ -469,66 +474,29 @@ final class Operations {
 			return $job;
 		}
 
-		$root    = (int) $job['root'];
-		$rows    = Markers::rows( Markers::moved_key( $root ), $moves, (int) $job['cursor'] );
-		$by_from = [];
-		$now     = time();
+		$root = (int) $job['root'];
+		$rows = Markers::rows( Markers::moved_key( $root ), $moves, (int) $job['cursor'] );
 		_prime_post_caches( array_column( $rows, 'post_id' ), false, false );
-
+		$by_from = [];
+		$done    = [];
 		foreach ( $rows as $row ) {
 			$job['cursor'] = $row['meta_id'];
-			$id            = $row['post_id'];
 			$moved         = Markers::decode_moved( $row['value'] );
-			$post          = get_post( $id );
-			if ( ! $post instanceof WP_Post ) {
-				continue;
+			$result        = $this->restore_row( $job, $row['post_id'], $moved );
+			$job           = $result['job'];
+			if ( $result['back'] ) {
+				$by_from[ $moved['to'] ][] = $row['post_id'];
 			}
-			if ( (int) $post->post_parent !== $moved['to'] ) {
-				// An editor moved it somewhere else since: leave it there.
-				++$job['counts']['left'];
-				$this->keep_original_url( $id, $root, $moved['original'] );
-				continue;
+			if ( ! $result['stays'] ) {
+				$done[] = $row;
 			}
-
-			if ( 'trash' === $post->post_status ) {
-				// Moved up, then trashed on its own: put it back under the root, still in the trash.
-				$this->mover->reparent( $id, $root );
-				if ( $moved['original'] !== $moved['assigned'] && get_post_meta( $id, '_wp_desired_post_slug', true ) === $moved['assigned'] ) {
-					update_post_meta( $id, '_wp_desired_post_slug', $moved['original'] );
-				}
-				++$job['counts']['moved'];
-				continue;
-			}
-
-			// The original slug comes back only if the editor hasn't renamed the subpage since.
-			$preferred = ( '' !== $moved['original'] && (string) $post->post_name === $moved['assigned'] ) ? $moved['original'] : '';
-			$interim   = Paths::uri( $post );
-			$result    = $this->mover->move( $id, $root, $preferred );
-			if ( ! $result['moved'] ) {
-				++$job['counts']['left'];
-				continue;
-			}
-
-			if ( $result['recordable'] && $this->recording() && $now - $moved['time'] >= self::INTERIM_AGE ) {
-				// Links made while the parent was in the trash keep working.
-				$this->ledger->record( $id, $interim );
-			}
-			$this->ledger->prune( $id );
-			if ( $result['slug'] !== $moved['original'] ) {
-				$this->keep_original_url( $id, $root, $moved['original'] );
-			}
-			if ( ( '' !== $preferred && $result['slug'] !== $preferred ) || ( '' === $preferred && $result['renamed'] ) ) {
-				++$job['counts']['renamed'];
-			}
-			++$job['counts']['moved'];
-			$by_from[ $moved['to'] ][] = $id;
 		}
 
-		Markers::remove( $rows );
 		foreach ( $by_from as $from => $ids ) {
 			/** This action is documented in includes/HierarchyGuard/Trash/Operations.php */
 			do_action( 'hierarchy_guard_children_reparented', $ids, (int) $from, $root );
 		}
+		Markers::remove( $done );
 		$job['work']['moves'] = count( $rows );
 		if ( count( $rows ) < $moves || [] === Markers::rows( Markers::moved_key( $root ), 1, (int) $job['cursor'] ) ) {
 			$job['phase']  = self::PHASE_TRASHED;
@@ -536,6 +504,122 @@ final class Operations {
 		}
 
 		return $job;
+	}
+
+	/**
+	 * Moves one subpage back under the restored root and counts it.
+	 *
+	 * @param array<string,mixed>                                         $job   Job.
+	 * @param int                                                         $id    Subpage.
+	 * @param array{to:int,original:string,assigned:string,time:int} $moved Its moved row.
+	 * @return array{job:array<string,mixed>,back:bool,stays:bool} The job with the subpage counted; back when the subpage sits under the root out of the Trash, for listeners; stays when its row stays, as an update that failed leaves it for a later restore.
+	 */
+	private function restore_row( array $job, int $id, array $moved ): array {
+		$post = get_post( $id );
+		if ( ! $post instanceof WP_Post ) {
+			return self::row( $job, false, false );
+		}
+		if ( (int) $post->post_parent !== $moved['to'] ) {
+			return $this->moved_since( $job, $post, $moved );
+		}
+		if ( 'trash' === $post->post_status ) {
+			return $this->back_in_trash( $job, $post, $moved );
+		}
+		return $this->move_back( $job, $post, $moved );
+	}
+
+	/**
+	 * A subpage no longer where the trash moved it: back under the root
+	 * already, with the slug it had or was given, when a step that died
+	 * moved it, else moved by an editor since, so it is left there.
+	 *
+	 * @param array<string,mixed>                                         $job   Job.
+	 * @param WP_Post                                                     $post  Subpage.
+	 * @param array{to:int,original:string,assigned:string,time:int} $moved Its moved row.
+	 * @return array{job:array<string,mixed>,back:bool,stays:bool}
+	 */
+	private function moved_since( array $job, WP_Post $post, array $moved ): array {
+		$root = (int) $job['root'];
+		if ( (int) $post->post_parent === $root && in_array( Paths::strip_trashed_suffix( (string) $post->post_name ), [ $moved['original'], $moved['assigned'] ], true ) ) {
+			++$job['counts']['moved'];
+			return self::row( $job, Subtree::is_live( (string) $post->post_status ), false );
+		}
+		++$job['counts']['left'];
+		$this->keep_original_url( (int) $post->ID, $root, $moved['original'] );
+		return self::row( $job, false, false );
+	}
+
+	/**
+	 * A subpage moved up, then trashed on its own: put back under the root,
+	 * still in the Trash, with the slug it is to get back when restored.
+	 *
+	 * @param array<string,mixed>                                         $job   Job.
+	 * @param WP_Post                                                     $post  Subpage.
+	 * @param array{to:int,original:string,assigned:string,time:int} $moved Its moved row.
+	 * @return array{job:array<string,mixed>,back:bool,stays:bool}
+	 */
+	private function back_in_trash( array $job, WP_Post $post, array $moved ): array {
+		$id = (int) $post->ID;
+		if ( ! $this->mover->reparent( $id, (int) $job['root'] ) ) {
+			++$job['counts']['left'];
+			return self::row( $job, false, true );
+		}
+		if ( $moved['original'] !== $moved['assigned'] && get_post_meta( $id, '_wp_desired_post_slug', true ) === $moved['assigned'] ) {
+			update_post_meta( $id, '_wp_desired_post_slug', $moved['original'] );
+		}
+		++$job['counts']['moved'];
+		return self::row( $job, false, false );
+	}
+
+	/**
+	 * Moves a live subpage back under the root, with its original slug
+	 * unless an editor renamed it since, and keeps the URLs it had.
+	 *
+	 * @param array<string,mixed>                                         $job   Job.
+	 * @param WP_Post                                                     $post  Subpage.
+	 * @param array{to:int,original:string,assigned:string,time:int} $moved Its moved row.
+	 * @return array{job:array<string,mixed>,back:bool,stays:bool}
+	 */
+	private function move_back( array $job, WP_Post $post, array $moved ): array {
+		$id        = (int) $post->ID;
+		$root      = (int) $job['root'];
+		$preferred = ( '' !== $moved['original'] && (string) $post->post_name === $moved['assigned'] ) ? $moved['original'] : '';
+		$interim   = Paths::uri( $post );
+		$result    = $this->mover->move( $id, $root, $preferred );
+		if ( ! $result['moved'] ) {
+			++$job['counts']['left'];
+			return self::row( $job, false, true );
+		}
+
+		if ( $result['recordable'] && $this->recording() && time() - $moved['time'] >= self::INTERIM_AGE ) {
+			// Links made while the parent was in the trash keep working.
+			$this->ledger->record( $id, $interim );
+		}
+		$this->ledger->prune( $id );
+		if ( $result['slug'] !== $moved['original'] ) {
+			$this->keep_original_url( $id, $root, $moved['original'] );
+		}
+		if ( '' !== $preferred ? $result['slug'] !== $preferred : $result['renamed'] ) {
+			++$job['counts']['renamed'];
+		}
+		++$job['counts']['moved'];
+		return self::row( $job, true, false );
+	}
+
+	/**
+	 * What restore_row() returns.
+	 *
+	 * @param array<string,mixed> $job   Job.
+	 * @param bool                $back  Whether the subpage sits under the root out of the Trash.
+	 * @param bool                $stays Whether its row stays.
+	 * @return array{job:array<string,mixed>,back:bool,stays:bool}
+	 */
+	private static function row( array $job, bool $back, bool $stays ): array {
+		return [
+			'job'   => $job,
+			'back'  => $back,
+			'stays' => $stays,
+		];
 	}
 
 	/**

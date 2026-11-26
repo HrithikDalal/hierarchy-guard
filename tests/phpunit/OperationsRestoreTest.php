@@ -362,6 +362,107 @@ final class OperationsRestoreTest extends WP_UnitTestCase {
 		$this->assertSame( [ [ [ $this->ids['team'], $this->ids['history'] ], $this->ids['company'], $this->ids['about'] ] ], $seen );
 	}
 
+	public function test_a_retry_after_a_step_that_died_counts_the_subpages_it_already_moved_back(): void {
+		$this->move_out();
+		$this->age_moved_markers( $this->ids['about'], 2 * HOUR_IN_SECONDS );
+		$this->untrash_raw( $this->ids['about'] );
+		$history = $this->ids['history'];
+		$die     = static function ( $post_id ) use ( $history ): void {
+			if ( $history === (int) $post_id ) {
+				throw new \RuntimeException( 'The request died.' );
+			}
+		};
+		add_action( 'clean_post_cache', $die );
+		try {
+			$this->restore();
+			$this->fail( 'The step dies after moving both back.' );
+		} catch ( \RuntimeException $e ) {
+			remove_action( 'clean_post_cache', $die );
+		}
+		$this->assertSame( $this->ids['about'], (int) get_post( $history )->post_parent, 'Precondition: both are back, their rows not yet deleted.' );
+		$seen = [];
+		add_action(
+			'hierarchy_guard_children_reparented',
+			static function ( array $ids, int $from, int $to ) use ( &$seen ): void {
+				$seen[] = [ $ids, $from, $to ];
+			},
+			10,
+			3
+		);
+
+		$job = $this->restore();
+
+		$this->assertSame( 2, $job['counts']['moved'], 'Both count as moved back.' );
+		$this->assertSame( 0, $job['counts']['left'] );
+		$this->assertSame( [ [ [ $this->ids['team'], $history ], $this->ids['company'], $this->ids['about'] ] ], $seen, 'Listeners hear of both.' );
+		$this->assertSame( [], Markers::rows( Markers::moved_key( $this->ids['about'] ), 10 ) );
+		$this->assertNull( $this->ledger->find( 'page', 'company/about/team' ), 'No URL is recorded for a page that is back at it.' );
+	}
+
+	public function test_a_subpage_an_editor_put_back_under_its_parent_with_another_slug_is_left_as_it_is(): void {
+		$this->move_out();
+		wp_update_post(
+			[
+				'ID'          => $this->ids['team'],
+				'post_parent' => $this->ids['about'],
+				'post_name'   => 'crew',
+			]
+		);
+		$this->untrash_raw( $this->ids['about'] );
+
+		$job = $this->restore();
+
+		$this->assertSame( 1, $job['counts']['left'], 'Not a page a step that died moved back.' );
+		$this->assertSame( 1, $job['counts']['moved'], 'Only history moves back.' );
+		$this->assertSame( 'crew', get_post( $this->ids['team'] )->post_name );
+	}
+
+	public function test_a_listener_that_fails_leaves_the_rows_for_the_retry_to_tell_again(): void {
+		$this->move_out();
+		$this->untrash_raw( $this->ids['about'] );
+		$fail = static function (): void {
+			throw new \RuntimeException( 'Another plugin failed.' );
+		};
+		add_action( 'hierarchy_guard_children_reparented', $fail );
+		try {
+			$this->restore();
+			$this->fail( 'The listener throws.' );
+		} catch ( \RuntimeException $e ) {
+			remove_action( 'hierarchy_guard_children_reparented', $fail );
+		}
+
+		$this->assertCount( 2, Markers::rows( Markers::moved_key( $this->ids['about'] ), 10 ), 'The rows go only after the listeners heard.' );
+		$this->assertSame( 2, $this->restore()['counts']['moved'] );
+	}
+
+	public function test_a_move_back_whose_update_fails_is_left_and_keeps_its_row(): void {
+		global $wpdb;
+		$this->page( 'team', $this->ids['company'] );
+		$this->move_out();
+		$this->trash_raw( $this->ids['team'] );
+		$this->untrash_raw( $this->ids['about'] );
+		$failing = [ $this->ids['team'], $this->ids['history'] ];
+		$break   = static function ( string $query ) use ( $wpdb, $failing ): string {
+			foreach ( $failing as $id ) {
+				if ( str_starts_with( $query, "UPDATE `{$wpdb->posts}`" ) && str_ends_with( $query, "`ID` = {$id}" ) ) {
+					return "UPDATE `{$wpdb->posts}` SET no_such_column = 1 WHERE `ID` = {$id}";
+				}
+			}
+			return $query;
+		};
+		add_filter( 'query', $break );
+		$suppressed = $wpdb->suppress_errors();
+
+		$job = $this->restore();
+
+		$wpdb->suppress_errors( $suppressed );
+		remove_filter( 'query', $break );
+		$this->assertSame( 0, $job['counts']['moved'] );
+		$this->assertSame( 2, $job['counts']['left'], 'A page in the Trash and a live one, neither moved back.' );
+		$this->assertSame( [ $this->ids['team'], $this->ids['history'] ], $this->marked_ids( Markers::moved_key( $this->ids['about'] ) ), 'Their rows stay for a later restore.' );
+		$this->assertSame( $this->ids['company'], (int) get_post( $this->ids['history'] )->post_parent );
+	}
+
 	public function test_subpages_that_did_not_come_back_to_their_url_keep_it(): void {
 		$this->move_out();
 		wp_update_post(

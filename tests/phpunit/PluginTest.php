@@ -330,7 +330,7 @@ final class PluginTest extends WP_UnitTestCase {
 				"Notices::first_sentence 'trashed'"        => 1,
 				// Core's screen base edit, the Pages list.
 				"Notices::render 'edit'"                   => 1,
-				"Operations::restore_moved 'trash'"        => 1,
+				"Operations::restore_row 'trash'"          => 1,
 				"Operations::restore_trashed 'trash'"      => 2,
 				"Operations::step_reparent 'trash'"        => 1,
 				"Operations::step_restore 'trash'"         => 1,
