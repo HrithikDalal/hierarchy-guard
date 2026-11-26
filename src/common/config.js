@@ -7,7 +7,7 @@ const empty = {
 	served: false,
 	urlsChange: false,
 	provider: null,
-	settingsUrl: '',
+	setupUrl: '',
 	policyUrl: '',
 	policies: [],
 	postTypes: [],

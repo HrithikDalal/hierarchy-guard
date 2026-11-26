@@ -172,7 +172,7 @@ final class AssetsTest extends WP_UnitTestCase {
 		$this->assertFalse( $config['served'] );
 		$this->assertFalse( $config['urlsChange'], 'This test site has plain permalinks.' );
 		$this->assertNull( $config['provider'] );
-		$this->assertSame( admin_url( 'options-general.php?page=hierarchy-guard#hierarchy-guard-redirects' ), $config['settingsUrl'] );
+		$this->assertSame( admin_url( 'options-general.php?page=hierarchy-guard#hierarchy-guard-redirects' ), $config['setupUrl'], 'Nothing serves a screen of no type, and no redirect plugin is active.' );
 		$this->assertSame( admin_url( 'options-general.php?page=hierarchy-guard#hierarchy-guard-trash-policy' ), $config['policyUrl'] );
 		$this->assertSame( Settings::POLICY_REPARENT, $config['policy'] );
 		$this->assertSame( [ 'reparent', 'trash_children', 'keep' ], $config['policies'], 'The trash dialog’s options, in order.' );
@@ -183,7 +183,7 @@ final class AssetsTest extends WP_UnitTestCase {
 
 		wp_set_current_user( self::factory()->user->create( [ 'role' => 'editor' ] ) );
 		$editor = ( new Assets( new Providers(), $this->dir ) )->config();
-		$this->assertSame( '', $editor['settingsUrl'], 'Only users who can change the setting get the link.' );
+		$this->assertSame( '', $editor['setupUrl'], 'Only users who can change the setting get the link.' );
 		$this->assertSame( '', $editor['policyUrl'] );
 	}
 

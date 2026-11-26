@@ -328,8 +328,8 @@ final class PluginTest extends WP_UnitTestCase {
 				// A move's result, an array key.
 				"Mover::move 'moved'"                      => 2,
 				// Core's trashed message.
-				"Notices::append 'trashed'"                => 1,
 				"Notices::core_slot 'trashed'"             => 1,
+				"Notices::first_sentence 'trashed'"        => 1,
 				// Core's screen base edit, the Pages list.
 				"Notices::render 'edit'"                   => 1,
 				"Operations::restore_moved 'trash'"        => 1,

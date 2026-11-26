@@ -14,7 +14,7 @@ import { useCallback, useEffect, useRef, useState } from '@wordpress/element';
 import { __ } from '@wordpress/i18n';
 import { store as noticesStore } from '@wordpress/notices';
 import { fetchHierarchy, fetchPairs } from '../common/api';
-import { afterSave, changeNotice, loadSequence } from '../common/change-notice';
+import { afterSave, loadSequence } from '../common/change-notice';
 import config from '../common/config';
 import {
 	countsLine,
@@ -278,7 +278,8 @@ function failedNotice( createNotice, view ) {
 }
 
 /**
- * Raises the notice of a change's redirects, from the first page of its pairs.
+ * Raises the server's notice of a change's redirects (Notices::change_notice()),
+ * which comes with the first page of its pairs.
  *
  * @param {Object}                                                     notice       The notice: status, sentence, view label, setup.
  * @param {(status: string, content: string, options: Object) => void} createNotice The notices store's action.
@@ -292,7 +293,7 @@ function changeNoticeOf( notice, createNotice, view ) {
 	if ( notice.setup ) {
 		actions.push( {
 			label: __( 'Set up redirects', 'hierarchy-guard' ),
-			url: config.settingsUrl,
+			url: notice.setup,
 		} );
 	}
 	createNotice( notice.status, notice.sentence, {
@@ -362,9 +363,8 @@ function useSaveNotice( {
 				setModal( { source, redirects: result.redirects } );
 			fetchPairs( source, 1, 1 )
 				.then( ( pairs ) => {
-					const notice = changeNotice( pairs, result.redirects );
-					if ( current() && notice ) {
-						changeNoticeOf( notice, createNotice, view );
+					if ( current() && pairs.notice ) {
+						changeNoticeOf( pairs.notice, createNotice, view );
 					}
 				} )
 				.catch( () => current() && failedNotice( createNotice, view ) );

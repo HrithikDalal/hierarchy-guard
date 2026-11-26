@@ -49,7 +49,7 @@
 	"CONFIG_SERVED": "served",
 	"CONFIG_URLS_CHANGE": "urlsChange",
 	"CONFIG_PROVIDER": "provider",
-	"CONFIG_SETTINGS_URL": "settingsUrl",
+	"CONFIG_SETUP_URL": "setupUrl",
 	"CONFIG_POLICY_URL": "policyUrl",
 	"CONFIG_POLICY": "policy",
 	"CONFIG_POLICIES": "policies",

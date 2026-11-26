@@ -102,19 +102,19 @@ final class Contract {
 	/**
 	 * The keys of the settings printed before each bundle, Assets::config().
 	 */
-	public const CONFIG_NAMESPACE    = 'namespace';
-	public const CONFIG_SERVED       = 'served';
-	public const CONFIG_URLS_CHANGE  = 'urlsChange';
-	public const CONFIG_PROVIDER     = 'provider';
-	public const CONFIG_SETTINGS_URL = 'settingsUrl';
-	public const CONFIG_POLICY_URL   = 'policyUrl';
-	public const CONFIG_POLICY       = 'policy';
-	public const CONFIG_POLICIES     = 'policies';
-	public const CONFIG_POST_TYPES   = 'postTypes';
-	public const CONFIG_CAP          = 'cap';
-	public const CONFIG_LOCALE       = 'locale';
-	public const CONFIG_REST_NONCE   = 'restNonce';
-	public const CONFIG_REST_URL     = 'restUrl';
+	public const CONFIG_NAMESPACE   = 'namespace';
+	public const CONFIG_SERVED      = 'served';
+	public const CONFIG_URLS_CHANGE = 'urlsChange';
+	public const CONFIG_PROVIDER    = 'provider';
+	public const CONFIG_SETUP_URL   = 'setupUrl';
+	public const CONFIG_POLICY_URL  = 'policyUrl';
+	public const CONFIG_POLICY      = 'policy';
+	public const CONFIG_POLICIES    = 'policies';
+	public const CONFIG_POST_TYPES  = 'postTypes';
+	public const CONFIG_CAP         = 'cap';
+	public const CONFIG_LOCALE      = 'locale';
+	public const CONFIG_REST_NONCE  = 'restNonce';
+	public const CONFIG_REST_URL    = 'restUrl';
 
 	/**
 	 * Core's own names the scripts read from the list screen: a row's id (a

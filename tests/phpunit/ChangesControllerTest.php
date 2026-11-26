@@ -77,6 +77,38 @@ final class ChangesControllerTest extends WP_UnitTestCase {
 		$this->assertSame( [ '/company/about/history/', '/company/about/team/', '/company/about/team/leadership/' ], array_column( $data['pairs'], 'old' ) );
 		$this->assertSame( [ '/company/about/' ], array_column( $data['unresolved'], 'old' ) );
 		$this->assertFalse( $data['capped'], 'While the page is in the Trash, the list is complete.' );
+		$this->assertSame(
+			[
+				'status'   => 'warning',
+				'sentence' => '3 old URLs may now show “Page not found”.',
+				'view'     => 'View redirects (3)',
+				'setup'    => admin_url( 'options-general.php?page=hierarchy-guard#hierarchy-guard-redirects' ),
+			],
+			$data['notice'],
+			'The notice the list screen prints for this change, for the scripts to show.'
+		);
+	}
+
+	public function test_the_pairs_route_s_notice_is_the_one_the_list_prints_whatever_the_page_asked(): void {
+		update_option( Settings::OPTION, [ 'serve_redirects' => true ] );
+
+		$data = $this->get(
+			'/changes/' . $this->change_id . '/pairs',
+			[
+				'page'     => 2,
+				'per_page' => 1,
+			]
+		)->get_data();
+
+		$this->assertSame(
+			[
+				'status'   => 'success',
+				'sentence' => '3 old URLs now redirect to their new pages.',
+				'view'     => '',
+				'setup'    => '',
+			],
+			$data['notice']
+		);
 	}
 
 	/**
@@ -435,7 +467,11 @@ final class ChangesControllerTest extends WP_UnitTestCase {
 	public function test_the_gone_message_says_a_later_change_replaced_them_and_how_long_they_are_kept(): void {
 		$response = $this->get( '/changes/' . wp_generate_uuid4() . '/pairs' );
 
-		$this->assertSame( 'These redirects are no longer available. A later change replaced them. Each change’s redirects are listed for 30 minutes.', $response->get_data()['message'] );
+		$this->assertSame( 'These redirects are no longer available. A later change replaced them. Each change’s redirects are listed for 30 minutes. Find them on the Redirects tab.', $response->get_data()['message'] );
+
+		wp_set_current_user( self::factory()->user->create( [ 'role' => 'editor' ] ) );
+		$response = $this->get( '/changes/' . $this->change_id . '/pairs' );
+		$this->assertSame( 'These redirects are no longer available. Each change’s redirects are listed for 30 minutes.', $response->get_data()['message'], 'Only a user who can open the Redirects tab is sent there.' );
 	}
 
 	public function test_the_gone_message_of_an_expired_change_says_only_how_long_they_are_kept(): void {
@@ -446,6 +482,6 @@ final class ChangesControllerTest extends WP_UnitTestCase {
 		$response = $this->get( '/changes/' . $this->change_id . '/pairs' );
 
 		$this->assertSame( 404, $response->get_status() );
-		$this->assertSame( 'These redirects are no longer available. Each change’s redirects are listed for 30 minutes.', $response->get_data()['message'], 'Nothing replaced them.' );
+		$this->assertSame( 'These redirects are no longer available. Each change’s redirects are listed for 30 minutes. Find them on the Redirects tab.', $response->get_data()['message'], 'Nothing replaced them.' );
 	}
 }

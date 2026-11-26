@@ -9,6 +9,7 @@ declare( strict_types=1 );
 
 namespace HierarchyGuard\REST;
 
+use HierarchyGuard\Admin\Notices;
 use HierarchyGuard\Export\Csv;
 use HierarchyGuard\Redirects\Pairs;
 use HierarchyGuard\Subtree;
@@ -44,14 +45,23 @@ final class Changes_Controller {
 	private Pairs $pairs;
 
 	/**
+	 * Notices.
+	 *
+	 * @var Notices
+	 */
+	private Notices $notices;
+
+	/**
 	 * Constructor.
 	 *
-	 * @param Change_Log $log   Change log.
-	 * @param Pairs      $pairs Pairs.
+	 * @param Change_Log $log     Change log.
+	 * @param Pairs      $pairs   Pairs.
+	 * @param Notices    $notices The notices, whose model of a change's notice the pairs carry.
 	 */
-	public function __construct( Change_Log $log, Pairs $pairs ) {
-		$this->log   = $log;
-		$this->pairs = $pairs;
+	public function __construct( Change_Log $log, Pairs $pairs, Notices $notices ) {
+		$this->log     = $log;
+		$this->pairs   = $pairs;
+		$this->notices = $notices;
 	}
 
 	/**
@@ -115,7 +125,8 @@ final class Changes_Controller {
 	}
 
 	/**
-	 * GET /changes/{id}/pairs.
+	 * GET /changes/{id}/pairs: one page of pairs, and the change's notice as
+	 * Notices::change_notice() words it, which the scripts show.
 	 *
 	 * @param WP_REST_Request $request Request.
 	 * @return WP_REST_Response|WP_Error
@@ -125,7 +136,8 @@ final class Changes_Controller {
 		if ( $collected instanceof WP_Error ) {
 			return $collected;
 		}
-		return new WP_REST_Response( $this->pairs->page( $collected, (int) $request['page'], (int) $request['per_page'] ) );
+		$notice = [ 'notice' => $this->notices->change_notice( (array) $this->log->latest( get_current_user_id() ) ) ];
+		return new WP_REST_Response( $this->pairs->page( $collected, (int) $request['page'], (int) $request['per_page'] ) + $notice );
 	}
 
 	/**
@@ -164,6 +176,10 @@ final class Changes_Controller {
 				_n( 'Each change’s redirects are listed for %s minute.', 'Each change’s redirects are listed for %s minutes.', $minutes, 'hierarchy-guard' ),
 				number_format_i18n( $minutes )
 			);
+			if ( current_user_can( 'manage_options' ) ) {
+				/* translators: "them" are the redirects the user asked for. */
+				$message .= ' ' . __( 'Find them on the Redirects tab.', 'hierarchy-guard' );
+			}
 			return self::gone( $message );
 		}
 
