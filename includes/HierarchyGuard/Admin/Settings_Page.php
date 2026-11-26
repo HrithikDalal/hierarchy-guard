@@ -522,7 +522,10 @@ final class Settings_Page {
 		} else {
 			$help = __( 'No redirect plugin was found.', 'hierarchy-guard' ) . ' ' . __( 'Turn this on so old URLs reach their new pages.', 'hierarchy-guard' );
 		}
-		$help .= ' ' . __( 'URL changes are recorded either way.', 'hierarchy-guard' );
+		if ( Paths::pretty() ) {
+			// Under plain permalinks nothing is recorded.
+			$help .= ' ' . __( 'URL changes are recorded either way.', 'hierarchy-guard' );
+		}
 		echo '<p class="description">' . esc_html( $help ) . '</p>';
 	}
 }

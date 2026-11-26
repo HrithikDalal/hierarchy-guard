@@ -320,7 +320,18 @@ final class SettingsPageTest extends WP_UnitTestCase {
 		$this->assertStringNotContainsString( 'hierarchy-guard-policy-keep', $html );
 	}
 
+	public function test_under_plain_permalinks_the_redirects_help_says_nothing_about_recording(): void {
+		$this->set_permalink_structure( '' );
+		update_option( Settings::OPTION, [ 'serve_redirects' => true ] );
+		ob_start();
+		$this->page->render_serve_redirects();
+		$html = (string) ob_get_clean();
+
+		$this->assertStringContainsString( '<p class="description">No redirect plugin was found.</p>', $html, 'Nothing is recorded under plain permalinks.' );
+	}
+
 	public function test_the_redirects_help_asks_to_turn_them_on_only_while_they_are_off(): void {
+		$this->set_permalink_structure( '/%postname%/' );
 		ob_start();
 		$this->page->render_serve_redirects();
 		$off = (string) ob_get_clean();
