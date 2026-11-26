@@ -242,7 +242,8 @@ final class Operations {
 	}
 
 	/**
-	 * Moves the trashed root's live children to the nearest live ancestor.
+	 * Moves the trashed root's live children up, where
+	 * Trash_Handler::moves_under() put them when the page was trashed.
 	 *
 	 * @param array<string,mixed> $job   Job.
 	 * @param int                 $moves Most children to look at.
@@ -259,62 +260,18 @@ final class Operations {
 			return $job;
 		}
 
-		$to = (int) $job['to'];
-		if ( $to > 0 && ! Subtree::is_live( Subtree::status( $to ) ) ) {
-			// The target went to the trash or away since the last step: move up past it.
-			$post           = get_post( $root );
-			$to             = $post instanceof WP_Post ? Subtree::nearest_live_ancestor( $post ) : 0;
-			$job['to']      = $to;
-			$job['aliased'] = false;
-		}
-
-		// A subpage must not take the slug the trashed page reclaims when it comes back under the same parent.
-		$root_post = get_post( $root );
-		$reserved  = '';
-		if ( $root_post instanceof WP_Post && (int) $root_post->post_parent === $to ) {
-			$reserved = (string) get_post_meta( $root, '_wp_desired_post_slug', true );
-			if ( '' === $reserved ) {
-				$reserved = Paths::strip_trashed_suffix( (string) $root_post->post_name );
-			}
-		}
-
+		$job      = self::retarget( $job );
+		$reserved = self::reserved_slug( $root, (int) $job['to'] );
 		$type     = (string) $job['post_type'];
 		$children = Subtree::live_children( $root, $type, $moves, (int) $job['cursor'] );
 		_prime_post_caches( $children, false, false );
 		$core  = Request::core_ids();
 		$moved = [];
-		$now   = time();
-
 		foreach ( $children as $child_id ) {
 			$job['cursor'] = $child_id;
-			if ( in_array( $child_id, $core, true ) ) {
-				// Core trashes this one next in its bulk loop, with its own policy.
-				continue;
-			}
-			if ( ! $this->can( (int) $job['user'], 'edit_post', $child_id ) ) {
-				$job = $this->keep( $job, $child_id, true );
-				continue;
-			}
-
-			$result = $this->mover->move( $child_id, $to, '', $reserved );
-			if ( ! $result['moved'] ) {
-				$job = $this->keep( $job, $child_id, false );
-				continue;
-			}
-
-			Markers::add( $child_id, Markers::moved_key( $root ), Markers::encode_moved( $to, $result['old_slug'], $result['slug'], $now ) );
-			if ( $result['renamed'] ) {
-				++$job['counts']['renamed'];
-				if ( $result['recordable'] && $this->recording() ) {
-					// The alias on the new parent can't reach a renamed slug, so record it here.
-					$this->ledger->record( $child_id, $result['old_path'] );
-				}
-			}
-			++$job['counts']['moved'];
-			$moved[] = $child_id;
-			if ( empty( $job['aliased'] ) ) {
-				// Right after the first move, so a step that dies later still leaves the old URLs a route.
-				$job = $this->record_aliases( $job );
+			// Core trashes one it is about to reach in its bulk loop, with its own policy.
+			if ( ! in_array( $child_id, $core, true ) ) {
+				$job = $this->move_child( $job, $child_id, $reserved, $moved );
 			}
 		}
 
@@ -332,12 +289,82 @@ final class Operations {
 			 * @param int   $from The parent they left: the trashed page, or on restore the page they had moved up to, 0 for top level.
 			 * @param int   $to   Their new parent, 0 for top level.
 			 */
-			do_action( 'hierarchy_guard_children_reparented', $moved, $root, $to );
+			do_action( 'hierarchy_guard_children_reparented', $moved, $root, (int) $job['to'] );
 		}
 
 		// A budget that ended on the last child leaves nothing to queue.
 		$job['finished'] = count( $children ) < $moves || [] === Subtree::live_children( $root, $type, 1, (int) $job['cursor'] );
 		return $job;
+	}
+
+	/**
+	 * The job with a live target: one that went to the trash or away since
+	 * the last step is passed for where the subpages move now, as
+	 * Trash_Handler::moves_under() decides it.
+	 *
+	 * @param array<string,mixed> $job Job.
+	 * @return array<string,mixed>
+	 */
+	private static function retarget( array $job ): array {
+		$to = (int) $job['to'];
+		if ( $to <= 0 || Subtree::is_live( Subtree::status( $to ) ) ) {
+			return $job;
+		}
+		$post           = get_post( (int) $job['root'] );
+		$job['to']      = $post instanceof WP_Post ? Trash_Handler::moves_under( $post ) : 0;
+		$job['aliased'] = false;
+		return $job;
+	}
+
+	/**
+	 * The slug a subpage must not take under its new parent: the one the
+	 * trashed page reclaims when it comes back under that same parent.
+	 *
+	 * @param int $root_id Trashed page.
+	 * @param int $to      New parent.
+	 * @return string '' when the page comes back under another parent.
+	 */
+	private static function reserved_slug( int $root_id, int $to ): string {
+		$root = get_post( $root_id );
+		if ( ! $root instanceof WP_Post || (int) $root->post_parent !== $to ) {
+			return '';
+		}
+		$reserved = (string) get_post_meta( $root_id, '_wp_desired_post_slug', true );
+		return '' !== $reserved ? $reserved : Paths::strip_trashed_suffix( (string) $root->post_name );
+	}
+
+	/**
+	 * Moves one child of the trashed root up and marks it, or counts it as
+	 * kept when the user may not edit it or the move failed.
+	 *
+	 * @param array<string,mixed> $job      Job.
+	 * @param int                 $child_id Child.
+	 * @param string              $reserved Slug the move must not take.
+	 * @param int[]               $moved    The step's moved children, added to.
+	 * @return array<string,mixed>
+	 */
+	private function move_child( array $job, int $child_id, string $reserved, array &$moved ): array {
+		if ( ! $this->can( (int) $job['user'], 'edit_post', $child_id ) ) {
+			return $this->keep( $job, $child_id, true );
+		}
+		$to     = (int) $job['to'];
+		$result = $this->mover->move( $child_id, $to, '', $reserved );
+		if ( ! $result['moved'] ) {
+			return $this->keep( $job, $child_id, false );
+		}
+
+		Markers::add( $child_id, Markers::moved_key( (int) $job['root'] ), Markers::encode_moved( $to, $result['old_slug'], $result['slug'], time() ) );
+		if ( $result['renamed'] ) {
+			++$job['counts']['renamed'];
+			if ( $result['recordable'] && $this->recording() ) {
+				// The alias on the new parent can't reach a renamed slug, so record it here.
+				$this->ledger->record( $child_id, $result['old_path'] );
+			}
+		}
+		++$job['counts']['moved'];
+		$moved[] = $child_id;
+		// Right after the first move, so a step that dies later still leaves the old URLs a route.
+		return empty( $job['aliased'] ) ? $this->record_aliases( $job ) : $job;
 	}
 
 	/**
@@ -349,84 +376,139 @@ final class Operations {
 	 * @return array<string,mixed>
 	 */
 	private function step_trash_children( array $job, int $moves, int $calls ): array {
-		$root = (int) $job['root'];
 		// With the trash turned off, wp_trash_post() would delete the subpages for good.
-		if ( 'trash' !== Subtree::status( $root ) || Trash_Handler::trash_is_off() ) {
+		if ( 'trash' !== Subtree::status( (int) $job['root'] ) || Trash_Handler::trash_is_off() ) {
 			$job['finished'] = true;
 			return $job;
 		}
 
-		$type    = (string) $job['post_type'];
-		$core    = Request::core_ids();
-		$special = array_values( array_filter( array_map( 'intval', [ get_option( 'page_on_front' ), get_option( 'page_for_posts' ), get_option( 'wp_page_for_privacy_policy' ) ] ) ) );
-		$stack   = (array) $job['stack'];
-		$seen    = 0;
-		$used    = 0;
+		$walk = [
+			'stack' => (array) $job['stack'],
+			'seen'  => 0,
+			'used'  => 0,
+		];
+		while ( [] !== $walk['stack'] && $walk['used'] < $calls && $walk['seen'] < $moves ) {
+			[ $job, $walk ] = $this->trash_level( $job, $walk, min( $calls - $walk['used'], $moves - $walk['seen'] ) );
+		}
 
-		while ( [] !== $stack && $used < $calls && $seen < $moves ) {
-			$top    = count( $stack ) - 1;
-			$parent = (int) $stack[ $top ][0];
-			$kids   = Subtree::live_children( $parent, $type, min( $calls - $used, $moves - $seen ), (int) $stack[ $top ][1] );
-			if ( [] === $kids ) {
-				array_pop( $stack );
+		$job['stack']    = self::live_frames( $walk['stack'], (string) $job['post_type'] );
+		$job['work']     = [
+			'moves' => $walk['seen'],
+			'calls' => $walk['used'],
+		];
+		$job['finished'] = [] === $job['stack'];
+
+		return $job;
+	}
+
+	/**
+	 * Trashes the next live children of the deepest page on the stack, and
+	 * puts those of them with live children of their own on top of it.
+	 *
+	 * @param array<string,mixed>                       $job   Job.
+	 * @param array{stack:array<int,int[]>,seen:int,used:int} $walk  The stack, and the subpages seen and core calls used so far.
+	 * @param int                                       $limit Most children to look at.
+	 * @return array{0:array<string,mixed>,1:array{stack:array<int,int[]>,seen:int,used:int}}
+	 */
+	private function trash_level( array $job, array $walk, int $limit ): array {
+		$type = (string) $job['post_type'];
+		$top  = count( $walk['stack'] ) - 1;
+		$kids = Subtree::live_children( (int) $walk['stack'][ $top ][0], $type, $limit, (int) $walk['stack'][ $top ][1] );
+		if ( [] === $kids ) {
+			array_pop( $walk['stack'] );
+			return [ $job, $walk ];
+		}
+		_prime_post_caches( $kids, false, true );
+
+		$core        = Request::core_ids();
+		$special     = array_values( array_filter( array_map( 'intval', [ get_option( 'page_on_front' ), get_option( 'page_for_posts' ), get_option( 'wp_page_for_privacy_policy' ) ] ) ) );
+		$now_trashed = [];
+		foreach ( $kids as $kid ) {
+			$walk['stack'][ $top ][1] = $kid;
+			++$walk['seen'];
+			if ( in_array( $kid, $core, true ) ) {
 				continue;
 			}
-			_prime_post_caches( $kids, false, false );
-
-			$now_trashed = [];
-			foreach ( $kids as $kid ) {
-				$stack[ $top ][1] = $kid;
-				++$seen;
-				if ( in_array( $kid, $core, true ) ) {
-					continue;
-				}
-				if ( in_array( $kid, $special, true ) ) {
-					// Trashing the front page, posts page or privacy page would change site settings.
-					$job = $this->keep( $job, $kid, false );
-					continue;
-				}
-				if ( ! $this->can( (int) $job['user'], 'delete_post', $kid ) ) {
-					$job = $this->keep( $job, $kid, true );
-					continue;
-				}
-
-				++$used;
-				// Marked first, so the row exists even if this request dies right after the trash; once, however often a step that died tried it.
-				if ( ! metadata_exists( 'post', $kid, Markers::trashed_key( $root ) ) ) {
-					Markers::add( $kid, Markers::trashed_key( $root ), '1' );
-				}
-				Guard::run( [ $kid ], static fn() => wp_trash_post( $kid ) );
-				// A pre_trash_post filter can answer true without trashing, so the status decides.
-				if ( 'trash' === Subtree::status( $kid ) ) {
-					++$job['counts']['trashed'];
-					$now_trashed[] = $kid;
-					continue;
-				}
-
-				Markers::remove_key( $kid, Markers::trashed_key( $root ) );
-				$job = $this->keep( $job, $kid, false );
-			}
-
-			foreach ( array_reverse( Subtree::with_live_children( $now_trashed, $type ) ) as $parent_id ) {
-				$stack[] = [ $parent_id, 0 ];
+			$result        = $this->trash_child( $job, $kid, $special );
+			$job           = $result['job'];
+			$walk['used'] += $result['calls'];
+			if ( $result['in_trash'] ) {
+				$now_trashed[] = $kid;
 			}
 		}
 
-		// A budget that ended on the last subpage leaves nothing to queue: drop the frames with no live child left.
+		foreach ( array_reverse( Subtree::with_live_children( $now_trashed, $type ) ) as $parent_id ) {
+			$walk['stack'][] = [ $parent_id, 0 ];
+		}
+		return [ $job, $walk ];
+	}
+
+	/**
+	 * Trashes one subpage through core and marks it, or counts it as kept:
+	 * a page the site's settings name, one the user may not trash, or one a
+	 * filter kept out of the trash.
+	 *
+	 * @param array<string,mixed> $job     Job.
+	 * @param int                 $kid     Subpage.
+	 * @param int[]               $special The front page, posts page and privacy page.
+	 * @return array{job:array<string,mixed>,calls:int,in_trash:bool}
+	 */
+	private function trash_child( array $job, int $kid, array $special ): array {
+		// Trashing the front page, posts page or privacy page would change site settings.
+		if ( in_array( $kid, $special, true ) ) {
+			return self::trashed( $this->keep( $job, $kid, false ), 0, false );
+		}
+		if ( ! $this->can( (int) $job['user'], 'delete_post', $kid ) ) {
+			return self::trashed( $this->keep( $job, $kid, true ), 0, false );
+		}
+
+		$key = Markers::trashed_key( (int) $job['root'] );
+		// Marked first, so the row exists even if this request dies right after the trash; once, however often a step that died tried it.
+		if ( ! metadata_exists( 'post', $kid, $key ) ) {
+			Markers::add( $kid, $key, '1' );
+		}
+		Guard::run( [ $kid ], static fn() => wp_trash_post( $kid ) );
+		// A pre_trash_post filter can answer true without trashing, so the status decides.
+		if ( 'trash' === Subtree::status( $kid ) ) {
+			++$job['counts']['trashed'];
+			return self::trashed( $job, 1, true );
+		}
+		Markers::remove_key( $kid, $key );
+		return self::trashed( $this->keep( $job, $kid, false ), 1, false );
+	}
+
+	/**
+	 * What trash_child() returns.
+	 *
+	 * @param array<string,mixed> $job      Job.
+	 * @param int                 $calls    Core trash calls made.
+	 * @param bool                $in_trash Whether the subpage is in the trash now.
+	 * @return array{job:array<string,mixed>,calls:int,in_trash:bool}
+	 */
+	private static function trashed( array $job, int $calls, bool $in_trash ): array {
+		return [
+			'job'      => $job,
+			'calls'    => $calls,
+			'in_trash' => $in_trash,
+		];
+	}
+
+	/**
+	 * The stack without the frames at its top that have no live child left
+	 * past their cursor, so a budget that ended on the last subpage leaves
+	 * nothing to queue.
+	 *
+	 * @param array<int,int[]> $stack Frames of page and cursor.
+	 * @param string           $type  Post type.
+	 * @return array<int,int[]>
+	 */
+	private static function live_frames( array $stack, string $type ): array {
 		$frame = end( $stack );
 		while ( false !== $frame && [] === Subtree::live_children( (int) $frame[0], $type, 1, (int) $frame[1] ) ) {
 			array_pop( $stack );
 			$frame = end( $stack );
 		}
-
-		$job['stack']    = $stack;
-		$job['work']     = [
-			'moves' => $seen,
-			'calls' => $used,
-		];
-		$job['finished'] = [] === $stack;
-
-		return $job;
+		return $stack;
 	}
 
 	/**

@@ -184,7 +184,7 @@ final class ProcessorTest extends WP_UnitTestCase {
 		$this->assertFalse( $this->queue->is_scheduled(), 'The failed root waits for the watchdog, not the next page load.' );
 		$this->assertNotFalse( wp_next_scheduled( Queue::WATCHDOG ) );
 		if ( null !== $reports ) {
-			$this->assertSame( [ "HierarchyGuard\\Batch\\Processor::handle(): The background job for post {$about} failed: Another plugin failed." ], $reports );
+			$this->assertSame( [ "HierarchyGuard\\Batch\\Processor::step_root(): The background job for post {$about} failed: Another plugin failed." ], $reports );
 		}
 	}
 
@@ -206,7 +206,7 @@ final class ProcessorTest extends WP_UnitTestCase {
 		$this->assertSame( 0, $finished, 'Not reported as finished.' );
 		$this->assertSame( [ $this->ids['about'] ], $this->queue->roots(), 'Left for the watchdog, as any failing step.' );
 		if ( null !== $reports ) {
-			$this->assertSame( [ "HierarchyGuard\\Batch\\Processor::handle(): The background job for post {$this->ids['about']} failed: Unhandled match case 'trash_childrn'" ], $reports );
+			$this->assertSame( [ "HierarchyGuard\\Batch\\Processor::step_root(): The background job for post {$this->ids['about']} failed: Unhandled match case 'trash_childrn'" ], $reports );
 		}
 	}
 
