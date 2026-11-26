@@ -383,18 +383,80 @@ function useSaveNotice( {
 }
 
 /**
+ * The warning in the document sidebar's status area before a save that
+ * changes the URLs of a page with subpages: the server says whether it does.
+ *
+ * @param {Object}      props           Props.
+ * @param {Object|null} props.data      The hierarchy, or null.
+ * @param {boolean}     props.urlEdited Whether the slug or parent differs from the saved one.
+ * @return {Element|null} Warning.
+ */
+function SaveWarning( { data, urlEdited } ) {
+	if ( ! data || ! data.urls_change || ! urlEdited ) {
+		return null;
+	}
+	if ( ! data.descendants.count ) {
+		return null;
+	}
+	return (
+		<PluginPostStatusInfo className="hierarchy-guard-save-warning">
+			<Notice status="warning" isDismissible={ false }>
+				{ saveWarning(
+					data.descendants.count,
+					data.descendants.capped,
+					data.redirects.served
+				) }
+			</Notice>
+		</PluginPostStatusInfo>
+	);
+}
+
+/**
+ * The panel's content: the error, the spinner until the hierarchy loads,
+ * then what is above and below the page.
+ *
+ * @param {Object}      props       Props.
+ * @param {Object|null} props.data  The hierarchy, or null.
+ * @param {string}      props.error Why it couldn't be loaded, or ''.
+ * @return {Element} Content.
+ */
+function PanelBody( { data, error } ) {
+	let body = null;
+	if ( data ) {
+		body = <Overview data={ data } />;
+	} else if ( ! error ) {
+		body = (
+			<>
+				<Spinner />
+				<span className="screen-reader-text">{ loadingText() }</span>
+			</>
+		);
+	}
+	return (
+		<>
+			{ error && (
+				<Notice status="error" isDismissible={ false }>
+					{ error }
+				</Notice>
+			) }
+			{ body }
+		</>
+	);
+}
+
+/**
  * The plugin.
  *
  * @return {Element|null} Its parts, or null for unsupported types.
  */
 export default function HierarchyPlugin() {
 	const edited = useEditedPost();
-	const { postId, postType, urlEdited, opened } = edited;
-	const supported = config.postTypes.includes( postType );
+	const supported = config.postTypes.includes( edited.postType );
 	// Load once something shows the data: the panel, or the warning before a save.
-	const needed = supported && !! postId && ( opened || urlEdited );
+	const needed =
+		supported && !! edited.postId && ( edited.opened || edited.urlEdited );
 	const { data, error, load, baseline } = useHierarchy(
-		postId,
+		edited.postId,
 		needed,
 		edited.status
 	);
@@ -402,7 +464,7 @@ export default function HierarchyPlugin() {
 	useSaveNotice( { ...edited, load, baseline, setModal } );
 
 	// The spinner shows in the open panel until the hierarchy or an error does.
-	const spinning = waiting( supported && opened, data, error );
+	const spinning = waiting( supported && edited.opened, data, error );
 	useEffect( () => {
 		if ( spinning ) {
 			speakLoading();
@@ -412,42 +474,15 @@ export default function HierarchyPlugin() {
 	if ( ! supported ) {
 		return null;
 	}
-
-	// The server says whether a save that moves this page changes its URL.
-	const warns =
-		data && data.urls_change && urlEdited && data.descendants.count > 0;
 	return (
 		<>
-			{ warns && (
-				<PluginPostStatusInfo className="hierarchy-guard-save-warning">
-					<Notice status="warning" isDismissible={ false }>
-						{ saveWarning(
-							data.descendants.count,
-							data.descendants.capped,
-							data.redirects.served
-						) }
-					</Notice>
-				</PluginPostStatusInfo>
-			) }
+			<SaveWarning data={ data } urlEdited={ edited.urlEdited } />
 			<PluginDocumentSettingPanel
 				name="hierarchy-guard"
 				title={ __( 'Hierarchy', 'hierarchy-guard' ) }
 				className="hierarchy-guard-panel"
 			>
-				{ error && (
-					<Notice status="error" isDismissible={ false }>
-						{ error }
-					</Notice>
-				) }
-				{ ! data && ! error && (
-					<>
-						<Spinner />
-						<span className="screen-reader-text">
-							{ loadingText() }
-						</span>
-					</>
-				) }
-				{ data && <Overview data={ data } /> }
+				<PanelBody data={ data } error={ error } />
 			</PluginDocumentSettingPanel>
 			{ modal && (
 				<RedirectsModal

@@ -294,6 +294,27 @@ function Pager( { data, page, loading, setPage } ) {
 }
 
 /**
+ * The link that opens the detected redirect plugin's own screen.
+ *
+ * @param {Object} props          Props.
+ * @param {Object} props.provider The redirect plugin detected, with its `url`.
+ * @return {Element} Link.
+ */
+function OpenPlugin( { provider } ) {
+	return (
+		<ExternalLink href={ provider.url }>
+			{ provider.name
+				? sprintf(
+						/* translators: %s: name of the redirect plugin. */
+						__( 'Open %s', 'hierarchy-guard' ),
+						provider.name
+					)
+				: __( 'Open the redirect plugin', 'hierarchy-guard' ) }
+		</ExternalLink>
+	);
+}
+
+/**
  * The modal's buttons: open the redirect plugin while the server doesn't
  * serve the type, copy, download, and set redirects up where the server
  * offers it (config.setupUrl, Notices::setup_url()).
@@ -308,39 +329,31 @@ function Pager( { data, page, loading, setPage } ) {
  * @return {Element} Buttons.
  */
 function Actions( { source, data, served, provider, copy, copyAll } ) {
-	const name = provider && provider.name ? provider.name : '';
-	const layout = provider ? provider.csv : contract.CSV_GENERIC;
+	const opens = ! served && !! provider && !! provider.url;
 	return (
 		<div className="hierarchy-guard-modal__actions">
-			{ ! served && provider && provider.url && (
-				<ExternalLink href={ provider.url }>
-					{ name
-						? sprintf(
-								/* translators: %s: name of the redirect plugin. */
-								__( 'Open %s', 'hierarchy-guard' ),
-								name
-							)
-						: __( 'Open the redirect plugin', 'hierarchy-guard' ) }
-				</ExternalLink>
-			) }
+			{ opens && <OpenPlugin provider={ provider } /> }
 			{ data.total > 0 && (
-				<Button
-					variant="tertiary"
-					onClick={ copyAll }
-					isBusy={ copy.busy }
-					disabled={ copy.busy }
-				>
-					{ copy.done || __( 'Copy as text', 'hierarchy-guard' ) }
-				</Button>
-			) }
-			{ data.total > 0 && (
-				<Button
-					variant="secondary"
-					href={ csvUrl( source, layout ) }
-					download
-				>
-					{ csvLabel( provider ) }
-				</Button>
+				<>
+					<Button
+						variant="tertiary"
+						onClick={ copyAll }
+						isBusy={ copy.busy }
+						disabled={ copy.busy }
+					>
+						{ copy.done || __( 'Copy as text', 'hierarchy-guard' ) }
+					</Button>
+					<Button
+						variant="secondary"
+						href={ csvUrl(
+							source,
+							provider ? provider.csv : contract.CSV_GENERIC
+						) }
+						download
+					>
+						{ csvLabel( provider ) }
+					</Button>
+				</>
 			) }
 			{ config.setupUrl && (
 				<Button variant="primary" href={ config.setupUrl }>
@@ -348,6 +361,78 @@ function Actions( { source, data, served, provider, copy, copyAll } ) {
 				</Button>
 			) }
 		</div>
+	);
+}
+
+/**
+ * What the modal shows once a page of pairs is loaded.
+ *
+ * @param {Object}                 props          Props.
+ * @param {Object}                 props.source   The change.
+ * @param {Object}                 props.data     A page of pairs.
+ * @param {number}                 props.page     The page asked for.
+ * @param {boolean}                props.loading  Whether a page loads.
+ * @param {function(number): void} props.setPage  Asks for a page.
+ * @param {boolean}                props.served   Whether the server serves the type.
+ * @param {Object|null}            props.provider The redirect plugin detected.
+ * @param {boolean}                props.editor   Whether the block editor shows it.
+ * @param {Object}                 props.copying  From useCopyAll().
+ * @return {Element} Body.
+ */
+function ModalBody( {
+	source,
+	data,
+	page,
+	loading,
+	setPage,
+	served,
+	provider,
+	editor,
+	copying,
+} ) {
+	const { copy, copyAll, fallback } = copying;
+	return (
+		<>
+			{ data.total > 0 && <p>{ introSentence( served, provider ) }</p> }
+			<PairsTable data={ data } loading={ loading } />
+			{ data.unresolved.map( ( row ) => (
+				<p key={ row.old } className="description">
+					{ unresolvedSentence( row, editor ) }
+				</p>
+			) ) }
+			{ data.pages > 1 && (
+				<Pager
+					data={ data }
+					page={ page }
+					loading={ loading }
+					setPage={ setPage }
+				/>
+			) }
+			{ copy.text && (
+				<textarea
+					ref={ fallback }
+					className="large-text code"
+					rows={ 6 }
+					readOnly
+					value={ copy.text }
+					aria-label={ __( 'Redirects as text', 'hierarchy-guard' ) }
+					onFocus={ ( event ) => event.target.select() }
+				/>
+			) }
+			<Actions
+				source={ source }
+				data={ data }
+				served={ served }
+				provider={ provider }
+				copy={ copy }
+				copyAll={ copyAll }
+			/>
+			{ shownImportNotes( data, provider ).map( ( note ) => (
+				<p key={ note } className="description">
+					{ note }
+				</p>
+			) ) }
+		</>
 	);
 }
 
@@ -369,9 +454,8 @@ export default function RedirectsModal( {
 } ) {
 	const [ page, setPage ] = useState( 1 );
 	const { data, loading, error, setError } = usePairsPage( source, page );
-	const { copy, copyAll, fallback } = useCopyAll( source, setError );
+	const copying = useCopyAll( source, setError );
 	const served = Boolean( redirects.served );
-	const provider = redirects.provider || null;
 
 	// The spinner shows until the first page of pairs or an error does.
 	const spinning = waiting( loading, data, error );
@@ -406,52 +490,17 @@ export default function RedirectsModal( {
 				</>
 			) }
 			{ data && (
-				<>
-					{ data.total > 0 && (
-						<p>{ introSentence( served, provider ) }</p>
-					) }
-					<PairsTable data={ data } loading={ loading } />
-					{ data.unresolved.map( ( row ) => (
-						<p key={ row.old } className="description">
-							{ unresolvedSentence( row, editor ) }
-						</p>
-					) ) }
-					{ data.pages > 1 && (
-						<Pager
-							data={ data }
-							page={ page }
-							loading={ loading }
-							setPage={ setPage }
-						/>
-					) }
-					{ copy.text && (
-						<textarea
-							ref={ fallback }
-							className="large-text code"
-							rows={ 6 }
-							readOnly
-							value={ copy.text }
-							aria-label={ __(
-								'Redirects as text',
-								'hierarchy-guard'
-							) }
-							onFocus={ ( event ) => event.target.select() }
-						/>
-					) }
-					<Actions
-						source={ source }
-						data={ data }
-						served={ served }
-						provider={ provider }
-						copy={ copy }
-						copyAll={ copyAll }
-					/>
-					{ shownImportNotes( data, provider ).map( ( note ) => (
-						<p key={ note } className="description">
-							{ note }
-						</p>
-					) ) }
-				</>
+				<ModalBody
+					source={ source }
+					data={ data }
+					page={ page }
+					loading={ loading }
+					setPage={ setPage }
+					served={ served }
+					provider={ redirects.provider || null }
+					editor={ editor }
+					copying={ copying }
+				/>
 			) }
 		</Modal>
 	);
