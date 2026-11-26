@@ -11,6 +11,7 @@ namespace HierarchyGuard\Admin;
 
 use HierarchyGuard\Redirects\Overrides;
 use HierarchyGuard\Redirects\Records;
+use HierarchyGuard\Settings;
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -368,7 +369,7 @@ final class Redirect_Edit {
 			return $this->gone();
 		}
 		if ( is_wp_error( $result ) ) {
-			add_settings_error( 'hierarchy_guard', $result->get_error_code(), esc_html( $result->get_error_message() ), 'error' );
+			add_settings_error( Settings::GROUP, $result->get_error_code(), esc_html( $result->get_error_message() ), 'error' );
 			$this->refused = [
 				'id'      => $id,
 				'url'     => $url,
@@ -465,7 +466,7 @@ final class Redirect_Edit {
 	 * @return string
 	 */
 	private function notice( string $message, string $type ): string {
-		add_settings_error( 'hierarchy_guard', 'hierarchy_guard_redirects', $message, $type );
+		add_settings_error( Settings::GROUP, 'hierarchy_guard_redirects', $message, $type );
 		set_transient( 'settings_errors', get_settings_errors(), 30 );
 		return $this->tab_url( true );
 	}
