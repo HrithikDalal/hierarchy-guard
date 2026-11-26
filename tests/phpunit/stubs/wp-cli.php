@@ -9,6 +9,8 @@ declare( strict_types=1 );
 
 // phpcs:disable WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedClassFound -- WP-CLI's own name, stubbed for tests.
 
+require_once __DIR__ . '/wp-cli-halted.php';
+
 /**
  * Records the lines a command prints.
  */
@@ -46,5 +48,16 @@ class WP_CLI {
 	 */
 	public static function success( $message ): void {
 		self::$lines[] = 'Success: ' . $message;
+	}
+
+	/**
+	 * Records an error line and stops the command, as WP-CLI's exit does.
+	 *
+	 * @param string $message Line.
+	 * @throws WP_CLI_Halted Always.
+	 */
+	public static function error( $message ): void {
+		self::$lines[] = 'Error: ' . $message;
+		throw new WP_CLI_Halted( (string) $message );
 	}
 }

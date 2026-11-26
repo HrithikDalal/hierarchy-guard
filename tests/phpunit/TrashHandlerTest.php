@@ -1235,12 +1235,25 @@ final class TrashHandlerTest extends WP_UnitTestCase {
 
 		$job['to']               = 0;
 		$job['counts']['denied'] = 0;
-		$this->assertSame( [ 'Moved 200 subpages of page 12 to the top level.' ], Trash_Handler::cli_lines( $job, false ) );
+		$this->assertSame( [ 'Moved 200 subpages of page 12 to the top level.', 'Left 2 subpages of page 12 where they are.' ], Trash_Handler::cli_lines( $job, false ), 'Kept, though not for want of permission.' );
 
 		$restore                       = Operations::new_job( Operations::TYPE_RESTORE, 12, 'page', 0 );
 		$restore['counts']['moved']    = 1;
 		$restore['counts']['restored'] = 3;
 		$this->assertSame( [ 'Moved 1 subpage back under page 12.', 'Restored 3 subpages of page 12 from the trash.' ], Trash_Handler::cli_lines( $restore, false ) );
+
+		$job['to']              = 7;
+		$job['counts']['moved'] = 899;
+		$job['counts']['kept']  = 0;
+		$this->assertSame(
+			[
+				'Moved 899 subpages of page 12 up under page 7.',
+				'1 more is queued. Run `wp hierarchy-guard process-jobs` to finish now.',
+			],
+			Trash_Handler::cli_lines( $job, true )
+		);
+		$job['total'] = 1000;
+		$this->assertSame( 'The rest are queued. Run `wp hierarchy-guard process-jobs` to finish now.', Trash_Handler::cli_lines( $job, true )[1], 'At the cap, the total is only where counting stopped.' );
 
 		$cleanup                     = Operations::new_job( Operations::TYPE_CLEANUP, 12, 'page', 0, [ 'total' => 900 ] );
 		$cleanup['counts']['denied'] = 2;
