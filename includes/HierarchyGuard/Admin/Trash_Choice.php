@@ -55,31 +55,65 @@ final class Trash_Choice {
 	 * @return string|null
 	 */
 	public static function chosen( int $post_id ): ?string {
-		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- Each branch verifies core's own nonce for the request below.
-		if ( ! is_admin() || ! isset( $_REQUEST[ self::PARAM ], $_REQUEST['_wpnonce'] ) ) {
-			return null;
-		}
-		$policy = sanitize_key( wp_unslash( $_REQUEST[ self::PARAM ] ) );
-		$nonce  = sanitize_text_field( wp_unslash( $_REQUEST['_wpnonce'] ) );
-		if ( ! in_array( $policy, Settings::POLICIES, true ) ) {
-			return null;
-		}
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Read as a policy key by Settings::read_policy(); trashes() verifies core's own nonce for the request.
+		$policy = Settings::read_policy( isset( $_REQUEST[ self::PARAM ] ) ? wp_unslash( $_REQUEST[ self::PARAM ] ) : null );
+		return null !== $policy && is_admin() && self::trashes( $post_id ) ? $policy : null;
+	}
 
-		$page = (string) ( $GLOBALS['pagenow'] ?? '' );
-		if ( 'post.php' === $page ) {
-			$action = isset( $_REQUEST['action'] ) ? sanitize_key( wp_unslash( $_REQUEST['action'] ) ) : '';
-			$target = isset( $_REQUEST['post'] ) ? absint( wp_unslash( $_REQUEST['post'] ) ) : 0;
-			$valid  = 'trash' === $action && $target === $post_id && false !== wp_verify_nonce( $nonce, 'trash-post_' . $post_id );
-		} elseif ( 'edit.php' === $page ) {
-			// Core's list table reads only `action`; its script keeps both selects in step.
-			$action  = isset( $_REQUEST['action'] ) ? sanitize_key( wp_unslash( $_REQUEST['action'] ) ) : '';
-			$targets = isset( $_REQUEST['post'] ) ? array_map( 'absint', (array) wp_unslash( $_REQUEST['post'] ) ) : [];
-			$valid   = 'trash' === $action && in_array( $post_id, $targets, true ) && false !== wp_verify_nonce( $nonce, 'bulk-posts' );
-		} else {
-			$valid = false;
+	/**
+	 * Whether this request is core's own trash of the page, its nonce
+	 * verified: the row's Trash link to post.php, or the list's bulk action
+	 * in edit.php.
+	 *
+	 * @param int $post_id Page being trashed.
+	 * @return bool
+	 */
+	private static function trashes( int $post_id ): bool {
+		$nonce = self::field( '_wpnonce', 'sanitize_text_field' );
+		// Core's list table reads only `action`; its script keeps both selects in step.
+		if ( '' === $nonce || 'trash' !== self::field( 'action', 'sanitize_key' ) ) {
+			return false;
 		}
-		// phpcs:enable WordPress.Security.NonceVerification.Recommended
+		return match ( (string) ( $GLOBALS['pagenow'] ?? '' ) ) {
+			'post.php' => self::row_target() === $post_id && false !== wp_verify_nonce( $nonce, 'trash-post_' . $post_id ),
+			'edit.php' => in_array( $post_id, self::bulk_targets(), true ) && false !== wp_verify_nonce( $nonce, 'bulk-posts' ),
+			default    => false,
+		};
+	}
 
-		return $valid ? $policy : null;
+	/**
+	 * One field of the request, sanitized; '' when it is missing or not a
+	 * string.
+	 *
+	 * @param string   $name     Field.
+	 * @param callable $sanitize Sanitizer for a string.
+	 * @return string
+	 */
+	private static function field( string $name, callable $sanitize ): string {
+		// phpcs:disable WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Sanitized below; trashes() verifies core's own nonce.
+		$value = isset( $_REQUEST[ $name ] ) ? wp_unslash( $_REQUEST[ $name ] ) : '';
+		// phpcs:enable WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+		return is_string( $value ) ? (string) $sanitize( $value ) : '';
+	}
+
+	/**
+	 * The page the row's Trash link names, read as core's post.php reads it.
+	 *
+	 * @return int
+	 */
+	private static function row_target(): int {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- trashes() verifies core's own nonce.
+		return isset( $_REQUEST['post'] ) ? absint( wp_unslash( $_REQUEST['post'] ) ) : 0;
+	}
+
+	/**
+	 * The pages the list's bulk action names, each read as core's edit.php
+	 * reads it.
+	 *
+	 * @return int[]
+	 */
+	private static function bulk_targets(): array {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- trashes() verifies core's own nonce.
+		return isset( $_REQUEST['post'] ) ? array_map( 'absint', (array) wp_unslash( $_REQUEST['post'] ) ) : [];
 	}
 }
