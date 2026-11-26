@@ -80,6 +80,23 @@ final class Change_Log {
 		'counts'   => true,
 		'kept_ids' => true,
 		'job'      => true,
+		'failed'   => true,
+	];
+
+	/**
+	 * A root's entry with nothing set: every key and its type.
+	 */
+	private const ENTRY = [
+		'root'     => 0,
+		'to'       => 0,
+		'policy'   => '',
+		'fallback' => false,
+		'path'     => '',
+		'counts'   => [],
+		'kept_ids' => [],
+		'urls'     => [],
+		'job'      => false,
+		'failed'   => false,
 	];
 
 	/**
@@ -154,7 +171,7 @@ final class Change_Log {
 	 * @param int                 $user_id   User whose change it is. Nothing is stored for 0.
 	 * @param string              $action    What happened: one of the ACTION_ constants.
 	 * @param string              $post_type Post type of the root.
-	 * @param array<string,mixed> $entry     Keys: root, to, policy, fallback, path, counts, kept_ids, urls, job.
+	 * @param array<string,mixed> $entry     Keys: root, to, policy, fallback, path, counts, kept_ids, urls, job, failed.
 	 * @param string              $origin    Where a save was made: one of the ORIGIN_ constants. Kept from the change's first root.
 	 * @param bool                $shown     Whether the screen it was made on already shows it. Kept from the change's first root.
 	 * @return string The change ID, or an empty string when nothing was stored.
@@ -209,34 +226,35 @@ final class Change_Log {
 	 * site. It is kept for thirty-five minutes from its last write, five more
 	 * than the change's TTL.
 	 *
-	 * @param int               $user_id   User whose change it is.
-	 * @param string            $change_id Change ID the job was started with.
-	 * @param int               $root_id   Root page.
-	 * @param array<string,int> $counts    The job's counts so far.
-	 * @param int[]             $kept_ids  The job's kept IDs.
-	 * @param bool              $running   Whether the job still has work left.
+	 * A step that failed is recorded too, so the notice says the work
+	 * stopped; the job's next step that goes through clears it.
+	 *
+	 * @param array<string,mixed> $job     The job: its user, change, root, counts so far and kept IDs.
+	 * @param bool                $running Whether the job still has work left.
+	 * @param bool                $failed  Whether its step failed.
 	 */
-	public function update( int $user_id, string $change_id, int $root_id, array $counts, array $kept_ids, bool $running ): void {
+	public function update( array $job, bool $running, bool $failed = false ): void {
+		$user_id   = (int) ( $job['user'] ?? 0 );
+		$change_id = (string) ( $job['change'] ?? '' );
 		if ( $user_id <= 0 || '' === $change_id ) {
 			return;
 		}
 		$entry = self::entry(
 			[
-				'counts'   => $counts,
-				'kept_ids' => $kept_ids,
+				'counts'   => $job['counts'] ?? [],
+				'kept_ids' => $job['kept_ids'] ?? [],
 				'job'      => $running,
+				'failed'   => $failed,
 			]
 		);
 
 		set_transient(
-			self::job_key( $user_id, $root_id ),
-			[
-				'change'   => $change_id,
-				'counts'   => $entry['counts'],
-				'kept_ids' => $entry['kept_ids'],
-				'job'      => $entry['job'],
-				'updated'  => time(),
-			],
+			self::job_key( $user_id, (int) ( $job['root'] ?? 0 ) ),
+			array_merge(
+				[ 'change' => $change_id ],
+				array_intersect_key( $entry, self::JOB_FIELDS ),
+				[ 'updated' => time() ]
+			),
 			self::TTL + 5 * MINUTE_IN_SECONDS
 		);
 	}
@@ -421,25 +439,29 @@ final class Change_Log {
 	 * @return array<string,mixed>
 	 */
 	private static function entry( array $entry ): array {
-		$counts = self::empty_counts();
-		foreach ( self::COUNT_KEYS as $key ) {
-			$counts[ $key ] = (int) ( $entry['counts'][ $key ] ?? 0 );
-		}
-		$urls = (array) ( $entry['urls'] ?? [] );
+		$entry = array_merge( self::ENTRY, $entry );
+		$urls  = array_merge(
+			[
+				'count'  => 0,
+				'capped' => false,
+			],
+			(array) $entry['urls']
+		);
 
 		return [
-			'root'     => (int) ( $entry['root'] ?? 0 ),
-			'to'       => (int) ( $entry['to'] ?? 0 ),
-			'policy'   => (string) ( $entry['policy'] ?? '' ),
-			'fallback' => (bool) ( $entry['fallback'] ?? false ),
-			'path'     => (string) ( $entry['path'] ?? '' ),
-			'counts'   => $counts,
-			'kept_ids' => array_slice( array_map( 'intval', (array) ( $entry['kept_ids'] ?? [] ) ), 0, self::MAX_KEPT ),
+			'root'     => (int) $entry['root'],
+			'to'       => (int) $entry['to'],
+			'policy'   => (string) $entry['policy'],
+			'fallback' => (bool) $entry['fallback'],
+			'path'     => (string) $entry['path'],
+			'counts'   => array_map( 'intval', array_merge( self::empty_counts(), array_intersect_key( (array) $entry['counts'], self::empty_counts() ) ) ),
+			'kept_ids' => array_slice( array_map( 'intval', (array) $entry['kept_ids'] ), 0, self::MAX_KEPT ),
 			'urls'     => [
-				'count'  => (int) ( $urls['count'] ?? 0 ),
-				'capped' => (bool) ( $urls['capped'] ?? false ),
+				'count'  => (int) $urls['count'],
+				'capped' => (bool) $urls['capped'],
 			],
-			'job'      => (bool) ( $entry['job'] ?? false ),
+			'job'      => (bool) $entry['job'],
+			'failed'   => (bool) $entry['failed'],
 		];
 	}
 }

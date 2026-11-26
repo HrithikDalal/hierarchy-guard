@@ -1000,6 +1000,45 @@ final class NoticesTest extends WP_UnitTestCase {
 		$queue->delete( $this->ids['about'] );
 	}
 
+	public function test_a_job_whose_step_keeps_failing_says_the_work_stopped_and_what_to_do(): void {
+		$queue = new Queue();
+		$id    = $this->change( 'trash', [ $this->about( [ 'job' => true ] ) ] )['id'];
+		$job   = $this->waiting_job( $id, 40, [ 'moved' => 25 ] );
+		$queue->save( $job );
+		$this->log->update(
+			array_merge(
+				$job,
+				[
+					'user'     => $this->admin,
+					'kept_ids' => [],
+				]
+			),
+			true,
+			true
+		);
+
+		$this->assertSame( [ 'Moving the subpages of “About” stopped because of an error: run `wp hierarchy-guard process-jobs` to try again, or restore the page.' ], $this->notice->progress_sentences( 'page' ) );
+		$this->assertSame( [ '25 subpages moved up under “Company”.' ], $this->notice->told( $this->log->latest( $this->admin ) ), 'Nothing says the rest are still moving.' );
+
+		Change_Log::reset_request();
+		$id  = $this->change( 'restore', [ $this->about( [ 'job' => true ] ) ] )['id'];
+		$job = $this->waiting_job( $id, 9, [ 'restored' => 3 ] );
+		$queue->save( $job );
+		$this->log->update(
+			array_merge(
+				$job,
+				[
+					'user'     => $this->admin,
+					'kept_ids' => [],
+				]
+			),
+			true,
+			true
+		);
+		$this->assertSame( [ 'Restoring the subpages of “About” stopped because of an error: run `wp hierarchy-guard process-jobs` to try again.' ], $this->notice->progress_sentences( 'page' ) );
+		$queue->delete( $this->ids['about'] );
+	}
+
 	public function test_a_job_still_waiting_as_an_offer_shows_its_progress(): void {
 		$id    = $this->change( 'trash', [ $this->about( [ 'job' => true ] ) ] )['id'];
 		$queue = new Queue();

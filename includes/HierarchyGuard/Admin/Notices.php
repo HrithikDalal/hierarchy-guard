@@ -549,8 +549,9 @@ final class Notices {
 	}
 
 	/**
-	 * One root's progress sentence, '' when the change's job for it no
-	 * longer runs.
+	 * One root's progress sentence: how far its job got, or, when its step
+	 * keeps failing, that the work stopped and what to do; '' when the
+	 * change's job for it no longer runs.
 	 *
 	 * @param array<string,mixed> $change The user's change.
 	 * @param array<string,mixed> $root   One of its roots.
@@ -561,8 +562,29 @@ final class Notices {
 		if ( null === $job ) {
 			return '';
 		}
+		$title = Overview::title( (int) $root['root'] );
+		if ( ! empty( $root['failed'] ) ) {
+			return self::stopped_sentence( (string) $change['action'], $title );
+		}
 		$progress = Operations::progress( $job );
-		return self::progress_sentence( (string) $change['action'], (string) $root['policy'], Overview::title( (int) $root['root'] ), $progress['done'], $progress['total'] ?? 0 );
+		return self::progress_sentence( (string) $change['action'], (string) $root['policy'], $title, $progress['done'], $progress['total'] ?? 0 );
+	}
+
+	/**
+	 * One root's sentence when its job's step keeps failing: the subpages
+	 * stay where the step left them, so it names what to do.
+	 *
+	 * @param string $action One of the Change_Log::ACTION_ constants.
+	 * @param string $title  The root's title.
+	 * @return string
+	 */
+	private static function stopped_sentence( string $action, string $title ): string {
+		return match ( $action ) {
+			/* translators: %s: page title. The text in backticks is a WP-CLI command: leave it as it is. */
+			Change_Log::ACTION_TRASH   => sprintf( __( 'Moving the subpages of “%s” stopped because of an error: run `wp hierarchy-guard process-jobs` to try again, or restore the page.', 'hierarchy-guard' ), $title ),
+			/* translators: %s: page title. The text in backticks is a WP-CLI command: leave it as it is. */
+			Change_Log::ACTION_RESTORE => sprintf( __( 'Restoring the subpages of “%s” stopped because of an error: run `wp hierarchy-guard process-jobs` to try again.', 'hierarchy-guard' ), $title ),
+		};
 	}
 
 	/**
@@ -666,7 +688,8 @@ final class Notices {
 	 */
 	private function rest_sentences( array $change ): array {
 		foreach ( (array) $change['roots'] as $root ) {
-			if ( empty( $root['job'] ) || null === $this->queue->job_for( (int) $root['root'], (string) $change['id'] ) ) {
+			// A root whose step keeps failing isn't on its way; the progress notice says it stopped.
+			if ( empty( $root['job'] ) || ! empty( $root['failed'] ) || null === $this->queue->job_for( (int) $root['root'], (string) $change['id'] ) ) {
 				continue;
 			}
 			return [

@@ -57,6 +57,70 @@ final class ChangeLogTest extends WP_UnitTestCase {
 		];
 	}
 
+	/**
+	 * A background job of the admin's, as Change_Log::update() reads it.
+	 *
+	 * @param string            $change_id Change ID.
+	 * @param int               $root      Root ID.
+	 * @param array<string,int> $counts    Counts.
+	 * @param int[]             $kept_ids  Kept IDs.
+	 * @return array<string,mixed>
+	 */
+	private function job_of( string $change_id, int $root, array $counts, array $kept_ids ): array {
+		return [
+			'user'     => $this->admin,
+			'change'   => $change_id,
+			'root'     => $root,
+			'counts'   => $counts,
+			'kept_ids' => $kept_ids,
+		];
+	}
+
+	public function test_an_entry_is_kept_with_every_key_present_and_typed(): void {
+		$this->log->record(
+			$this->admin,
+			'trash',
+			'page',
+			[
+				'root'     => '12',
+				'counts'   => [
+					'moved' => '3',
+					'bogus' => 9,
+				],
+				'kept_ids' => [ '4' ],
+				'urls'     => null,
+				'job'      => 1,
+			]
+		);
+
+		$this->assertSame(
+			[
+				'root'     => 12,
+				'to'       => 0,
+				'policy'   => '',
+				'fallback' => false,
+				'path'     => '',
+				'counts'   => [
+					'moved'    => 3,
+					'trashed'  => 0,
+					'restored' => 0,
+					'kept'     => 0,
+					'denied'   => 0,
+					'left'     => 0,
+					'renamed'  => 0,
+				],
+				'kept_ids' => [ 4 ],
+				'urls'     => [
+					'count'  => 0,
+					'capped' => false,
+				],
+				'job'      => true,
+				'failed'   => false,
+			],
+			$this->log->latest( $this->admin )['roots'][12]
+		);
+	}
+
 	public function test_a_stored_change_of_an_action_the_code_does_not_know_reads_as_no_change(): void {
 		$this->log->record( $this->admin, Change_Log::ACTION_SAVE, 'page', $this->entry( 12, [] ) );
 		Change_Log::reset_request();
@@ -116,7 +180,7 @@ final class ChangeLogTest extends WP_UnitTestCase {
 	public function test_update_refreshes_a_root_while_the_change_lasts(): void {
 		$id = $this->log->record( $this->admin, 'trash', 'page', $this->entry( 12, [ 'moved' => 200 ], true ) );
 
-		$this->log->update( $this->admin, $id, 12, [ 'moved' => 1200 ], [ 9 ], false );
+		$this->log->update( $this->job_of( $id, 12, [ 'moved' => 1200 ], [ 9 ] ), false );
 
 		$change = $this->log->latest( $this->admin );
 		$this->assertSame( 1200, $change['roots'][12]['counts']['moved'] );
@@ -149,7 +213,7 @@ final class ChangeLogTest extends WP_UnitTestCase {
 			}
 		);
 
-		$this->log->update( $this->admin, $id, 12, [ 'moved' => 400 ], [ 9 ], true );
+		$this->log->update( $this->job_of( $id, 12, [ 'moved' => 400 ], [ 9 ] ), true );
 
 		$this->assertSame(
 			[
@@ -165,8 +229,9 @@ final class ChangeLogTest extends WP_UnitTestCase {
 		$this->assertSame( 400, $record['counts']['moved'] );
 		$this->assertSame( [ 9 ], $record['kept_ids'] );
 		$this->assertTrue( $record['job'] );
+		$this->assertFalse( $record['failed'] );
 		$this->assertIsInt( $record['updated'] );
-		$this->assertSame( [ 'change', 'counts', 'kept_ids', 'job', 'updated' ], array_keys( $record ) );
+		$this->assertSame( [ 'change', 'counts', 'kept_ids', 'job', 'failed', 'updated' ], array_keys( $record ) );
 		$expires = (int) get_option( '_transient_timeout_' . Change_Log::job_key( $this->admin, 12 ) );
 		$this->assertEqualsWithDelta( time() + Change_Log::TTL + 5 * MINUTE_IN_SECONDS, $expires, 2, 'It outlives the change it belongs to.' );
 		$this->assertSame( 200, get_transient( Change_Log::key( $this->admin ) )['roots'][12]['counts']['moved'], 'The stored change keeps its own copy.' );
@@ -177,8 +242,8 @@ final class ChangeLogTest extends WP_UnitTestCase {
 		$this->log->record( $this->admin, 'trash', 'page', $this->entry( 20, [ 'moved' => 3 ] ) );
 		Change_Log::reset_request();
 
-		$this->log->update( $this->admin, 'another-change', 12, [ 'moved' => 5 ], [], false );
-		$this->log->update( $this->admin, $id, 20, [ 'moved' => 7 ], [], false );
+		$this->log->update( $this->job_of( 'another-change', 12, [ 'moved' => 5 ], [] ), false );
+		$this->log->update( $this->job_of( $id, 20, [ 'moved' => 7 ], [] ), false );
 
 		$change = $this->log->latest( $this->admin );
 		$this->assertSame( 200, $change['roots'][12]['counts']['moved'], 'A record of another change is not laid over this one.' );
@@ -186,7 +251,7 @@ final class ChangeLogTest extends WP_UnitTestCase {
 		$this->assertSame( 3, $change['roots'][20]['counts']['moved'], 'A root with no job has no record to read.' );
 		$this->assertSame( 203, $change['counts']['moved'] );
 
-		$this->log->update( $this->admin, $id, 12, [ 'moved' => 300 ], [], true );
+		$this->log->update( $this->job_of( $id, 12, [ 'moved' => 300 ], [] ), true );
 		$change = $this->log->latest( $this->admin );
 		$this->assertSame( 300, $change['roots'][12]['counts']['moved'], 'Its own change’s record is.' );
 		$this->assertSame( 303, $change['counts']['moved'], 'The counts are summed with it.' );
@@ -265,7 +330,7 @@ final class ChangeLogTest extends WP_UnitTestCase {
 		);
 		$id = $this->log->record( $this->admin, 'save', 'page', $this->entry( 12, [], true ) );
 		$this->log->mark_shown( $this->admin, $id );
-		$this->log->update( $this->admin, $id, 12, [ 'moved' => 2 ], [], false );
+		$this->log->update( $this->job_of( $id, 12, [ 'moved' => 2 ], [] ), false );
 
 		Change_Log::reset_request();
 
@@ -279,14 +344,14 @@ final class ChangeLogTest extends WP_UnitTestCase {
 		$id = $this->log->record( $this->admin, 'trash', 'page', $this->entry( 12, [ 'moved' => 200 ], true ) );
 		Change_Log::reset_request();
 
-		$this->log->update( $this->admin, $id, 12, [ 'moved' => 400 ], [], true );
+		$this->log->update( $this->job_of( $id, 12, [ 'moved' => 400 ], [] ), true );
 		$this->assertSame( 400, $this->stored_change( $this->admin )['counts']['moved'], 'A background batch writes its progress as it goes.' );
 
 		$this->log->mark_shown( $this->admin, $id );
 		$this->assertTrue( get_transient( Change_Log::key( $this->admin ) )['shown'] );
 
 		// The change was written with the record laid over it; the record still wins.
-		$this->log->update( $this->admin, $id, 12, [ 'moved' => 600 ], [], false );
+		$this->log->update( $this->job_of( $id, 12, [ 'moved' => 600 ], [] ), false );
 		$stored = $this->stored_change( $this->admin );
 		$this->assertSame( 600, $stored['counts']['moved'] );
 		$this->assertFalse( $stored['roots'][12]['job'] );
@@ -307,7 +372,7 @@ final class ChangeLogTest extends WP_UnitTestCase {
 		// A background run finishes root 12's job while the request is still going.
 		$seen = $this->in_another_process(
 			function () use ( $id ): ?array {
-				$this->log->update( $this->admin, $id, 12, [ 'moved' => 5 ], [], false );
+				$this->log->update( $this->job_of( $id, 12, [ 'moved' => 5 ], [] ), false );
 				return $this->log->latest( $this->admin );
 			}
 		);
@@ -330,7 +395,7 @@ final class ChangeLogTest extends WP_UnitTestCase {
 		$this->log->record( $this->admin, 'trash', 'page', $this->entry( 20, [ 'kept' => 1 ] ) );
 
 		// A background run finishes root 12's job before the request ends.
-		$this->in_another_process( fn() => $this->log->update( $this->admin, $id, 12, [ 'moved' => 5 ], [], false ) );
+		$this->in_another_process( fn() => $this->log->update( $this->job_of( $id, 12, [ 'moved' => 5 ], [] ), false ) );
 		Change_Log::reset_request();
 
 		$stored = $this->stored_change( $this->admin );
@@ -349,7 +414,7 @@ final class ChangeLogTest extends WP_UnitTestCase {
 			$id = $this->log->record( $this->admin, 'trash', 'page', $this->entry( $root, [], true ) );
 		}
 		for ( $root = 1; $root <= 999; $root++ ) {
-			$this->log->update( $this->admin, $id, $root, [ 'moved' => 200 ], [], false );
+			$this->log->update( $this->job_of( $id, $root, [ 'moved' => 200 ], [] ), false );
 		}
 
 		wp_cache_flush();
@@ -391,7 +456,7 @@ final class ChangeLogTest extends WP_UnitTestCase {
 			}
 			Change_Log::reset_request();
 			for ( $root = 1; $root <= 3; $root++ ) {
-				$this->log->update( $this->admin, $id, $root, [ 'moved' => $root ], [], 3 === $root );
+				$this->log->update( $this->job_of( $id, $root, [ 'moved' => $root ], [] ), 3 === $root );
 			}
 
 			$queries = $wpdb->num_queries;

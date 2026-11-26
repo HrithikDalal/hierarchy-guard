@@ -24,7 +24,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * holds the root's lock and steps its job until the job is done or the run's
  * time or memory runs low, then schedules the next run. A watchdog, scheduled
  * only while jobs wait, restarts a job whose run died each hour, and gives up
- * on one after a week. A run writes its job's record in the user's change log
+ * on one after a week, recording that it stopped. A run writes its job's record in the user's change log
  * only while it holds the lock: after each step, and when an offer replaces
  * the job.
  */
@@ -45,6 +45,15 @@ final class Processor {
 	 * next request.
 	 */
 	private const SPENT_DELAY = 5;
+
+	/**
+	 * What the watchdog does with a root, from verdict().
+	 */
+	private const UNREADABLE = 'unreadable';
+	private const GONE       = 'gone';
+	private const EXPIRED    = 'expired';
+	private const STALE      = 'stale';
+	private const WAITING    = 'waiting';
 
 	/**
 	 * Queue.
@@ -115,8 +124,9 @@ final class Processor {
 	 * could step is left. A root another process holds is passed over: that
 	 * process schedules its own next run, and in case it died, a run left
 	 * with only such roots is due when the first of their locks expires. So
-	 * is a root whose step failed, reported under WP_DEBUG: the watchdog
-	 * restarts it, and the roots behind it go on. A root whose step
+	 * is a root whose step failed, reported under WP_DEBUG and recorded on
+	 * its job's record: the watchdog restarts it, and the roots behind it go
+	 * on. A root whose step
 	 * killed the run, past what a catch can stop, is passed over for the
 	 * same reason, by the next run and by the runs after a time stop, until
 	 * a run ends or the watchdog retries it: the stepping note carries up to
@@ -222,85 +232,124 @@ final class Processor {
 		$token = $this->queue->lock( $root_id );
 		if ( 0 === $token ) {
 			// Another run holds the lock; it reschedules itself if work is left.
-			return [
-				'state' => 'busy',
-				'job'   => null,
-			];
+			return self::result( 'busy', null );
 		}
 
 		$start = $this->now();
 		$job   = null;
 		$last  = null;
 		$steps = 0;
-		$lost  = false;
 		try {
 			while ( true ) {
 				$job = $this->adopt( $root_id, $job );
 				if ( null === $job ) {
 					break;
 				}
-
-				$job   = Ledger::deferred( fn() => $this->operations->step( $job, Operations::threshold(), Operations::core_threshold() ) );
+				$job   = $this->step( $job );
 				$last  = $job;
 				$token = $this->queue->extend( $root_id, $token );
 				if ( 0 === $token ) {
 					// Another run took the lock over after it expired; that run owns the job now.
-					$lost = true;
+					return self::result( 'busy', $last );
+				}
+				$job = $this->persist( $root_id, $job );
+				if ( null !== $job && $this->stops( $start, $time_limit, $max_steps, ++$steps, $pause_ms ) ) {
 					break;
-				}
-				$done = ! empty( $job['finished'] );
-				$this->log->update( (int) $job['user'], (string) $job['change'], $root_id, $job['counts'], $job['kept_ids'], ! $done );
-
-				if ( $done ) {
-					$this->queue->delete( $root_id );
-
-					/**
-					 * Fires when a background batch job completes.
-					 *
-					 * @since 1.0.0
-					 *
-					 * @param array<string,mixed> $job The finished job.
-					 */
-					do_action( 'hierarchy_guard_job_finished', $job );
-					$job = null;
-					continue;
-				}
-
-				$this->queue->save( $job );
-				++$steps;
-				$this->flush_runtime();
-				if ( ( $max_steps > 0 && $steps >= $max_steps ) || $this->out_of_time( $start, $time_limit ) ) {
-					break;
-				}
-				if ( $pause_ms > 0 ) {
-					usleep( $pause_ms * 1000 );
 				}
 			}
 		} finally {
 			$this->queue->unlock( $root_id, $token );
 		}
 
-		if ( $lost ) {
-			return [
-				'state' => 'busy',
-				'job'   => $last,
-			];
-		}
-
 		// Scheduled after the unlock, so the next run cannot find this one still holding it.
 		if ( null !== $job || null !== $this->queue->offered( $root_id ) ) {
 			$this->queue->schedule();
 		}
-
 		if ( null !== $job ) {
-			$state = 'queued';
-		} else {
-			$state = null === $last ? 'idle' : 'done';
+			return self::result( 'queued', $last );
 		}
+		return self::result( null === $last ? 'idle' : 'done', $last );
+	}
 
+	/**
+	 * One step of a job. A step that fails is recorded on the job's record
+	 * while this run holds the lock, so the notice says the work stopped,
+	 * then the failure goes on to the caller.
+	 *
+	 * @param array<string,mixed> $job Job.
+	 * @return array<string,mixed> The stepped job.
+	 * @throws Throwable What the step threw.
+	 */
+	private function step( array $job ): array {
+		try {
+			return Ledger::deferred( fn() => $this->operations->step( $job, Operations::threshold(), Operations::core_threshold() ) );
+		} catch ( Throwable $e ) {
+			$this->log->update( $job, true, true );
+			throw $e;
+		}
+	}
+
+	/**
+	 * Writes a stepped job's record, then deletes the job once it finished
+	 * or saves it for its next step.
+	 *
+	 * @param int                 $root_id Root page.
+	 * @param array<string,mixed> $job     Stepped job.
+	 * @return array<string,mixed>|null The job, or null once it finished.
+	 */
+	private function persist( int $root_id, array $job ): ?array {
+		$done = ! empty( $job['finished'] );
+		$this->log->update( $job, ! $done );
+		if ( ! $done ) {
+			$this->queue->save( $job );
+			return $job;
+		}
+		$this->queue->delete( $root_id );
+
+		/**
+		 * Fires when a background batch job completes.
+		 *
+		 * @since 1.0.0
+		 *
+		 * @param array<string,mixed> $job The finished job.
+		 */
+		do_action( 'hierarchy_guard_job_finished', $job );
+		return null;
+	}
+
+	/**
+	 * After a step that left work: frees the step's memory and tells whether
+	 * the run stops here, pausing first when it goes on.
+	 *
+	 * @param float $start      now() at the start of the run.
+	 * @param int   $time_limit Seconds, 0 for no limit.
+	 * @param int   $max_steps  Steps, 0 for no limit.
+	 * @param int   $steps      Steps taken.
+	 * @param int   $pause_ms   Pause between steps, in milliseconds.
+	 * @return bool
+	 */
+	private function stops( float $start, int $time_limit, int $max_steps, int $steps, int $pause_ms ): bool {
+		$this->flush_runtime();
+		if ( ( $max_steps > 0 && $steps >= $max_steps ) || $this->out_of_time( $start, $time_limit ) ) {
+			return true;
+		}
+		if ( $pause_ms > 0 ) {
+			usleep( $pause_ms * 1000 );
+		}
+		return false;
+	}
+
+	/**
+	 * What run() returns.
+	 *
+	 * @param string                   $state busy, idle, done or queued.
+	 * @param array<string,mixed>|null $job   The last job stepped.
+	 * @return array{state:string,job:array<string,mixed>|null}
+	 */
+	private static function result( string $state, ?array $job ): array {
 		return [
 			'state' => $state,
-			'job'   => $last,
+			'job'   => $job,
 		];
 	}
 
@@ -308,7 +357,8 @@ final class Processor {
 	 * Restarts jobs whose run died, retrying a root runs passed over once its
 	 * job has waited past STALE_AFTER, drops jobs that can no longer finish
 	 * and rows that do not decode, then checks again in an hour while any job
-	 * waits.
+	 * waits. A job given up on after GIVE_UP_AFTER is recorded as stopped
+	 * first.
 	 */
 	public function watchdog(): void {
 		$now   = time();
@@ -316,39 +366,94 @@ final class Processor {
 		foreach ( $this->queue->roots() as $root_id ) {
 			$job   = $this->queue->load( $root_id );
 			$offer = $this->queue->offered( $root_id );
-			$any   = $job ?? $offer;
-			if ( null === $any ) {
-				$this->queue->drop_unreadable( $root_id );
-				continue;
-			}
-
-			$gone = Operations::TYPE_CLEANUP !== ( $any['type'] ?? '' ) && '' === Subtree::status( $root_id );
-			if ( $gone || (int) ( $any['created'] ?? 0 ) < $now - self::GIVE_UP_AFTER ) {
-				$token = $this->queue->lock( $root_id );
-				if ( 0 === $token ) {
-					// A run holds the lock, so the job is alive; the next check sees it again.
-					continue;
-				}
-				$this->queue->delete( $root_id );
-				$this->queue->discard_offer( $root_id );
-				$this->queue->unlock( $root_id, $token );
-				continue;
-			}
-
-			$touched = max( (int) ( $job['touched'] ?? 0 ), (int) ( $offer['touched'] ?? 0 ) );
-			if ( $touched < $now - self::STALE_AFTER ) {
-				$stale[] = $root_id;
-				if ( ! $this->queue->is_scheduled() ) {
-					$this->queue->schedule();
-				}
-			}
+			match ( self::verdict( $root_id, $job, $offer, $now ) ) {
+				self::UNREADABLE => $this->queue->drop_unreadable( $root_id ),
+				self::GONE       => $this->drop( $root_id, false ),
+				self::EXPIRED    => $this->drop( $root_id, true ),
+				self::STALE      => $stale[] = $root_id,
+				self::WAITING    => null,
+			};
 		}
-		if ( [] !== $stale ) {
-			$this->queue->retry( $stale );
-		}
+		$this->restart( $stale );
 		if ( [] !== $this->queue->roots( 1 ) ) {
 			self::schedule_watchdog();
 		}
+	}
+
+	/**
+	 * Restarts roots whose run has been silent past STALE_AFTER: a run is
+	 * scheduled unless one is, and runs no longer pass them over.
+	 *
+	 * @param int[] $stale Roots.
+	 */
+	private function restart( array $stale ): void {
+		if ( [] === $stale ) {
+			return;
+		}
+		if ( ! $this->queue->is_scheduled() ) {
+			$this->queue->schedule();
+		}
+		$this->queue->retry( $stale );
+	}
+
+	/**
+	 * What the watchdog does with a root: drop a row that does not decode,
+	 * drop a job whose page is gone (a cleanup's page always is) or that has
+	 * waited past GIVE_UP_AFTER, retry one whose run has been silent past
+	 * STALE_AFTER, or leave it waiting.
+	 *
+	 * @param int                      $root_id Root page.
+	 * @param array<string,mixed>|null $job     The root's job.
+	 * @param array<string,mixed>|null $offer   The root's offer.
+	 * @param int                      $now     The time.
+	 * @return string One of the verdict constants.
+	 */
+	private static function verdict( int $root_id, ?array $job, ?array $offer, int $now ): string {
+		$any = $job ?? $offer;
+		if ( null === $any ) {
+			return self::UNREADABLE;
+		}
+		if ( Operations::TYPE_CLEANUP !== ( $any['type'] ?? '' ) && '' === Subtree::status( $root_id ) ) {
+			return self::GONE;
+		}
+		if ( (int) ( $any['created'] ?? 0 ) < $now - self::GIVE_UP_AFTER ) {
+			return self::EXPIRED;
+		}
+		return self::touched( $job, $offer ) < $now - self::STALE_AFTER ? self::STALE : self::WAITING;
+	}
+
+	/**
+	 * When a root's job or offer was last written.
+	 *
+	 * @param array<string,mixed>|null $job   The root's job.
+	 * @param array<string,mixed>|null $offer The root's offer.
+	 * @return int
+	 */
+	private static function touched( ?array $job, ?array $offer ): int {
+		return max( (int) ( $job['touched'] ?? 0 ), (int) ( $offer['touched'] ?? 0 ) );
+	}
+
+	/**
+	 * Drops a root's job and offer under its lock. A job given up on is
+	 * recorded as stopped first, so its change says so. A run holding the
+	 * lock means the job is alive: the next check sees it again.
+	 *
+	 * @param int  $root_id Root page.
+	 * @param bool $failed  Whether the job is given up on, rather than gone with its page.
+	 */
+	private function drop( int $root_id, bool $failed ): void {
+		$token = $this->queue->lock( $root_id );
+		if ( 0 === $token ) {
+			return;
+		}
+		foreach ( $failed ? [ $this->queue->load( $root_id ), $this->queue->offered( $root_id ) ] : [] as $job ) {
+			if ( null !== $job ) {
+				$this->log->update( $job, false, true );
+			}
+		}
+		$this->queue->delete( $root_id );
+		$this->queue->discard_offer( $root_id );
+		$this->queue->unlock( $root_id, $token );
 	}
 
 	/**
@@ -400,7 +505,7 @@ final class Processor {
 
 		$replaced = $current ?? $this->queue->load( $root_id );
 		if ( null !== $replaced ) {
-			$this->log->update( (int) $replaced['user'], (string) $replaced['change'], $root_id, $replaced['counts'], $replaced['kept_ids'], false );
+			$this->log->update( $replaced, false );
 		}
 		$this->queue->save( $offer );
 		return $offer;
