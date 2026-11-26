@@ -552,18 +552,45 @@ final class ProcessorTest extends WP_UnitTestCase {
 		$this->assertSame( 0, $this->queue->noted()['root'] );
 	}
 
-	public function test_a_root_another_process_holds_is_passed_over_and_left_to_that_process(): void {
+	public function test_a_root_another_process_holds_is_passed_over_and_run_again_when_its_lock_expires(): void {
+		global $wpdb;
 		$other = $this->queue_behind( 'other', 1 );
+		$late  = $this->queue_behind( 'late', 1 );
 		$token = $this->queue->lock( $other );
+		$this->queue->lock( $late );
+		$wpdb->update( $wpdb->options, [ 'option_value' => (string) ( $token + 120 ) ], [ 'option_name' => Queue::lock_option( $late ) ] );
 
 		$this->processor->handle();
 
-		$this->assertSame( [ $other ], $this->queue->roots() );
+		$this->assertSame( [ $other, $late ], $this->queue->roots() );
 		$this->assertSame( 1, Subtree::count_live_children( $other, 'page', 10 ) );
 		$this->assertSame( 0, Subtree::count_live_children( $this->ids['about'], 'page', 10 ) );
-		$this->assertFalse( $this->queue->is_scheduled(), 'The process holding Other schedules its own next run.' );
+		$this->assertEqualsWithDelta( $token, wp_next_scheduled( Queue::HOOK ), 1, 'The next run is due when the first lock expires, in case the process holding it died.' );
 		$this->assertNotFalse( wp_next_scheduled( Queue::WATCHDOG ), 'A job waits.' );
 		$this->queue->unlock( $other, $token );
+	}
+
+	public function test_a_root_whose_lock_is_released_before_the_run_ends_is_run_again_at_once(): void {
+		$other  = $this->queue_behind( 'other', 1 );
+		$token  = $this->queue->lock( $other );
+		$queue  = $this->queue;
+		$about  = $this->ids['about'];
+		$unlock = static function ( array $ids, int $from ) use ( $queue, $other, $token, $about ): void {
+			if ( $about === $from ) {
+				$queue->unlock( $other, $token );
+			}
+		};
+		add_action( 'hierarchy_guard_children_reparented', $unlock, 10, 2 );
+		add_filter( 'hierarchy_guard_batch_threshold', static fn(): int => 10 );
+		$this->queue->delete( $about );
+		$this->queue->save( Operations::new_job( Operations::TYPE_REPARENT, $about, 'page', 0, [ 'to' => $this->ids['company'] ] ) );
+
+		$before = time();
+		$this->processor->handle();
+
+		$this->assertSame( [ $other ], $this->queue->roots(), 'Precondition: other was passed over while its lock was held.' );
+		$this->assertLessThanOrEqual( time(), wp_next_scheduled( Queue::HOOK ), 'No lock is held, so the next run is due now.' );
+		$this->assertGreaterThanOrEqual( $before, wp_next_scheduled( Queue::HOOK ) );
 	}
 
 	public function test_a_row_that_does_not_decode_schedules_no_run_and_the_watchdog_drops_it(): void {
