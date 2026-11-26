@@ -185,13 +185,7 @@ function genericTail( policy, urlsChange ) {
  * @param {boolean} urlsChange Whether a page's URL changes when it moves: config.urlsChange.
  * @return {string} Sentence.
  */
-export function initialSentence(
-	title,
-	children,
-	capped,
-	policy,
-	urlsChange = true
-) {
+export function initialSentence( title, children, capped, policy, urlsChange ) {
 	return (
 		sprintf(
 			/* translators: 1: page title, 2: number of subpages. */
@@ -218,7 +212,7 @@ export function initialSentence(
  * @param {boolean} urlsChange Whether a page's URL changes when it moves: config.urlsChange.
  * @return {string} Sentence.
  */
-export function trashSentence( page, policy, cap, urlsChange = true ) {
+export function trashSentence( page, policy, cap, urlsChange ) {
 	const children = page.children;
 	const all = page.descendants.count;
 	const head =
@@ -389,13 +383,7 @@ function plainMovedTail( parts, page, policy, children ) {
  * @param {boolean} urlsChange   Whether a page's URL changes when it moves: config.urlsChange.
  * @return {string} Sentence.
  */
-export function bulkSentence(
-	preview,
-	policy,
-	withChildren,
-	cap,
-	urlsChange = true
-) {
+export function bulkSentence( preview, policy, withChildren, cap, urlsChange ) {
 	const parents = Math.max( withChildren, preview.pages.length );
 	let out =
 		sprintf(
