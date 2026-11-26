@@ -244,6 +244,11 @@ final class TrashHandlerTest extends WP_UnitTestCase {
 
 		$this->assertSame( Operations::TYPE_REPARENT, $this->queue->load( $this->ids['about'] )['type'], 'Saved before the step.' );
 		$this->assertNotFalse( wp_next_scheduled( Queue::WATCHDOG ), 'The watchdog restarts it.' );
+		$this->assertTrue( $this->queue->is_scheduled(), 'A run tries it again without waiting for the watchdog.' );
+		$root = $this->log->latest( $this->admin )['roots'][ $this->ids['about'] ];
+		$this->assertTrue( $root['job'] );
+		$this->assertTrue( $root['failed'], 'Its change says the step failed.' );
+		$this->assertSame( [ 'Moving the subpages of “About” stopped because of an error: run `wp hierarchy-guard process-jobs` to try again, or restore the page.' ], $this->notices()->progress_sentences( 'page' ) );
 		$this->assertGreaterThan( 0, $this->queue->lock( $this->ids['about'] ), 'The lock was released.' );
 	}
 

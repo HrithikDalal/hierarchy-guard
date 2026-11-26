@@ -250,6 +250,27 @@ final class Change_Log {
 	}
 
 	/**
+	 * Runs a job's step, and when it throws, records on the job's record
+	 * that the step failed, so the notice says the work stopped, then lets
+	 * the failure go on. The one place a step's failure is recorded, for an
+	 * inline step and a background run alike; its caller holds the root's
+	 * lock, as update() requires.
+	 *
+	 * @param array<string,mixed>                                $job  Job, with its change.
+	 * @param callable(array<string,mixed>):array<string,mixed> $step Runs one step of the job.
+	 * @return array<string,mixed> The stepped job.
+	 * @throws \Throwable What the step threw.
+	 */
+	public function run_step( array $job, callable $step ): array {
+		try {
+			return $step( $job );
+		} catch ( \Throwable $e ) {
+			$this->update( $job, true, true );
+			throw $e;
+		}
+	}
+
+	/**
 	 * The latest change for a user: the one this request has waiting, or the
 	 * stored one, with each of its jobs' records laid over its root. A
 	 * stored change of an action the code doesn't know, as a renamed action
