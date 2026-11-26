@@ -151,19 +151,27 @@ final class MetaBoxTest extends WP_UnitTestCase {
 		$this->assertStringNotContainsString( 'Trashing this page', $html );
 	}
 
-	public function test_the_trash_sentence_follows_the_policy(): void {
-		$data = [
-			'children_total' => 2,
-			'descendants'    => [
-				'count'  => 5,
-				'capped' => false,
-			],
-			'trash_to'       => null,
-		];
+	public function test_the_trash_note_is_the_server_s_by_the_policy_that_applies(): void {
+		foreach (
+			[
+				Settings::POLICY_TRASH_CHILDREN => 'Trashing this page moves its 3 subpages to the Trash too.',
+				Settings::POLICY_KEEP           => 'Trashing this page leaves its 2 subpages where they are.',
+				Settings::POLICY_REPARENT       => 'Trashing this page moves its 2 subpages under “Company”.',
+			] as $policy => $note
+		) {
+			update_option( Settings::OPTION, [ Settings::KEY_TRASH_POLICY => $policy ] );
 
-		$this->assertSame( 'Trashing this page moves its 5 subpages to the Trash too.', Meta_Box::trash_sentence( $data + [ 'trash_policy' => Settings::POLICY_TRASH_CHILDREN ] ) );
-		$this->assertSame( 'Trashing this page leaves its 2 subpages where they are.', Meta_Box::trash_sentence( $data + [ 'trash_policy' => Settings::POLICY_KEEP ] ) );
-		$this->assertSame( 'Trashing this page makes its 2 subpages top-level pages.', Meta_Box::trash_sentence( $data + [ 'trash_policy' => Settings::POLICY_REPARENT ] ) );
+			$this->assertStringContainsString( '<p class="description">' . $note . '</p></div>', $this->html( $this->ids['about'] ), $policy );
+		}
+
+		add_filter( 'hierarchy_guard_count_cap', static fn(): int => 2 );
+		update_option( Settings::OPTION, [ Settings::KEY_TRASH_POLICY => Settings::POLICY_TRASH_CHILDREN ] );
+		$this->assertStringContainsString( '<p class="description">Trashing this page moves its 2 subpages under “Company”.</p>', $this->html( $this->ids['about'] ), 'Past the cap they move up.' );
+	}
+
+	public function test_view_all_follows_the_server(): void {
+		$this->assertStringNotContainsString( 'View all', $this->html( $this->ids['team'] ), 'Its one subpage is listed.' );
+		$this->assertStringContainsString( 'View all 3 subpages in the list', $this->html( $this->ids['about'] ) );
 	}
 
 	public function test_a_long_list_of_children_links_to_the_list(): void {

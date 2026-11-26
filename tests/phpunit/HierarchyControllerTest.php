@@ -140,8 +140,12 @@ final class HierarchyControllerTest extends WP_UnitTestCase {
 		);
 		$this->assertTrue( $data['urls_change'], 'A published page with pretty permalinks.' );
 		$this->assertSame( [ true, true ], array_column( $data['children'], 'urls_change' ) );
-		$this->assertSame( Settings::POLICY_REPARENT, $data['trash_policy'] );
-		$this->assertSame( 'Company', $data['trash_to']['title'] );
+		$this->assertSame( Settings::POLICY_REPARENT, $data['trash_outcome'] );
+		$this->assertSame( 'Trashing this page moves its 2 subpages under “Company”.', $data['trash_note'] );
+		$this->assertTrue( $data['show_all'], 'Three subpages in all, two of them listed.' );
+		$this->assertArrayNotHasKey( 'trash_policy', $data, 'The outcome is the one code; the note is its sentence.' );
+		$this->assertArrayNotHasKey( 'trash_fallback', $data );
+		$this->assertArrayNotHasKey( 'trash_to', $data );
 		$this->assertStringContainsString( 'hierarchy_guard_under=' . $this->ids['about'], $data['list_url'] );
 	}
 
@@ -957,9 +961,63 @@ final class HierarchyControllerTest extends WP_UnitTestCase {
 
 		$data = $this->get( '/posts/' . $this->ids['about'] . '/hierarchy' )->get_data();
 
-		$this->assertSame( Settings::POLICY_REPARENT, $data['trash_policy'] );
-		$this->assertTrue( $data['trash_fallback'] );
+		$this->assertSame( Settings::POLICY_REPARENT, $data['trash_outcome'] );
+		$this->assertSame( 'Trashing this page moves its 2 subpages under “Company”.', $data['trash_note'] );
 		$this->assertTrue( $data['descendants']['capped'] );
+	}
+
+	/**
+	 * What the panel and the box say trashing does, by the policy that applies.
+	 *
+	 * @return array<string,array{string,string,string}>
+	 */
+	public static function trash_notes(): array {
+		return [
+			'move up, under a parent' => [ 'reparent', 'about', 'Trashing this page moves its 2 subpages under “Company”.' ],
+			'move up, to the top'     => [ 'reparent', 'company', 'Trashing this page makes its 1 subpage a top-level page.' ],
+			'trash them too'          => [ 'trash_children', 'about', 'Trashing this page moves its 3 subpages to the Trash too.' ],
+			'trash one too'           => [ 'trash_children', 'team', 'Trashing this page moves its 1 subpage to the Trash too.' ],
+			'leave them'              => [ 'keep', 'about', 'Trashing this page leaves its 2 subpages where they are.' ],
+			'leave one'               => [ 'keep', 'team', 'Trashing this page leaves its 1 subpage where it is.' ],
+		];
+	}
+
+	/**
+	 * @dataProvider trash_notes
+	 *
+	 * @param string $policy Policy.
+	 * @param string $page   Page, by slug.
+	 * @param string $note   What the note says.
+	 */
+	public function test_the_trash_note_says_what_trashing_does( string $policy, string $page, string $note ): void {
+		update_option( Settings::OPTION, [ Settings::KEY_TRASH_POLICY => $policy ] );
+
+		$data = $this->get( '/posts/' . $this->ids[ $page ] . '/hierarchy' )->get_data();
+
+		$this->assertSame( $policy, $data['trash_outcome'] );
+		$this->assertSame( $note, $data['trash_note'] );
+	}
+
+	public function test_a_page_without_subpages_has_no_trash_note_and_nothing_more_to_view(): void {
+		$data = $this->get( '/posts/' . $this->ids['history'] . '/hierarchy' )->get_data();
+
+		$this->assertNull( $data['trash_outcome'] );
+		$this->assertSame( '', $data['trash_note'] );
+		$this->assertFalse( $data['show_all'] );
+	}
+
+	public function test_view_all_shows_when_the_list_holds_more_than_the_panel(): void {
+		$flat = $this->page( 'flat' );
+		$this->page( 'one', $flat );
+		$this->page( 'two', $flat );
+		$route = '/posts/' . $flat . '/hierarchy';
+
+		$this->assertFalse( $this->get( $route )->get_data()['show_all'], 'Both subpages are listed.' );
+		$this->assertTrue( $this->get( $route, [ 'children_per_page' => 1 ] )->get_data()['show_all'], 'A second page of subpages.' );
+		$this->assertTrue( $this->get( '/posts/' . $this->ids['about'] . '/hierarchy' )->get_data()['show_all'], 'A grandchild is not listed.' );
+
+		add_filter( 'hierarchy_guard_count_cap', static fn(): int => 1 );
+		$this->assertTrue( $this->get( $route )->get_data()['show_all'], 'Past the cap, one listed of more than one.' );
 	}
 
 	public function test_a_page_has_no_routes_for_its_old_urls(): void {
@@ -998,7 +1056,7 @@ final class HierarchyControllerTest extends WP_UnitTestCase {
 
 		$this->assertSame( [ '(private)' ], array_column( $data['ancestors'], 'title' ) );
 		$this->assertArrayNotHasKey( 'status', $data['ancestors'][0], 'Nothing reads it, and the user may not read the ancestor.' );
-		$this->assertSame( '(private)', $data['trash_to']['title'] );
+		$this->assertSame( 'Trashing this page moves its 2 subpages under “(private)”.', $data['trash_note'] );
 	}
 
 	public function test_an_ancestor_in_the_trash_has_no_edit_link(): void {
