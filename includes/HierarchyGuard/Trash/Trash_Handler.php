@@ -142,6 +142,32 @@ final class Trash_Handler {
 	}
 
 	/**
+	 * What trashing a page does to its subpages under a policy: the policy
+	 * itself, except that the subpages move up one level when the Trash is
+	 * turned off, as a deleted page's subpages always do, and when trashing
+	 * them too would trash more than the count cap in one click. The trash,
+	 * the editor panel, the classic box and the trash dialog all read it.
+	 *
+	 * @param string $policy      One of Settings::POLICIES.
+	 * @param int    $descendants The page's live descendants, counted up to the cap plus one at least.
+	 * @return array{policy:string,fallback:bool} The policy that applies, and whether the cap made it move them up.
+	 */
+	public static function effective_policy( string $policy, int $descendants ): array {
+		if ( ! EMPTY_TRASH_DAYS ) {
+			return [
+				'policy'   => Settings::POLICY_REPARENT,
+				'fallback' => false,
+			];
+		}
+		// One click must never fill the trash beyond what core can empty in one request.
+		$fallback = Settings::POLICY_TRASH_CHILDREN === $policy && $descendants > Subtree::count_cap();
+		return [
+			'policy'   => $fallback ? Settings::POLICY_REPARENT : $policy,
+			'fallback' => $fallback,
+		];
+	}
+
+	/**
 	 * Resolves the policy and snapshots paths. Writes nothing: the trash can still fail.
 	 *
 	 * @param mixed $post_id Post being trashed.
@@ -161,14 +187,9 @@ final class Trash_Handler {
 			return;
 		}
 
-		$policy      = self::policy_for( $post );
 		$cap         = Subtree::count_cap();
 		$descendants = Subtree::count_live_descendants( $id, $type, $cap );
-		// One click must never fill the trash beyond what core can empty in one request.
-		$fallback = Settings::POLICY_TRASH_CHILDREN === $policy && $descendants > $cap;
-		if ( $fallback ) {
-			$policy = Settings::POLICY_REPARENT;
-		}
+		$applied     = self::effective_policy( self::policy_for( $post ), $descendants );
 
 		$paths = array_values(
 			array_unique(
@@ -180,8 +201,8 @@ final class Trash_Handler {
 		);
 
 		$this->snapshots[ $id ] = [
-			'policy'    => $policy,
-			'fallback'  => $fallback,
+			'policy'    => $applied['policy'],
+			'fallback'  => $applied['fallback'],
 			'to'        => Subtree::nearest_live_ancestor( $post ),
 			'paths'     => $paths,
 			'post_type' => $type,

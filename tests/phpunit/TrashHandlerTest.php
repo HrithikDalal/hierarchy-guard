@@ -1070,6 +1070,44 @@ final class TrashHandlerTest extends WP_UnitTestCase {
 		$this->assertNull( $this->resolver->resolve( 'page', 'org/company/about' ) );
 	}
 
+	/**
+	 * What each policy does around a cap of 2.
+	 *
+	 * @return array<string,array{string,int,string,bool}>
+	 */
+	public static function policies_at_the_cap(): array {
+		return [
+			'trash, at the cap'       => [ 'trash_children', 2, 'trash_children', false ],
+			'trash, past the cap'     => [ 'trash_children', 3, 'reparent', true ],
+			'trash, far past the cap' => [ 'trash_children', 1001, 'reparent', true ],
+			'trash, none to count'    => [ 'trash_children', 0, 'trash_children', false ],
+			'move up, at the cap'     => [ 'reparent', 2, 'reparent', false ],
+			'move up, past the cap'   => [ 'reparent', 3, 'reparent', false ],
+			'leave, past the cap'     => [ 'keep', 3, 'keep', false ],
+			'leave, none to count'    => [ 'keep', 0, 'keep', false ],
+		];
+	}
+
+	/**
+	 * @dataProvider policies_at_the_cap
+	 *
+	 * @param string $policy      Policy.
+	 * @param int    $descendants Live descendants.
+	 * @param string $applied     The policy that applies.
+	 * @param bool   $fallback    Whether the cap made the subpages move up.
+	 */
+	public function test_what_trashing_does_is_the_policy_except_past_the_cap( string $policy, int $descendants, string $applied, bool $fallback ): void {
+		add_filter( 'hierarchy_guard_count_cap', static fn(): int => 2 );
+
+		$this->assertSame(
+			[
+				'policy'   => $applied,
+				'fallback' => $fallback,
+			],
+			Trash_Handler::effective_policy( $policy, $descendants )
+		);
+	}
+
 	public function test_too_many_subpages_to_trash_move_up_instead(): void {
 		$this->policy( Settings::POLICY_TRASH_CHILDREN );
 		add_filter( 'hierarchy_guard_count_cap', static fn(): int => 2 );

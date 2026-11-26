@@ -235,7 +235,6 @@ final class Hierarchy_Controller {
 	private function preview_page( WP_Post $post, int $children, int $descendants, int $budget, int &$checks ): array {
 		$id   = (int) $post->ID;
 		$type = (string) $post->post_type;
-		$cap  = Subtree::count_cap();
 		$to   = Subtree::nearest_live_ancestor( $post );
 		$path = Paths::url( $type, Paths::untrashed_uri( $post ) );
 
@@ -243,54 +242,80 @@ final class Hierarchy_Controller {
 		$checked = $checks > 0 ? Subtree::live_children( $id, $type, $checks ) : [];
 		$checks -= count( $checked );
 		_prime_post_caches( $checked, false, false );
-		$denied       = false;
-		$denied_trash = false;
-		foreach ( $checked as $child_id ) {
-			$denied       = $denied || ! current_user_can( 'edit_post', $child_id );
-			$denied_trash = $denied_trash || ! current_user_can( 'delete_post', $child_id );
-		}
-
-		// The first published subpage shows what an URL change looks like; a draft has no URL to change.
-		$shown   = null;
-		$example = null;
-		foreach ( [] !== $checked ? $checked : Subtree::live_children( $id, $type, 1 ) as $candidate ) {
-			$child = get_post( $candidate );
-			if ( $child instanceof WP_Post && 'publish' === $child->post_status && '' !== $child->post_name ) {
-				$shown = $child;
-				break;
-			}
-		}
-		if ( null !== $shown && '' !== $path ) {
-			$slug    = (string) $shown->post_name;
-			$base    = $to > 0 ? Paths::uri( get_post( $to ) ) . '/' : '';
-			$example = [
-				'from' => Paths::relative( Paths::url( $type, Paths::untrashed_uri( $post ) . '/' . $slug ) ),
-				'to'   => Paths::relative( Paths::url( $type, $base . $slug ) ),
-			];
-		}
-
-		if ( $descendants <= $budget ) {
-			$fallback = $descendants > $cap;
-		} else {
-			// Counted against what was left of the shared budget, so only a full cap can tell.
-			$fallback = $budget >= $cap ? true : null;
-		}
 
 		return [
-			'id'           => $id,
-			'title'        => Overview::title( $id ),
-			'path'         => '' !== $path ? Paths::relative( $path ) : '',
-			'policy'       => Trash_Handler::policy_for( $post ),
-			'children'     => min( $children, $cap ),
-			'descendants'  => [
+			'id'          => $id,
+			'title'       => Overview::title( $id ),
+			'path'        => '' !== $path ? Paths::relative( $path ) : '',
+			'policy'      => Trash_Handler::policy_for( $post ),
+			'children'    => min( $children, Subtree::count_cap() ),
+			'descendants' => [
 				'count'  => min( $descendants, $budget ),
 				'capped' => $descendants > $budget,
 			],
-			'fallback'     => $fallback,
-			'to'           => $to > 0 ? Overview::ref( $to ) : null,
-			'example'      => $example,
-			'denied'       => $denied,
-			'denied_trash' => $denied_trash,
+			'fallback'    => self::fallback( $descendants, $budget ),
+			'to'          => $to > 0 ? Overview::ref( $to ) : null,
+			'example'     => '' !== $path ? self::example( $post, $to, $checked ) : null,
+		] + self::denied( $checked );
+	}
+
+	/**
+	 * Whether trashing the subpages too would move them up instead, past the
+	 * cap, whatever the page's own policy, as the dialog offers each policy;
+	 * null when the page was counted against what was left of the shared
+	 * budget, so only a full cap can tell.
+	 *
+	 * @param int $descendants Live descendants, up to the budget plus one.
+	 * @param int $budget      The cap the descendants were counted against.
+	 * @return bool|null
+	 */
+	private static function fallback( int $descendants, int $budget ): ?bool {
+		if ( $descendants > $budget && $budget < Subtree::count_cap() ) {
+			return null;
+		}
+		return Trash_Handler::effective_policy( Settings::POLICY_TRASH_CHILDREN, $descendants )['fallback'];
+	}
+
+	/**
+	 * Whether the user can't edit, or can't delete, any of the subpages checked.
+	 *
+	 * @param int[] $checked Subpages checked.
+	 * @return array{denied:bool,denied_trash:bool}
+	 */
+	private static function denied( array $checked ): array {
+		$denied = [
+			'denied'       => false,
+			'denied_trash' => false,
 		];
+		foreach ( $checked as $child_id ) {
+			$denied['denied']       = $denied['denied'] || ! current_user_can( 'edit_post', $child_id );
+			$denied['denied_trash'] = $denied['denied_trash'] || ! current_user_can( 'delete_post', $child_id );
+		}
+		return $denied;
+	}
+
+	/**
+	 * What a URL change looks like, on the first published subpage: a draft
+	 * has no URL to change.
+	 *
+	 * @param WP_Post $post    Page.
+	 * @param int     $to      The page its subpages would move under, or 0.
+	 * @param int[]   $checked Subpages checked, the ones looked at first.
+	 * @return array{from:string,to:string}|null
+	 */
+	private static function example( WP_Post $post, int $to, array $checked ): ?array {
+		$type = (string) $post->post_type;
+		foreach ( [] !== $checked ? $checked : Subtree::live_children( (int) $post->ID, $type, 1 ) as $candidate ) {
+			$child = get_post( $candidate );
+			if ( $child instanceof WP_Post && 'publish' === $child->post_status && '' !== $child->post_name ) {
+				$slug = (string) $child->post_name;
+				$base = $to > 0 ? Paths::uri( get_post( $to ) ) . '/' : '';
+				return [
+					'from' => Paths::relative( Paths::url( $type, Paths::untrashed_uri( $post ) . '/' . $slug ) ),
+					'to'   => Paths::relative( Paths::url( $type, $base . $slug ) ),
+				];
+			}
+		}
+		return null;
 	}
 }
