@@ -103,13 +103,13 @@ describe( 'the trash dialog', () => {
 	} );
 
 	it( 'says something useful before the subpages are checked', () => {
-		expect( initialSentence( 'Team', 2, false, 'reparent' ) ).toBe(
+		expect( initialSentence( 'Team', 2, false, 'reparent', true ) ).toBe(
 			'“Team” has 2 subpages. The subpages move up one level and get new URLs.'
 		);
 	} );
 
 	it( 'names what each number counts', () => {
-		expect( trashSentence( team, 'reparent', 1000 ) ).toBe(
+		expect( trashSentence( team, 'reparent', 1000, true ) ).toBe(
 			'“Team” has 2 subpages directly under it, 3 in all. They’ll move up under “Studio” and get new URLs.'
 		);
 		expect( optionLabel( 'trash_children', team ) ).toBe(
@@ -126,7 +126,8 @@ describe( 'the trash dialog', () => {
 					descendants: { count: 1, capped: false },
 				},
 				'reparent',
-				1000
+				1000,
+				true
 			)
 		).toBe(
 			'“Team” has 1 subpage. It’ll move up under “Studio” and get a new URL.'
@@ -134,17 +135,24 @@ describe( 'the trash dialog', () => {
 	} );
 
 	it( 'says when the subpages become top-level pages', () => {
-		expect( trashSentence( { ...team, to: null }, 'reparent', 1000 ) ).toBe(
+		expect(
+			trashSentence( { ...team, to: null }, 'reparent', 1000, true )
+		).toBe(
 			'“Team” has 2 subpages directly under it, 3 in all. They’ll become top-level pages and get new URLs.'
 		);
 	} );
 
 	it( 'describes trashing the subpages too, and the fallback past the cap', () => {
-		expect( trashSentence( team, 'trash_children', 1000 ) ).toBe(
+		expect( trashSentence( team, 'trash_children', 1000, true ) ).toBe(
 			'“Team” has 2 subpages directly under it, 3 in all. They go to the Trash too. Restoring “Team” restores them with their original status.'
 		);
 		expect(
-			trashSentence( { ...team, fallback: true }, 'trash_children', 1000 )
+			trashSentence(
+				{ ...team, fallback: true },
+				'trash_children',
+				1000,
+				true
+			)
 		).toBe(
 			'“Team” has 2 subpages directly under it, 3 in all. That’s more than 1,000, so they’ll move up one level instead of going to the Trash.'
 		);
@@ -152,7 +160,7 @@ describe( 'the trash dialog', () => {
 
 	it( 'shows a capped direct count with a plus', () => {
 		expect(
-			initialSentence( 'Team', 1000, true, 'reparent' ).startsWith(
+			initialSentence( 'Team', 1000, true, 'reparent', true ).startsWith(
 				'“Team” has 1,000+ subpages.'
 			)
 		).toBe( true );
@@ -164,7 +172,8 @@ describe( 'the trash dialog', () => {
 					descendants: { count: 1000, capped: true },
 				},
 				'reparent',
-				1000
+				1000,
+				true
 			)
 		).toContain( '“Team” has 1,000+ subpages.' );
 	} );
@@ -196,7 +205,8 @@ describe( 'the trash dialog', () => {
 				},
 				'reparent',
 				3,
-				1000
+				1000,
+				true
 			)
 		).toBe(
 			'3 of the selected pages have subpages, 19 in all. The subpages move up one level and get new URLs.'
@@ -210,7 +220,8 @@ describe( 'the trash dialog', () => {
 				},
 				'trash_children',
 				2,
-				1000
+				1000,
+				true
 			)
 		).toBe(
 			'2 of the selected pages have subpages, 1,000+ in all. The subpages go to the Trash too. Restoring their parent restores them with their original status. A page with more than 1,000 subpages has them moved up instead.'
@@ -225,7 +236,8 @@ describe( 'the trash dialog', () => {
 				},
 				'trash_children',
 				2,
-				1
+				1,
+				true
 			)
 		).toContain(
 			'A page with more than 1 subpage has them moved up instead.'

@@ -134,7 +134,9 @@ describe( 'the dialog’s sentence', () => {
 				title: 'Studio',
 				children: 2,
 			} )
-		).toContain( '“Studio” has 2 subpages directly under it, 5 in all.' );
+		).toBe(
+			'“Studio” has 2 subpages directly under it, 5 in all. They’ll become top-level pages and get new URLs.'
+		);
 	} );
 
 	it( 'names no URL when the server says none changes', () => {
