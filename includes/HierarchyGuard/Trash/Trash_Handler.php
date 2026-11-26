@@ -153,7 +153,7 @@ final class Trash_Handler {
 	 * @return array{policy:string,fallback:bool} The policy that applies, and whether the cap made it move them up.
 	 */
 	public static function effective_policy( string $policy, int $descendants ): array {
-		if ( ! EMPTY_TRASH_DAYS ) {
+		if ( self::trash_is_off() ) {
 			return [
 				'policy'   => Settings::POLICY_REPARENT,
 				'fallback' => false,
@@ -165,6 +165,29 @@ final class Trash_Handler {
 			'policy'   => $fallback ? Settings::POLICY_REPARENT : $policy,
 			'fallback' => $fallback,
 		];
+	}
+
+	/**
+	 * Whether the site deletes posts outright instead of trashing them
+	 * (EMPTY_TRASH_DAYS 0). Then a deleted page's subpages always move up
+	 * one level, whatever the policy.
+	 *
+	 * @return bool
+	 */
+	public static function trash_is_off(): bool {
+		return ! EMPTY_TRASH_DAYS;
+	}
+
+	/**
+	 * The page a page's subpages move up under: its nearest live ancestor,
+	 * or, with the Trash off, its own parent, whatever that parent's status,
+	 * as core's wp_delete_post() moves them. 0 for the top level.
+	 *
+	 * @param WP_Post $post The page trashed or deleted.
+	 * @return int
+	 */
+	public static function moves_under( WP_Post $post ): int {
+		return self::trash_is_off() ? (int) $post->post_parent : Subtree::nearest_live_ancestor( $post );
 	}
 
 	/**
@@ -203,7 +226,7 @@ final class Trash_Handler {
 		$this->snapshots[ $id ] = [
 			'policy'    => $applied['policy'],
 			'fallback'  => $applied['fallback'],
-			'to'        => Subtree::nearest_live_ancestor( $post ),
+			'to'        => self::moves_under( $post ),
 			'paths'     => $paths,
 			'post_type' => $type,
 			'urls'      => [

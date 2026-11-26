@@ -96,7 +96,7 @@ final class Overview {
 			],
 			// The policy that applies, one of Settings::POLICIES, or null without subpages; the note says it.
 			'trash_outcome' => $outcome,
-			'trash_note'    => null !== $outcome ? self::trash_note( $outcome, $subpages, $all, Subtree::nearest_live_ancestor( $post ) ) : '',
+			'trash_note'    => null !== $outcome ? self::trash_note( $outcome, $subpages, $all, Trash_Handler::moves_under( $post ) ) : '',
 			'list_url'      => List_Table::filter_url( $type, $id ),
 		];
 	}
@@ -573,7 +573,7 @@ final class Overview {
 	 * @return string|null
 	 */
 	public static function trash_link( WP_Post $post ): ?string {
-		if ( ! EMPTY_TRASH_DAYS || 'trash' === $post->post_status ) {
+		if ( Trash_Handler::trash_is_off() || 'trash' === $post->post_status ) {
 			return null;
 		}
 		$link = get_delete_post_link( $post );

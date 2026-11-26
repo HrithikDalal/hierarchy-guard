@@ -331,7 +331,7 @@ final class Operations {
 	private function step_trash_children( array $job, int $moves, int $calls ): array {
 		$root = (int) $job['root'];
 		// With the trash turned off, wp_trash_post() would delete the subpages for good.
-		if ( 'trash' !== Subtree::status( $root ) || ! EMPTY_TRASH_DAYS ) {
+		if ( 'trash' !== Subtree::status( $root ) || Trash_Handler::trash_is_off() ) {
 			$job['finished'] = true;
 			return $job;
 		}

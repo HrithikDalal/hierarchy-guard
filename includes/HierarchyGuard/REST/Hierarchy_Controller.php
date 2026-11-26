@@ -235,7 +235,7 @@ final class Hierarchy_Controller {
 	private function preview_page( WP_Post $post, int $children, int $descendants, int $budget, int &$checks ): array {
 		$id   = (int) $post->ID;
 		$type = (string) $post->post_type;
-		$to   = Subtree::nearest_live_ancestor( $post );
+		$to   = Trash_Handler::moves_under( $post );
 		$path = Paths::url( $type, Paths::untrashed_uri( $post ) );
 
 		// The trash leaves a subpage the user can't edit (moving) or delete (trashing) where it is.

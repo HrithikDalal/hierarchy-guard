@@ -1008,6 +1008,14 @@ final class HierarchyControllerTest extends WP_UnitTestCase {
 		$this->assertSame( [ Settings::POLICY_REPARENT, Settings::POLICY_KEEP ], array_column( $data['children'], 'policy' ) );
 	}
 
+	public function test_under_a_parent_in_the_trash_the_note_names_the_nearest_live_ancestor(): void {
+		$this->trash_raw( $this->ids['about'] );
+
+		$data = $this->get( '/posts/' . $this->ids['team'] . '/hierarchy' )->get_data();
+
+		$this->assertSame( 'Trashing this page moves its 1 subpage under “Company”.', $data['trash_note'], 'Not under About, which is in the Trash.' );
+	}
+
 	public function test_a_page_without_subpages_has_no_trash_note_and_nothing_more_to_view(): void {
 		$data = $this->get( '/posts/' . $this->ids['history'] . '/hierarchy' )->get_data();
 

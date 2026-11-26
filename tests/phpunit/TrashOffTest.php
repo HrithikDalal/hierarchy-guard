@@ -10,9 +10,12 @@ declare( strict_types=1 );
 namespace HierarchyGuard\Tests;
 
 use HierarchyGuard\Admin\Meta_Box;
+use HierarchyGuard\Admin\Settings_Page;
+use HierarchyGuard\Ledger;
 use HierarchyGuard\Overview;
 use HierarchyGuard\Post_Types;
 use HierarchyGuard\Redirects\Providers;
+use HierarchyGuard\Redirects\Records;
 use HierarchyGuard\Settings;
 use HierarchyGuard\Trash\Change_Log;
 use HierarchyGuard\Trash\Trash_Handler;
@@ -62,6 +65,30 @@ final class TrashOffTest extends WP_UnitTestCase {
 				$policy
 			);
 		}
+	}
+
+	public function test_with_the_trash_off_the_subpages_move_under_the_page_s_own_parent_even_in_the_trash(): void {
+		$this->assertSame( 0, EMPTY_TRASH_DAYS, 'Precondition: this process runs with the Trash turned off.' );
+		$this->assertTrue( Trash_Handler::trash_is_off() );
+		$ids = $this->make_tree();
+		$this->trash_raw( $ids['company'] );
+		$overview = new Overview( new Providers(), new Change_Log() );
+
+		$this->assertSame( $ids['company'], Trash_Handler::moves_under( get_post( $ids['about'] ) ) );
+		$this->assertStringEndsWith( 'its 2 subpages under “Company”.', $overview->describe( get_post( $ids['about'] ) )['trash_note'] );
+
+		wp_delete_post( $ids['about'], true );
+		$this->assertSame( $ids['company'], (int) get_post_field( 'post_parent', $ids['team'] ), 'Core agrees: under the parent in the Trash.' );
+	}
+
+	public function test_with_the_trash_off_the_settings_help_says_the_subpages_always_move_up(): void {
+		$this->assertSame( 0, EMPTY_TRASH_DAYS, 'Precondition: this process runs with the Trash turned off.' );
+
+		ob_start();
+		( new Settings_Page( new Providers(), new Records( new Ledger() ) ) )->render_trash_policy();
+		$html = (string) ob_get_clean();
+
+		$this->assertStringContainsString( 'The Trash is turned off on this site, so deleted pages skip it and their subpages always move up one level.', $html );
 	}
 
 	public function test_with_the_trash_off_the_box_says_the_subpages_move_up(): void {
