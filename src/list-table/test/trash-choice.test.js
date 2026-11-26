@@ -1,22 +1,44 @@
+// @vitest-environment happy-dom
 /**
  * What the trash dialog sends and shows.
  */
 import { beforeAll, describe, expect, it } from 'vitest';
 import config from '../../common/config';
 import {
-	confirmedPolicy,
+	choiceField,
 	dialogSentence,
+	linkWithChoice,
 	openingPolicy,
+	optionView,
 	plainTitle,
+	rowFacts,
 	rowTitle,
 	showsDenied,
 } from '../trash-choice';
+
+// Each policy's label and description, as the server prints them with pretty permalinks.
+const printed = {
+	reparent: {
+		label: 'Move subpages up one level',
+		description: 'Their URLs change.',
+	},
+	trash_children: {
+		label: 'Trash subpages too',
+		description:
+			'Restoring their parent restores them with their original status.',
+	},
+	keep: {
+		label: 'Leave subpages where they are',
+		description: 'Their URLs will contain “__trashed” until you move them.',
+	},
+};
 
 beforeAll( () => {
 	// The count cap, as the server prints it by default.
 	config.cap = 1000;
 	// A site with pretty permalinks, as the server prints it.
 	config.urlsChange = true;
+	config.policyCopy = printed;
 } );
 
 const page = ( policy, denied = false, deniedTrash = false ) => ( {
@@ -26,47 +48,134 @@ const page = ( policy, denied = false, deniedTrash = false ) => ( {
 } );
 
 describe( 'the policy the dialog sends', () => {
-	it( 'leaves one page to its own policy unless another is chosen', () => {
-		const preview = { pages: [ page( 'keep' ) ] };
-		const single = preview.pages[ 0 ];
-		expect( confirmedPolicy( preview, single, 'keep', 'keep' ) ).toBe(
-			null
+	it( 'is the one it states, on the row’s Trash link, whatever the page’s own', () => {
+		const href =
+			'https://example.org/wp-admin/post.php?post=7&action=trash&_wpnonce=abc';
+		expect( linkWithChoice( href, 'keep' ) ).toBe(
+			href + '&hierarchy_guard_policy=keep'
 		);
-		expect( confirmedPolicy( preview, single, 'reparent', 'keep' ) ).toBe(
-			'reparent'
-		);
+		expect(
+			linkWithChoice( href + '&hierarchy_guard_policy=keep', 'reparent' )
+		).toBe( href + '&hierarchy_guard_policy=reparent' );
 	} );
 
-	it( 'sends the policy shown when a selected page has another of its own', () => {
-		const preview = { pages: [ page( 'reparent' ), page( 'keep' ) ] };
-		expect( confirmedPolicy( preview, null, 'reparent', 'reparent' ) ).toBe(
-			'reparent'
+	it( 'is the one it states, in the bulk form', () => {
+		const field = choiceField( document, 'trash_children' );
+		expect( field.outerHTML ).toBe(
+			'<input type="hidden" name="hierarchy_guard_policy" value="trash_children">'
 		);
 	} );
+} );
 
-	it( 'leaves a selection whose pages all share the policy shown to them', () => {
-		const preview = { pages: [ page( 'reparent' ), page( 'reparent' ) ] };
-		expect( confirmedPolicy( preview, null, 'reparent', 'reparent' ) ).toBe(
-			null
-		);
-		const kept = { pages: [ page( 'keep' ), page( 'keep' ) ] };
-		expect( confirmedPolicy( kept, null, 'keep', 'keep' ) ).toBe( null );
+describe( 'what the dialog reads from a row', () => {
+	/**
+	 * The list with one row's Hierarchy cell as the server prints it.
+	 *
+	 * @param {string} attributes The cell's data attributes.
+	 * @return {Document} Document.
+	 */
+	const list = ( attributes ) => {
+		document.body.innerHTML = `<table><tbody id="the-list"><tr id="post-7"><td><span class="hierarchy-guard-cell" ${ attributes }></span></td></tr></tbody></table>`;
+		return document;
+	};
+
+	it( 'is the subpages its cell counts and the page’s own policy', () => {
+		expect(
+			rowFacts(
+				list(
+					'data-id="7" data-children="3" data-capped="0" data-urls-change="1" data-policy="keep"'
+				),
+				7
+			)
+		).toEqual( { children: 3, capped: false, policy: 'keep' } );
+		expect(
+			rowFacts(
+				list(
+					'data-id="7" data-children="1000" data-capped="1" data-urls-change="1" data-policy="trash_children"'
+				),
+				7
+			)
+		).toEqual( { children: 1000, capped: true, policy: 'trash_children' } );
 	} );
 
-	it( 'sends the policy it stated when the preview failed', () => {
-		expect( confirmedPolicy( null, null, 'reparent', 'reparent' ) ).toBe(
-			'reparent'
-		);
+	it( 'is nothing for a row without the cell', () => {
+		expect( rowFacts( list( 'data-id="7"' ), 8 ) ).toBe( null );
 	} );
 
-	it( 'sends the policy shown when the server previewed only some of the selected parents', () => {
-		const preview = {
-			more: 2,
-			pages: [ page( 'reparent' ), page( 'reparent' ) ],
-		};
-		expect( confirmedPolicy( preview, null, 'reparent', 'reparent' ) ).toBe(
-			'reparent'
+	it( 'opens the dialog with the row’s own policy, not the site’s', () => {
+		const facts = rowFacts(
+			list(
+				'data-id="7" data-children="2" data-capped="0" data-urls-change="1" data-policy="keep"'
+			),
+			7
 		);
+		expect(
+			dialogSentence( {
+				preview: null,
+				policy: facts.policy,
+				selected: 1,
+				withChildren: 1,
+				title: 'Studio',
+				children: facts.children,
+			} )
+		).toBe(
+			'“Studio” has 2 subpages. The subpages stay where they are, and their URLs will contain “__trashed” until you move them.'
+		);
+	} );
+} );
+
+describe( 'an option in the dialog', () => {
+	const studio = {
+		title: 'Studio',
+		children: 2,
+		descendants: { count: 5, capped: false },
+		fallback: false,
+		to: null,
+		example: null,
+	};
+
+	it( 'is described only when it has words, and points to them only then', () => {
+		expect( optionView( 'trash_children', studio, 1000 ) ).toEqual( {
+			id: 'hierarchy-guard-policy-trash_children',
+			label: 'Trash all 5 subpages too',
+			description:
+				'Restoring “Studio” restores them with their original status.',
+			describedBy: 'hierarchy-guard-policy-trash_children-description',
+			unavailable: false,
+		} );
+		try {
+			config.policyCopy = {
+				...config.policyCopy,
+				keep: {
+					label: 'Leave subpages where they are',
+					description: '',
+				},
+			};
+			expect( optionView( 'keep', studio, 1000 ) ).toEqual( {
+				id: 'hierarchy-guard-policy-keep',
+				label: 'Leave subpages where they are',
+				description: '',
+				describedBy: undefined,
+				unavailable: false,
+			} );
+		} finally {
+			config.policyCopy = printed;
+		}
+	} );
+
+	it( 'can’t be chosen when trashing the subpages too would move them up instead', () => {
+		expect(
+			optionView( 'trash_children', { ...studio, fallback: true }, 1000 )
+				.unavailable
+		).toBe( true );
+		expect(
+			optionView( 'trash_children', null, 1000 ).unavailable,
+			'For several pages, each page falls back on its own.'
+		).toBe( false );
+		expect(
+			optionView( 'reparent', { ...studio, fallback: true }, 1000 )
+				.unavailable
+		).toBe( false );
 	} );
 } );
 

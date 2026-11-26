@@ -6,7 +6,13 @@ import { __ } from '@wordpress/i18n';
 import config from '../common/config';
 import contract from '../common/contract.json';
 import { decodeReferences } from '../common/entities';
-import { bulkSentence, initialSentence, trashSentence } from '../common/copy';
+import {
+	bulkSentence,
+	initialSentence,
+	optionDescription,
+	optionLabel,
+	trashSentence,
+} from '../common/copy';
 
 /**
  * The policies the dialog offers, in order: the ones the setting accepts,
@@ -52,26 +58,82 @@ export function openingPolicy( preview, selected ) {
 }
 
 /**
- * The policy to send when the dialog is confirmed, or null to leave each page
- * to its own. A changed policy is always sent. Otherwise the dialog sends the
- * policy it states unless it knows every page has it of its own: one
- * previewed page does, and a bulk selection does only when the server
- * previewed every selected page with subpages and they share it. After a
- * failed preview it sends what it stated.
+ * The row's Trash link with the policy the dialog states. The dialog always
+ * sends it, so the server applies what the editor saw, even when it is the
+ * page's own.
  *
- * @param {Object|null} preview The trash preview, or null when it failed.
- * @param {Object|null} single  The only page with subpages, or null.
- * @param {string}      policy  The policy chosen in the dialog.
- * @param {string}      initial The policy the dialog opened with.
- * @return {string|null} Policy to send.
+ * @param {string} href   The row's Trash link.
+ * @param {string} policy The policy the dialog states.
+ * @return {string} Link.
  */
-export function confirmedPolicy( preview, single, policy, initial ) {
-	const mixed =
-		! single &&
-		( ! preview ||
-			preview.more > 0 ||
-			preview.pages.some( ( page ) => page.policy !== policy ) );
-	return policy !== initial || mixed ? policy : null;
+export function linkWithChoice( href, policy ) {
+	const url = new window.URL( href );
+	url.searchParams.set( contract.PARAM_POLICY, policy );
+	return url.toString();
+}
+
+/**
+ * The field that sends the policy the dialog states with the bulk form.
+ *
+ * @param {Document} doc    The document.
+ * @param {string}   policy The policy the dialog states.
+ * @return {HTMLInputElement} Hidden field.
+ */
+export function choiceField( doc, policy ) {
+	const input = doc.createElement( 'input' );
+	input.type = 'hidden';
+	input.name = contract.PARAM_POLICY;
+	input.value = policy;
+	return input;
+}
+
+/**
+ * What the dialog reads from a row's Hierarchy cell: its direct subpages,
+ * at most the cap, whether it has more, and the page's own trash policy,
+ * which the server prints, filters included.
+ *
+ * @param {Document} doc The document.
+ * @param {number}   id  Post ID.
+ * @return {{children: number, capped: boolean, policy: string}|null} Facts, or null without the cell.
+ */
+export function rowFacts( doc, id ) {
+	const cell = doc.querySelector(
+		`#${ contract.CORE_ROW_ID }${ id } .${ contract.CLASS_CELL }`
+	);
+	if ( ! cell ) {
+		return null;
+	}
+	return {
+		children: Number( cell.dataset.children || 0 ),
+		capped: '1' === cell.dataset.capped,
+		policy: cell.dataset.policy,
+	};
+}
+
+/**
+ * One option of the dialog: its label, its description, which may be
+ * empty, as under plain permalinks, and then points to nothing, and
+ * whether it can't be chosen: trashing one page's subpages too, past the
+ * cap, moves them up instead.
+ *
+ * @param {string}      value  Policy.
+ * @param {Object|null} single The only page with subpages, or null.
+ * @param {number}      cap    Count cap.
+ * @return {{id: string, label: string, description: string, describedBy: (string|undefined), unavailable: boolean}} Option.
+ */
+export function optionView( value, single, cap ) {
+	const id = `hierarchy-guard-policy-${ value }`;
+	const description = optionDescription( value, single, cap );
+	return {
+		id,
+		label: optionLabel( value, single ),
+		description,
+		describedBy: description ? `${ id }-description` : undefined,
+		unavailable:
+			contract.POLICY_TRASH_CHILDREN === value &&
+			!! single &&
+			true === single.fallback,
+	};
 }
 
 /**

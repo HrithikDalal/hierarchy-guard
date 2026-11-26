@@ -242,6 +242,7 @@ describe( 'a loaded subpage’s row', () => {
 			child( 5, 'About', {
 				children_count: 1000,
 				children_capped: true,
+				policy: 'keep',
 			} ),
 			context( { position: null, setsize: null } )
 		);
@@ -256,6 +257,7 @@ describe( 'a loaded subpage’s row', () => {
 			children: '1000',
 			capped: '1',
 			urlsChange: '1',
+			policy: 'keep',
 			level: '1',
 			parent: '4',
 			page: '1',
