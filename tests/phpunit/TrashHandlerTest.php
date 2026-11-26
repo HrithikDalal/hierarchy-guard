@@ -13,6 +13,7 @@ use HierarchyGuard\Admin\Notices;
 use HierarchyGuard\Batch\Processor;
 use HierarchyGuard\Batch\Queue;
 use HierarchyGuard\Ledger;
+use HierarchyGuard\Paths;
 use HierarchyGuard\Post_Types;
 use HierarchyGuard\Redirects\Pairs;
 use HierarchyGuard\Redirects\Providers;
@@ -184,25 +185,46 @@ final class TrashHandlerTest extends WP_UnitTestCase {
 	}
 
 	/**
-	 * Runs core's bulk loop the way edit.php does, failing where core would wp_die().
+	 * Runs core's bulk loop the way edit.php does, failing where core would
+	 * wp_die(), unless the test names that page: there the loop stops.
 	 *
-	 * @param string $action trash, untrash or undo.
-	 * @param int[]  $ids    Selected IDs.
+	 * @param string   $action  trash, untrash or undo.
+	 * @param int[]    $ids     Selected IDs.
+	 * @param int|null $dies_at The page core stops at with wp_die(), or null for none.
 	 */
-	private function core_bulk( string $action, array $ids ): void {
+	private function core_bulk( string $action, array $ids, ?int $dies_at = null ): void {
 		$undo = 'undo' === $action;
 		$this->start_core_bulk( $undo ? 'untrash' : $action, $ids, $undo );
 		if ( $undo ) {
 			add_filter( 'wp_untrash_post_status', 'wp_untrash_post_set_previous_status', 10, 3 );
 		}
 		foreach ( $ids as $id ) {
+			if ( 'trash' === $action && wp_check_post_lock( $id ) ) {
+				continue;
+			}
 			$result = 'trash' === $action ? wp_trash_post( $id ) : wp_untrash_post( $id );
+			if ( false === $result && $dies_at === $id ) {
+				break;
+			}
 			$this->assertNotFalse( $result, "Core's bulk loop would stop with wp_die() at page {$id}." );
 		}
+		$this->assertTrue( null === $dies_at || false === $result, 'Core’s loop stops where the test says.' );
 		if ( $undo ) {
 			remove_filter( 'wp_untrash_post_status', 'wp_untrash_post_set_previous_status', 10 );
 		}
 		$this->end_core_bulk();
+	}
+
+	public function test_a_subpage_listed_after_a_page_trashed_meanwhile_moves_up_with_the_others(): void {
+		// Another editor trashed history after this list loaded; it still lists about, history, team.
+		wp_trash_post( $this->ids['history'] );
+		$this->assertSame( 'trash', get_post_status( $this->ids['history'] ), 'Precondition.' );
+
+		$this->core_bulk( 'trash', [ $this->ids['about'], $this->ids['history'], $this->ids['team'] ], $this->ids['history'] );
+
+		$this->assertSame( 'publish', get_post_status( $this->ids['team'] ), 'Core stopped before team.' );
+		$this->assertSame( $this->ids['company'], (int) get_post( $this->ids['team'] )->post_parent, 'Not left under about in the Trash.' );
+		$this->assertSame( 'company/team', Paths::uri( get_post( $this->ids['team'] ) ) );
 	}
 
 	public function test_an_inline_step_that_throws_leaves_its_job_with_a_watchdog(): void {

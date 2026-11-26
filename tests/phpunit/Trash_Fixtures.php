@@ -11,6 +11,7 @@ namespace HierarchyGuard\Tests;
 
 use HierarchyGuard\Trash\Change_Log;
 use HierarchyGuard\Trash\Markers;
+use HierarchyGuard\Trash\Request;
 
 /**
  * Builds a small page tree and moves posts in and out of the trash without
@@ -126,7 +127,9 @@ trait Trash_Fixtures {
 	/**
 	 * Makes the request look like core's bulk action on the Pages list, made
 	 * by a user who may trash and restore the pages: an administrator, unless
-	 * the test logged a user in.
+	 * the test logged a user in. The selection is read at once, as the plugin
+	 * reads it when the list loads, before core's loop trashes or restores
+	 * anything.
 	 *
 	 * @param string $action  trash or untrash.
 	 * @param int[]  $ids     Selected IDs.
@@ -143,6 +146,21 @@ trait Trash_Fixtures {
 		} else {
 			$_REQUEST['post'] = array_map( 'strval', $ids );
 		}
+		Request::prime();
+	}
+
+	/**
+	 * Starts core's bulk trash of a selection whose first page the test has
+	 * already put in the trash, as core's loop has by the time the page's
+	 * subpages are handled: the selection is read with that page still out
+	 * of the trash, as the plugin reads it when the list loads.
+	 *
+	 * @param int[] $ids Selected IDs, the trashed page first.
+	 */
+	protected function start_core_bulk_trash_of_trashed( array $ids ): void {
+		$this->untrash_raw( $ids[0] );
+		$this->start_core_bulk( 'trash', $ids );
+		$this->trash_raw( $ids[0] );
 	}
 
 	/**

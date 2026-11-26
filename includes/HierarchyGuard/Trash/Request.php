@@ -29,6 +29,23 @@ final class Request {
 	private static ?array $core = null;
 
 	/**
+	 * Hooks into core.
+	 */
+	public static function register(): void {
+		add_action( 'load-edit.php', [ self::class, 'prime' ] );
+	}
+
+	/**
+	 * Reads core's bulk selection when the list loads, before core's loop
+	 * runs: the loop's own trashes and restores change the statuses the
+	 * read checks, so a read made inside it would stop at a page core had
+	 * just handled.
+	 */
+	public static function prime(): void {
+		self::core_bulk();
+	}
+
+	/**
 	 * Post IDs that core's bulk trash or untrash in edit.php will process in
 	 * this request, read as its loop reads them: the IDs before the first
 	 * one core stops at with wp_die(), as for an ID it can't find or the
@@ -99,9 +116,12 @@ final class Request {
 	}
 
 	/**
-	 * The IDs core's loop acts on: it stops at the first ID the user may not
-	 * trash or restore, as for one that names no post, and a trash passes
-	 * over a page someone else is editing.
+	 * The IDs core's loop acts on. It stops with wp_die() at the first ID
+	 * the user may not trash or restore, as for one that names no post, and
+	 * at the first whose trash or restore fails: a page already in the Trash
+	 * for a trash, or out of it for a restore, as a page listed twice is by
+	 * the time core reaches it again. A trash passes over a page someone else
+	 * is editing first, as core checks that before trashing.
 	 *
 	 * @param string                $action trash or untrash.
 	 * @param array<int,int|string> $values The selection, as core reads it.
@@ -112,15 +132,19 @@ final class Request {
 		_prime_post_caches( array_filter( array_map( 'intval', $values ), static fn( int $id ): bool => $id > 0 ), false, $trash );
 		$ids = [];
 		foreach ( $values as $value ) {
-			if ( (int) $value <= 0 || ! current_user_can( 'delete_post', $value ) ) {
+			$id = (int) $value;
+			if ( $id <= 0 || ! current_user_can( 'delete_post', $value ) ) {
 				break;
 			}
 			if ( $trash && false !== wp_check_post_lock( $value ) ) {
 				continue;
 			}
-			$ids[] = (int) $value;
+			if ( isset( $ids[ $id ] ) || ( 'trash' === get_post_status( $id ) ) === $trash ) {
+				break;
+			}
+			$ids[ $id ] = $id;
 		}
-		return array_values( array_unique( $ids ) );
+		return array_values( $ids );
 	}
 
 	/**

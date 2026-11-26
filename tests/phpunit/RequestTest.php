@@ -44,6 +44,8 @@ final class RequestTest extends WP_UnitTestCase {
 	}
 
 	public function test_reads_the_ids_list_of_an_undo(): void {
+		$this->trash_raw( $this->ids['about'] );
+		$this->trash_raw( $this->ids['team'] );
 		$this->start_core_bulk( 'untrash', [ $this->ids['about'], $this->ids['team'] ], true );
 		$this->assertSame( [ $this->ids['about'], $this->ids['team'] ], Request::core_ids() );
 		$this->assertSame( [ $this->ids['about'], $this->ids['team'] ], Request::restored_ids() );
@@ -52,9 +54,10 @@ final class RequestTest extends WP_UnitTestCase {
 	/**
 	 * Selections core's list never sends, each with the IDs core's loop acts
 	 * on: {slug} stands for that page's ID, and the selection goes in the
-	 * post field unless the ids field is named.
+	 * post field unless the ids field is named. The pages named last are in
+	 * the Trash when core's loop starts.
 	 *
-	 * @return array<string,array{string,string,mixed,string[]}>
+	 * @return array<string,array{mixed,string,mixed,string[],string[]}>
 	 */
 	public static function crafted_selections(): array {
 		return [
@@ -62,7 +65,7 @@ final class RequestTest extends WP_UnitTestCase {
 			'a negative ID'                  => [ 'trash', 'post', [ '{about}', '-{team}', '{history}' ], [ 'about' ] ],
 			'zero'                           => [ 'trash', 'post', [ '0', '{about}' ], [] ],
 			'letters after the number'       => [ 'trash', 'post', [ '{history}abc' ], [ 'history' ] ],
-			'letters after a number in ids'  => [ 'untrash', 'ids', '{about},{team}abc,{history}', [ 'about' ] ],
+			'letters after a number in ids'  => [ 'untrash', 'ids', '{about},{team}abc,{history}', [ 'about' ], [ 'about', 'team', 'history' ] ],
 			'a page someone else is editing' => [ 'trash', 'post', [ '{about}', '{team}', '{history}' ], [ 'about', 'history' ] ],
 			'a page the user may not trash'  => [ 'trash', 'post', [ '{about}', '{company}', '{history}' ], [ 'about' ] ],
 			'an empty selection'             => [ 'trash', 'post', [], [] ],
@@ -71,6 +74,12 @@ final class RequestTest extends WP_UnitTestCase {
 			'the ids as a list'              => [ 'untrash', 'ids', [ '{about}' ], [] ],
 			'an action in capitals'          => [ 'TRASH', 'post', [ '{about}' ], [] ],
 			'the action as a list'           => [ [ 'trash' ], 'post', [ '{about}' ], [] ],
+			'a page already in the Trash'    => [ 'trash', 'post', [ '{about}', '{history}', '{leadership}' ], [ 'about' ], [ 'history' ] ],
+			'a repeated ID'                  => [ 'trash', 'post', [ '{about}', '{history}', '{about}', '{leadership}' ], [ 'about', 'history' ] ],
+			'a repeat someone else edits'    => [ 'trash', 'post', [ '{team}', '{about}', '{team}', '{history}' ], [ 'about', 'history' ] ],
+			'a trashed page someone edits'   => [ 'trash', 'post', [ '{about}', '{team}', '{history}' ], [ 'about', 'history' ], [ 'team' ] ],
+			'a restore of a page not in it'  => [ 'untrash', 'post', [ '{about}', '{history}', '{leadership}' ], [ 'about' ], [ 'about', 'leadership' ] ],
+			'a repeated restore'             => [ 'untrash', 'ids', '{about},{about},{history}', [ 'about' ], [ 'about', 'history' ] ],
 		];
 	}
 
@@ -81,8 +90,12 @@ final class RequestTest extends WP_UnitTestCase {
 	 * @param string   $field    post or ids.
 	 * @param mixed    $value    The selection.
 	 * @param string[] $expected Slugs of the pages core's loop acts on, in order.
+	 * @param string[] $trashed  Slugs of the pages in the Trash when the loop starts.
 	 */
-	public function test_a_crafted_selection_names_only_the_pages_core_acts_on( $action, string $field, $value, array $expected ): void {
+	public function test_a_crafted_selection_names_only_the_pages_core_acts_on( $action, string $field, $value, array $expected, array $trashed = [] ): void {
+		foreach ( $trashed as $slug ) {
+			$this->trash_raw( $this->ids[ $slug ] );
+		}
 		$other = self::factory()->user->create( [ 'role' => 'editor' ] );
 		update_post_meta( $this->ids['team'], '_edit_lock', time() . ':' . $other );
 		add_filter(
@@ -104,17 +117,37 @@ final class RequestTest extends WP_UnitTestCase {
 
 	public function test_a_restore_passes_no_page_over_for_being_edited(): void {
 		update_post_meta( $this->ids['team'], '_edit_lock', time() . ':' . self::factory()->user->create( [ 'role' => 'editor' ] ) );
+		$this->trash_raw( $this->ids['about'] );
+		$this->trash_raw( $this->ids['team'] );
 
 		$this->start_core_bulk( 'untrash', [ $this->ids['about'], $this->ids['team'] ] );
 
 		$this->assertSame( [ $this->ids['about'], $this->ids['team'] ], Request::core_ids(), 'Core’s untrash loop has no lock check.' );
+		$this->untrash_raw( $this->ids['about'] );
+		$this->untrash_raw( $this->ids['team'] );
 		$this->start_core_bulk( 'trash', [ $this->ids['about'], $this->ids['team'] ] );
 		$this->assertSame( [ $this->ids['about'] ], Request::core_ids() );
 		$this->assertSame( [], Request::restored_ids(), 'Not a restore.' );
 	}
 
+	public function test_the_selection_is_read_on_the_list_s_load_before_core_s_loop_changes_it(): void {
+		global $wp_filter;
+		$registered = false;
+		foreach ( $wp_filter['load-edit.php']->callbacks[10] ?? [] as $callback ) {
+			$registered = $registered || [ Request::class, 'prime' ] === $callback['function'];
+		}
+		$this->assertTrue( $registered, 'The plugin reads it on load-edit.php.' );
+		$GLOBALS['pagenow'] = 'edit.php';
+		$_REQUEST['action'] = 'trash';
+		$_REQUEST['post']   = [ (string) $this->ids['history'], (string) $this->ids['leadership'] ];
+
+		Request::prime();
+		$this->trash_raw( $this->ids['history'] );
+
+		$this->assertSame( [ $this->ids['history'], $this->ids['leadership'] ], Request::core_ids(), 'Core trashing the first page doesn’t make it one core stops at.' );
+	}
+
 	public function test_a_selection_is_read_once_until_it_changes(): void {
-		$this->start_core_bulk( 'trash', [ $this->ids['about'], $this->ids['team'] ] );
 		$checks = 0;
 		add_filter(
 			'map_meta_cap',
@@ -128,6 +161,7 @@ final class RequestTest extends WP_UnitTestCase {
 			2
 		);
 
+		$this->start_core_bulk( 'trash', [ $this->ids['about'], $this->ids['team'] ] );
 		Request::core_ids();
 		Request::core_ids();
 
