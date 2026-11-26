@@ -1164,6 +1164,48 @@ final class NoticesTest extends WP_UnitTestCase {
 		}
 	}
 
+	public function test_progress_names_stopped_pages_first_and_leaves_them_out_of_the_rest(): void {
+		$queue   = new Queue();
+		$entries = [];
+		foreach ( [ 'one', 'two', 'three', 'four', 'five' ] as $slug ) {
+			$entries[] = [
+				'root'   => $this->page( $slug ),
+				'to'     => 0,
+				'policy' => Settings::POLICY_REPARENT,
+				'job'    => true,
+			];
+		}
+		$id = $this->change( 'trash', $entries )['id'];
+		foreach ( $entries as $i => $entry ) {
+			$job = [
+				'root'     => $entry['root'],
+				'change'   => $id,
+				'user'     => $this->admin,
+				'total'    => 10,
+				'counts'   => array_merge( Change_Log::empty_counts(), [ 'moved' => 4 ] ),
+				'kept_ids' => [],
+			];
+			$queue->save( $job );
+			if ( $i > 0 ) {
+				$this->log->update( $job, true, true );
+			}
+		}
+
+		$this->assertSame(
+			[
+				'Moving the subpages of “Two” stopped because of an error: run `wp hierarchy-guard process-jobs` to try again, or restore the page.',
+				'Moving the subpages of “Three” stopped because of an error: run `wp hierarchy-guard process-jobs` to try again, or restore the page.',
+				'Moving the subpages of “Four” stopped because of an error: run `wp hierarchy-guard process-jobs` to try again, or restore the page.',
+				'The subpages of 1 more page are still being processed in the background.',
+			],
+			$this->notice->progress_sentences( 'page' ),
+			'Five stopped, so not counted as still processing; one is.'
+		);
+		foreach ( $entries as $entry ) {
+			$queue->delete( $entry['root'] );
+		}
+	}
+
 	public function test_a_success_urls_notice_asks_for_the_list_script_when_printed(): void {
 		update_option( Settings::OPTION, [ 'serve_redirects' => true ] );
 		$this->trash_about();

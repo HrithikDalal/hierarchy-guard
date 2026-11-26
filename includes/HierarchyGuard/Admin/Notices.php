@@ -553,13 +553,18 @@ final class Notices {
 			return [];
 		}
 
-		$running = array_values( array_filter( (array) $change['roots'], static fn( array $root ): bool => ! empty( $root['job'] ) ) );
+		$roots   = array_filter( (array) $change['roots'], static fn( array $root ): bool => ! empty( $root['job'] ) );
+		$stopped = array_filter( $roots, static fn( array $root ): bool => ! empty( $root['failed'] ) );
+		// Stopped roots first, so each one up to the limit is named.
+		$running = array_values( $stopped + $roots );
 		$first   = array_slice( $running, 0, self::MAX_PROGRESS );
 		_prime_post_caches( array_map( static fn( array $root ): int => (int) $root['root'], $first ), false, false );
 
 		$out = array_values( array_filter( array_map( fn( array $root ): string => $this->root_progress( $change, $root ), $first ) ) );
 
-		$rest = count( $running ) - count( $first );
+		// A stopped root past the limit isn't still being processed. One whose job a newer offer replaced is still counted:
+		// telling it apart would read the queue for every root of a bulk trash.
+		$rest = count( $running ) - count( $first ) - max( 0, count( $stopped ) - self::MAX_PROGRESS );
 		if ( $rest > 0 && [] !== $out ) {
 			/* translators: %s: number of pages. */
 			$out[] = sprintf( _n( 'The subpages of %s more page are still being processed in the background.', 'The subpages of %s more pages are still being processed in the background.', $rest, 'hierarchy-guard' ), number_format_i18n( $rest ) );
