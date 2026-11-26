@@ -383,12 +383,10 @@ final class PluginTest extends WP_UnitTestCase {
 		$this->assertNotContains( 'inline-edit-save', self::contract_names(), 'Core’s own names are core’s.' );
 		$this->assertSame(
 			[
-				// Other names that share a value with the Hierarchy column's key: the object cache group, the settings-error slug, and the settings group and section.
+				// Other names that share a value with the Hierarchy column's key: the object cache group, and the settings group, which is the settings-error slug too, and section.
 				"Ledger::CACHE_GROUP 'hierarchy_guard'"    => 1,
 				// The redirect status in use, a closed set of its own, which shares its value with the unresolved reason.
 				"Records::STATUS_IN_USE 'in_use'"          => 1,
-				"Redirect_Edit::notice 'hierarchy_guard'"  => 1,
-				"Redirect_Edit::save 'hierarchy_guard'"    => 1,
 				"Settings::GROUP 'hierarchy_guard'"        => 1,
 				"Settings_Page::SECTION 'hierarchy_guard'" => 1,
 			],
