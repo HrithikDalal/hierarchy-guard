@@ -24,6 +24,7 @@ use HierarchyGuard\Settings;
 use HierarchyGuard\Subtree;
 use HierarchyGuard\Trash\Change_Log;
 use HierarchyGuard\Trash\Operations;
+use HierarchyGuard\Trash\Request;
 use WP_Post;
 use WP_Screen;
 
@@ -102,6 +103,24 @@ final class Notices {
 	public function register(): void {
 		add_filter( 'bulk_post_updated_messages', [ $this, 'append' ], 10, 2 );
 		add_action( 'admin_notices', [ $this, 'render' ] );
+		add_action( 'load-edit.php', [ $this, 'carry_restored_ids' ] );
+	}
+
+	/**
+	 * Core's trash, and its row Restore link, send the list the IDs they
+	 * acted on; its bulk untrash, which Undo uses too, does not. This puts
+	 * the IDs it restores on its redirect, so the notice tells of the change
+	 * those pages made, matched by ID like the others.
+	 */
+	public function carry_restored_ids(): void {
+		$ids = Request::restored_ids();
+		if ( [] === $ids ) {
+			return;
+		}
+		add_filter(
+			'wp_redirect',
+			static fn( $location ) => is_string( $location ) ? add_query_arg( 'ids', implode( ',', $ids ), $location ) : $location
+		);
 	}
 
 	/**
@@ -821,10 +840,6 @@ final class Notices {
 	private function matches( array $change ): bool {
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read only, to pick the notice text.
 		$raw = isset( $_REQUEST['ids'] ) ? sanitize_text_field( wp_unslash( $_REQUEST['ids'] ) ) : '';
-		if ( '' === $raw ) {
-			// Core's bulk restore redirects without the IDs; only a change made moments ago belongs to it.
-			return time() - (int) $change['time'] <= MINUTE_IN_SECONDS;
-		}
 		$ids = array_map( 'absint', explode( ',', $raw ) );
 		return [] !== array_intersect( $ids, array_map( 'intval', array_keys( (array) $change['roots'] ) ) );
 	}
