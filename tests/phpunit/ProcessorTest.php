@@ -711,12 +711,74 @@ final class ProcessorTest extends WP_UnitTestCase {
 		$this->assertFalse( $this->queue->is_scheduled() );
 	}
 
-	public function test_the_watchdog_gives_up_after_a_week(): void {
+	public function test_the_watchdog_gives_up_after_a_week_and_records_that_the_job_stopped(): void {
+		$admin = $this->job_of_a_user();
 		$this->age_job( time() - 8 * DAY_IN_SECONDS, time() - HOUR_IN_SECONDS );
 
 		$this->processor->watchdog();
 
 		$this->assertNull( $this->queue->load( $this->ids['about'] ) );
+		$root = $this->log->latest( $admin )['roots'][ $this->ids['about'] ];
+		$this->assertTrue( $root['failed'], 'Recorded before the job was deleted.' );
+		$this->assertFalse( $root['job'] );
+	}
+
+	/**
+	 * Makes the queued job about's job of an administrator's trash, whose
+	 * change waits for it.
+	 *
+	 * @return int The administrator.
+	 */
+	private function job_of_a_user(): int {
+		$admin         = self::factory()->user->create( [ 'role' => 'administrator' ] );
+		$job           = $this->queue->load( $this->ids['about'] );
+		$job['user']   = $admin;
+		$job['change'] = $this->log->record(
+			$admin,
+			'trash',
+			'page',
+			[
+				'root'   => $this->ids['about'],
+				'policy' => 'reparent',
+				'job'    => true,
+			]
+		);
+		$this->queue->save( $job );
+		return $admin;
+	}
+
+	public function test_a_step_that_fails_records_that_the_job_stopped_and_a_later_step_clears_it(): void {
+		$admin = $this->job_of_a_user();
+		$fail  = static function (): void {
+			throw new \RuntimeException( 'Another plugin failed.' );
+		};
+		add_action( 'hierarchy_guard_children_reparented', $fail );
+
+		$this->reports( fn() => $this->processor->handle() );
+
+		$root = $this->log->latest( $admin )['roots'][ $this->ids['about'] ];
+		$this->assertTrue( $root['failed'] );
+		$this->assertTrue( $root['job'], 'The job still waits, for the watchdog or the WP-CLI command.' );
+		$this->assertSame( [ $this->ids['about'] ], $this->queue->roots() );
+
+		remove_action( 'hierarchy_guard_children_reparented', $fail );
+		$this->processor->run( $this->ids['about'] );
+
+		$root = $this->log->latest( $admin )['roots'][ $this->ids['about'] ];
+		$this->assertFalse( $root['failed'], 'It went on.' );
+		$this->assertFalse( $root['job'] );
+		$this->assertSame( 0, Subtree::count_live_children( $this->ids['about'], 'page', 10 ) );
+	}
+
+	public function test_a_stored_job_of_a_type_it_does_not_know_records_that_it_stopped(): void {
+		$admin       = $this->job_of_a_user();
+		$job         = $this->queue->load( $this->ids['about'] );
+		$job['type'] = 'trash_childrn';
+		$this->queue->save( $job );
+
+		$this->reports( fn() => $this->processor->handle() );
+
+		$this->assertTrue( $this->log->latest( $admin )['roots'][ $this->ids['about'] ]['failed'] );
 	}
 
 	public function test_the_watchdog_drops_a_job_whose_root_is_gone_but_keeps_a_cleanup(): void {

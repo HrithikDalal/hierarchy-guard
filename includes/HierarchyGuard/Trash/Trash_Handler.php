@@ -518,7 +518,7 @@ final class Trash_Handler {
 	private function supersede( int $root_id ): void {
 		foreach ( [ $this->queue->load( $root_id ), $this->queue->take_offer( $root_id ) ] as $old ) {
 			if ( null !== $old ) {
-				$this->log->update( (int) $old['user'], (string) $old['change'], $root_id, (array) $old['counts'], (array) $old['kept_ids'], false );
+				$this->log->update( $old, false );
 			}
 		}
 	}
