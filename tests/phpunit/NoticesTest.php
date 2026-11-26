@@ -740,33 +740,25 @@ final class NoticesTest extends WP_UnitTestCase {
 	}
 
 	public function test_setting_redirects_up_leads_to_what_stops_the_server_for_a_user_who_can(): void {
-		register_post_type(
-			'hg_hidden',
-			[
-				'public'             => true,
-				'hierarchical'       => true,
-				'publicly_queryable' => false,
-			]
-		);
 		$switch = admin_url( 'options-general.php?page=hierarchy-guard#hierarchy-guard-redirects' );
 		$tab    = admin_url( 'options-general.php?page=hierarchy-guard&tab=redirects' );
 		$this->set_permalink_structure( '/%postname%/' );
 
-		$this->assertSame( $switch, Notices::setup_url( 'page', null ), 'Built-in redirects off: their checkbox.' );
-		$this->assertSame( $switch, Notices::setup_url( 'hg_hidden', null ), 'Off is the first reason, whatever the type.' );
-		$this->assertSame( '', Notices::setup_url( 'page', [ 'name' => 'Redirection' ] ), 'A redirect plugin handles them.' );
+		$this->assertSame( $switch, Notices::setup_url( null ), 'Built-in redirects off: their checkbox.' );
+		$this->assertSame( '', Notices::setup_url( [ 'name' => 'Redirection' ] ), 'A redirect plugin handles them.' );
 
 		update_option( Settings::OPTION, [ 'serve_redirects' => true ] );
-		$this->assertSame( '', Notices::setup_url( 'page', null ), 'Built-in redirects serve them.' );
-		$this->assertSame( '', Notices::setup_url( 'hg_hidden', null ), 'A type that isn\'t viewable: no setting changes that.' );
+		$this->assertSame( '', Notices::setup_url( null ), 'Built-in redirects serve them.' );
 
 		$this->set_permalink_structure( '' );
-		$this->assertSame( $tab, Notices::setup_url( 'page', null ), 'Plain permalinks: the Redirects tab, whose notice names them and links to Permalink settings.' );
-		$this->assertSame( '', Notices::setup_url( 'page', [ 'name' => 'Redirection' ] ) );
+		$this->assertSame( $tab, Notices::setup_url( null ), 'Plain permalinks: the Redirects tab, whose notice names them and links to Permalink settings.' );
+		delete_option( Settings::OPTION );
+		$this->assertSame( $tab, Notices::setup_url( null ), 'Plain permalinks and built-in redirects off: the Redirects tab, which names both.' );
+		update_option( Settings::OPTION, [ 'serve_redirects' => true ] );
+		$this->assertSame( '', Notices::setup_url( [ 'name' => 'Redirection' ] ) );
 
 		wp_set_current_user( self::factory()->user->create( [ 'role' => 'editor' ] ) );
-		$this->assertSame( '', Notices::setup_url( 'page', null ), 'Only a user who can open the settings.' );
-		unregister_post_type( 'hg_hidden' );
+		$this->assertSame( '', Notices::setup_url( null ), 'Only a user who can open the settings.' );
 	}
 
 	public function test_under_plain_permalinks_the_nudge_leads_to_the_redirects_tab(): void {
@@ -962,31 +954,31 @@ final class NoticesTest extends WP_UnitTestCase {
 	}
 
 	public function test_the_nudge_needs_old_urls_and_an_admin_with_nothing_handling_redirects(): void {
-		$this->assertFalse( $this->notice->wants_nudge( 'page' ), 'Nothing recorded yet.' );
+		$this->assertFalse( $this->notice->wants_nudge(), 'Nothing recorded yet.' );
 
 		$this->record_an_old_url();
-		$this->assertTrue( $this->notice->wants_nudge( 'page' ) );
+		$this->assertTrue( $this->notice->wants_nudge() );
 
 		update_user_meta( $this->admin, 'dismissed_wp_pointers', 'wp496_privacy,' . Notices::NUDGE_POINTER );
-		$this->assertFalse( $this->notice->wants_nudge( 'page' ), 'Dismissed, through core’s pointer store.' );
+		$this->assertFalse( $this->notice->wants_nudge(), 'Dismissed, through core’s pointer store.' );
 		delete_user_meta( $this->admin, 'dismissed_wp_pointers' );
 
 		update_option( Settings::OPTION, [ 'serve_redirects' => true ] );
-		$this->assertFalse( $this->notice->wants_nudge( 'page' ), 'Built-in redirects are on.' );
+		$this->assertFalse( $this->notice->wants_nudge(), 'Built-in redirects are on.' );
 		$this->set_permalink_structure( '' );
-		$this->assertTrue( $this->notice->wants_nudge( 'page' ), 'Under plain permalinks nothing redirects them.' );
+		$this->assertTrue( $this->notice->wants_nudge(), 'Under plain permalinks nothing redirects them.' );
 		$this->set_permalink_structure( '/%postname%/' );
 		delete_option( Settings::OPTION );
 
 		$this->with_provider();
-		$this->assertFalse( $this->notice->wants_nudge( 'page' ), 'A redirect plugin is active.' );
+		$this->assertFalse( $this->notice->wants_nudge(), 'A redirect plugin is active.' );
 	}
 
 	public function test_an_editor_gets_no_nudge(): void {
 		$this->record_an_old_url();
 		wp_set_current_user( self::factory()->user->create( [ 'role' => 'editor' ] ) );
 
-		$this->assertFalse( $this->notice->wants_nudge( 'page' ) );
+		$this->assertFalse( $this->notice->wants_nudge() );
 	}
 
 	public function test_the_nudge_is_printed_on_a_supported_list_screen_only(): void {
