@@ -757,7 +757,8 @@ final class ProcessorTest extends WP_UnitTestCase {
 		$this->reports( fn() => $this->processor->handle() );
 
 		$root = $this->log->latest( $admin )['roots'][ $this->ids['about'] ];
-		$this->assertTrue( $root['failed'] );
+		// Read with a default, so code that records nothing fails here, not on a missing key.
+		$this->assertTrue( $root['failed'] ?? false, 'Its change says the step failed.' );
 		$this->assertTrue( $root['job'], 'The job still waits, for the watchdog or the WP-CLI command.' );
 		$this->assertSame( [ $this->ids['about'] ], $this->queue->roots() );
 
@@ -778,7 +779,7 @@ final class ProcessorTest extends WP_UnitTestCase {
 
 		$this->reports( fn() => $this->processor->handle() );
 
-		$this->assertTrue( $this->log->latest( $admin )['roots'][ $this->ids['about'] ]['failed'] );
+		$this->assertTrue( $this->log->latest( $admin )['roots'][ $this->ids['about'] ]['failed'] ?? false, 'Its change says the step failed.' );
 	}
 
 	public function test_the_watchdog_drops_a_job_whose_root_is_gone_but_keeps_a_cleanup(): void {
