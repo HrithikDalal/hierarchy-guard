@@ -144,16 +144,6 @@ final class Change_Log {
 	}
 
 	/**
-	 * Starts a new request: what this one recorded is written, and the next
-	 * record() begins a new change. The plugin never calls this; long-running
-	 * processes and tests do.
-	 */
-	public static function reset_request(): void {
-		self::flush();
-		self::$current = [];
-	}
-
-	/**
 	 * Writes the changes this request recorded, each on its own site. Runs
 	 * first at shutdown.
 	 */

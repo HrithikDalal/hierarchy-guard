@@ -42,7 +42,7 @@ final class NoticesTest extends WP_UnitTestCase {
 		parent::set_up();
 		delete_option( Settings::OPTION );
 		Post_Types::reset();
-		Change_Log::reset_request();
+		Harness::new_request();
 		$this->admin = self::factory()->user->create( [ 'role' => 'administrator' ] );
 		wp_set_current_user( $this->admin );
 		$this->log          = new Change_Log();
@@ -354,13 +354,13 @@ final class NoticesTest extends WP_UnitTestCase {
 			),
 		];
 		foreach ( $saves as $where => $save ) {
-			Change_Log::reset_request();
+			Harness::new_request();
 			$save();
 			$change = $this->log->latest( $this->admin );
 			$this->assertSame( 'save', $change['action'], $where );
 			$this->assertNotNull( $this->notice->urls_notice( $change ), $where . ': the save changed URLs.' );
 
-			Change_Log::reset_request();
+			Harness::new_request();
 			$this->assertSame( '', $this->rendered_on_edit( $this->ids['about'] ), $where . ': a later visit to the classic edit screen.' );
 		}
 	}
@@ -370,7 +370,7 @@ final class NoticesTest extends WP_UnitTestCase {
 		$this->bulk_edit( [ $this->ids['about'] ], 0 );
 		$change = $this->log->latest( $this->admin );
 		// Core redirects back to the Pages list.
-		Change_Log::reset_request();
+		Harness::new_request();
 		$before = did_action( 'hierarchy_guard_list_script' );
 
 		$html = $this->rendered();
@@ -396,11 +396,11 @@ final class NoticesTest extends WP_UnitTestCase {
 				]
 			)
 		);
-		Change_Log::reset_request();
+		Harness::new_request();
 		$this->assertStringNotContainsString( 'hierarchy-guard-urls', $this->rendered(), 'Quick Edit showed it in place.' );
 
 		$this->bulk_edit( [ $this->ids['about'] ], 0 );
-		Change_Log::reset_request();
+		Harness::new_request();
 		register_post_type(
 			'doc',
 			[
@@ -424,7 +424,7 @@ final class NoticesTest extends WP_UnitTestCase {
 
 	public function test_trash_sentences_for_one_page(): void {
 		$this->assertSame( [ '1 subpage moved up under “Company”.' ], Notices::sentences( $this->change( 'trash', [ $this->about( [ 'counts' => [ 'moved' => 1 ] ] ) ] ) ) );
-		Change_Log::reset_request();
+		Harness::new_request();
 		$this->assertSame(
 			[ '3 subpages are now top-level pages.' ],
 			Notices::sentences(
@@ -441,7 +441,7 @@ final class NoticesTest extends WP_UnitTestCase {
 				)
 			)
 		);
-		Change_Log::reset_request();
+		Harness::new_request();
 		$this->assertSame(
 			[ '4 subpages moved to the Trash too.', '1 subpage stayed where it is.' ],
 			Notices::sentences(
@@ -461,7 +461,7 @@ final class NoticesTest extends WP_UnitTestCase {
 				)
 			)
 		);
-		Change_Log::reset_request();
+		Harness::new_request();
 		$this->assertSame(
 			[ 'Its 2 subpages stayed where they are.' ],
 			Notices::sentences(
@@ -478,7 +478,7 @@ final class NoticesTest extends WP_UnitTestCase {
 				)
 			)
 		);
-		Change_Log::reset_request();
+		Harness::new_request();
 		$this->assertSame(
 			[ '1 subpage moved up under “Company”.', '1 subpage you don’t have permission to change stayed where it is.' ],
 			Notices::sentences(
@@ -499,7 +499,7 @@ final class NoticesTest extends WP_UnitTestCase {
 				)
 			)
 		);
-		Change_Log::reset_request();
+		Harness::new_request();
 		$this->assertSame(
 			[ '1,200 subpages moved up under “Company”.', 'There were more than 1,000 subpages, so they moved up instead of going to the Trash.' ],
 			Notices::sentences(
@@ -566,7 +566,7 @@ final class NoticesTest extends WP_UnitTestCase {
 			)
 		);
 
-		Change_Log::reset_request();
+		Harness::new_request();
 		$change = $this->change(
 			'restore',
 			[
@@ -986,7 +986,7 @@ final class NoticesTest extends WP_UnitTestCase {
 		);
 		$this->assertSame( [ 'Still moving the subpages of “About” to the Trash in the background: 7 done so far.' ], $this->notice->progress_sentences( 'page' ) );
 
-		Change_Log::reset_request();
+		Harness::new_request();
 		$id = $this->change( 'restore', [ $this->about( [ 'job' => true ] ) ] )['id'];
 		$queue->save(
 			[
@@ -1020,7 +1020,7 @@ final class NoticesTest extends WP_UnitTestCase {
 		$this->assertSame( [ 'Moving the subpages of “About” stopped because of an error: run `wp hierarchy-guard process-jobs` to try again, or restore the page.' ], $this->notice->progress_sentences( 'page' ) );
 		$this->assertSame( [ '25 subpages moved up under “Company”.' ], $this->notice->told( $this->log->latest( $this->admin ) ), 'Nothing says the rest are still moving.' );
 
-		Change_Log::reset_request();
+		Harness::new_request();
 		$id  = $this->change( 'restore', [ $this->about( [ 'job' => true ] ) ] )['id'];
 		$job = $this->waiting_job( $id, 9, [ 'restored' => 3 ] );
 		$queue->save( $job );

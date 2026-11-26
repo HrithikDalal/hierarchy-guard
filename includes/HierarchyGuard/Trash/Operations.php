@@ -229,19 +229,6 @@ final class Operations {
 	}
 
 	/**
-	 * Runs a job to completion in this process with the default budgets.
-	 *
-	 * @param array<string,mixed> $job Job.
-	 * @return array<string,mixed> The finished job.
-	 */
-	public function run( array $job ): array {
-		for ( $i = 0; $i < 10000 && empty( $job['finished'] ); $i++ ) {
-			$job = $this->step( $job, self::threshold(), self::core_threshold() );
-		}
-		return $job;
-	}
-
-	/**
 	 * Moves the trashed root's live children up, where
 	 * Trash_Handler::moves_under() put them when the page was trashed.
 	 *

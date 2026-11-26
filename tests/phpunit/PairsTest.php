@@ -52,7 +52,7 @@ final class PairsTest extends WP_UnitTestCase {
 		delete_option( Root_List::OPTION );
 		delete_option( Root_List::TARGETS );
 		Post_Types::reset();
-		Change_Log::reset_request();
+		Harness::new_request();
 		$this->set_permalink_structure( '/%postname%/' );
 		$this->admin = self::factory()->user->create( [ 'role' => 'administrator' ] );
 		wp_set_current_user( $this->admin );
@@ -109,7 +109,7 @@ final class PairsTest extends WP_UnitTestCase {
 	 * @return array<string,mixed>
 	 */
 	private function save( int $post_id, array $fields ): array {
-		Change_Log::reset_request();
+		Harness::new_request();
 		wp_update_post( array_merge( [ 'ID' => $post_id ], $fields ) );
 		$change = $this->log->latest( $this->admin );
 		$this->assertIsArray( $change, 'The save recorded a change.' );
@@ -216,9 +216,9 @@ final class PairsTest extends WP_UnitTestCase {
 		wp_trash_post( $sibling );
 		$change = $this->log->latest( $this->admin );
 
-		Change_Log::reset_request();
+		Harness::new_request();
 		wp_untrash_post( $sibling );
-		Change_Log::reset_request();
+		Harness::new_request();
 		wp_delete_post( $this->ids['about'], true );
 		$collected = $this->pairs->collect_change( $change );
 
@@ -268,9 +268,9 @@ final class PairsTest extends WP_UnitTestCase {
 
 		// Another admin trashes it, which records no change for this one, then deletes it for good.
 		wp_set_current_user( self::factory()->user->create( [ 'role' => 'administrator' ] ) );
-		Change_Log::reset_request();
+		Harness::new_request();
 		wp_trash_post( $careers );
-		Change_Log::reset_request();
+		Harness::new_request();
 		wp_delete_post( $careers, true );
 		wp_set_current_user( $this->admin );
 		$this->assertSame( $change['id'], $this->log->latest( $this->admin )['id'], 'Precondition: the save is still the admin\'s latest change.' );
@@ -375,10 +375,10 @@ final class PairsTest extends WP_UnitTestCase {
 			'Moving the subpages up lists them.'
 		);
 		$this->assertSame( $this->blocks_of_about_s_trash(), Pairs_Blocks::change_blocks( $this->log->latest( $this->admin ) ), 'From one block.' );
-		Change_Log::reset_request();
+		Harness::new_request();
 		wp_untrash_post( $this->ids['about'] );
 
-		Change_Log::reset_request();
+		Harness::new_request();
 		add_filter( 'hierarchy_guard_trash_policy', static fn(): string => Settings::POLICY_KEEP );
 		wp_trash_post( $this->ids['about'] );
 		$change = $this->log->latest( $this->admin );
@@ -425,7 +425,7 @@ final class PairsTest extends WP_UnitTestCase {
 			'parent first' => false,
 		];
 		foreach ( $orders as $order => $child_first ) {
-			Change_Log::reset_request();
+			Harness::new_request();
 			$b   = $this->page( 'b', $this->ids['company'] );
 			$a   = $this->page( 'a', $b );
 			$kid = $this->page( 'kid', $a );
@@ -484,7 +484,7 @@ final class PairsTest extends WP_UnitTestCase {
 	 * @return int
 	 */
 	private function queries_to_collect_bulk( string $prefix, int $roots ): int {
-		Change_Log::reset_request();
+		Harness::new_request();
 		$ids = [];
 		for ( $i = 1; $i <= $roots; $i++ ) {
 			$ids[] = $this->page( $prefix . '-' . $i, $this->ids['company'] );
@@ -592,7 +592,7 @@ final class PairsTest extends WP_UnitTestCase {
 	 * @return int
 	 */
 	private function queries_to_collect_chain( string $prefix, int $length ): int {
-		Change_Log::reset_request();
+		Harness::new_request();
 		$chain  = [];
 		$parent = $this->ids['company'];
 		for ( $i = 1; $i <= $length; $i++ ) {
@@ -815,7 +815,7 @@ final class PairsTest extends WP_UnitTestCase {
 	}
 
 	public function test_saves_in_one_request_list_every_page_they_moved(): void {
-		Change_Log::reset_request();
+		Harness::new_request();
 		// One request, as a bulk edit makes it.
 		foreach ( [ 'team', 'history' ] as $page ) {
 			wp_update_post(
@@ -839,7 +839,7 @@ final class PairsTest extends WP_UnitTestCase {
 	}
 
 	public function test_a_bulk_edit_of_a_parent_and_its_subpage_lists_their_urls_from_before_it(): void {
-		Change_Log::reset_request();
+		Harness::new_request();
 
 		// The Pages list shows about above team, so core saves about first.
 		$this->bulk_edit( [ $this->ids['about'], $this->ids['team'] ], 0 );
@@ -871,7 +871,7 @@ final class PairsTest extends WP_UnitTestCase {
 		);
 
 		// The trash moved team up; restoring about would move it back.
-		Change_Log::reset_request();
+		Harness::new_request();
 		wp_trash_post( $this->ids['about'] );
 		$this->assertSame(
 			[

@@ -43,7 +43,7 @@ final class ChangesControllerTest extends WP_UnitTestCase {
 		delete_option( Settings::OPTION );
 		delete_option( Root_List::OPTION );
 		Post_Types::reset();
-		Change_Log::reset_request();
+		Harness::new_request();
 		$this->set_permalink_structure( '/%postname%/' );
 		$this->admin = self::factory()->user->create( [ 'role' => 'administrator' ] );
 		wp_set_current_user( $this->admin );
@@ -128,7 +128,7 @@ final class ChangesControllerTest extends WP_UnitTestCase {
 	}
 
 	public function test_a_trash_whose_page_was_deleted_for_good_is_gone(): void {
-		Change_Log::reset_request();
+		Harness::new_request();
 		wp_delete_post( $this->ids['about'], true );
 
 		$this->assert_deleted_for_good( $this->change_id );
@@ -140,11 +140,11 @@ final class ChangesControllerTest extends WP_UnitTestCase {
 		$services = $this->page( 'services', $this->ids['company'] );
 		$this->page( 'design', $services );
 		// One request, one change with two roots.
-		Change_Log::reset_request();
+		Harness::new_request();
 		wp_trash_post( $careers );
 		wp_trash_post( $services );
 		$change = (string) ( new Change_Log() )->latest( $this->admin )['id'];
-		Change_Log::reset_request();
+		Harness::new_request();
 		$this->assertSame( 2, $this->get( '/changes/' . $change . '/pairs' )->get_data()['total'], 'Precondition: both are listed while in the Trash.' );
 
 		wp_delete_post( $careers, true );
@@ -155,7 +155,7 @@ final class ChangesControllerTest extends WP_UnitTestCase {
 	public function test_a_save_whose_page_was_deleted_for_good_is_gone(): void {
 		$careers = $this->page( 'careers', $this->ids['company'] );
 		$this->page( 'jobs', $careers );
-		Change_Log::reset_request();
+		Harness::new_request();
 		wp_update_post(
 			[
 				'ID'        => $careers,
@@ -163,15 +163,15 @@ final class ChangesControllerTest extends WP_UnitTestCase {
 			]
 		);
 		$change = (string) ( new Change_Log() )->latest( $this->admin )['id'];
-		Change_Log::reset_request();
+		Harness::new_request();
 		$this->assertSame( 2, $this->get( '/changes/' . $change . '/pairs' )->get_data()['total'], 'Precondition: the page and its subpage are listed.' );
 
 		// Another admin trashes it, which records no change for this one, then deletes it for good.
 		wp_set_current_user( self::factory()->user->create( [ 'role' => 'administrator' ] ) );
 		wp_trash_post( $careers );
-		Change_Log::reset_request();
+		Harness::new_request();
 		wp_delete_post( $careers, true );
-		Change_Log::reset_request();
+		Harness::new_request();
 		wp_set_current_user( $this->admin );
 
 		$this->assert_deleted_for_good( $change );
@@ -203,14 +203,14 @@ final class ChangesControllerTest extends WP_UnitTestCase {
 	}
 
 	public function test_the_pairs_and_the_csv_of_a_save(): void {
-		Change_Log::reset_request();
+		Harness::new_request();
 		add_filter( 'wp_untrash_post_status', 'wp_untrash_post_set_previous_status', 10, 3 );
 		wp_untrash_post( $this->ids['about'] );
-		Change_Log::reset_request();
+		Harness::new_request();
 		$this->assertSame( 200, $this->rest_save( $this->ids['company'], 'firm' ) );
 		$change = ( new Change_Log() )->latest( $this->admin );
 		$this->assertSame( 'save', $change['action'] );
-		Change_Log::reset_request();
+		Harness::new_request();
 
 		$data = $this->get( '/changes/' . $change['id'] . '/pairs', [ 'per_page' => 2 ] )->get_data();
 		$this->assertSame( 5, $data['total'] );
@@ -476,7 +476,7 @@ final class ChangesControllerTest extends WP_UnitTestCase {
 
 	public function test_the_gone_message_of_an_expired_change_says_only_how_long_they_are_kept(): void {
 		// A later request, after the change's thirty minutes, with no change since.
-		Change_Log::reset_request();
+		Harness::new_request();
 		delete_transient( Change_Log::key( $this->admin ) );
 
 		$response = $this->get( '/changes/' . $this->change_id . '/pairs' );

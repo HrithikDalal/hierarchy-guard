@@ -109,17 +109,6 @@ final class Trash_Handler {
 	}
 
 	/**
-	 * Starts a fresh inline budget. The plugin never calls this; long-running
-	 * processes and tests do.
-	 */
-	public function reset_request_budget(): void {
-		$this->spent = [
-			'moves' => 0,
-			'calls' => 0,
-		];
-	}
-
-	/**
 	 * The policy for one page: the setting, then the per-page filter.
 	 *
 	 * @param WP_Post $post Page being trashed.

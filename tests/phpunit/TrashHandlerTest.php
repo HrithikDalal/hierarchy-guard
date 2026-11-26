@@ -56,8 +56,8 @@ final class TrashHandlerTest extends WP_UnitTestCase {
 		delete_option( Settings::OPTION );
 		delete_option( Root_List::OPTION );
 		Post_Types::reset();
-		Change_Log::reset_request();
-		$this->handler()->reset_request_budget();
+		Harness::new_request();
+		Harness::fresh_budget( $this->handler() );
 		$this->set_permalink_structure( '/%postname%/' );
 		$this->admin = self::factory()->user->create( [ 'role' => 'administrator' ] );
 		wp_set_current_user( $this->admin );
@@ -454,8 +454,8 @@ final class TrashHandlerTest extends WP_UnitTestCase {
 		$this->assertSame( 0, Subtree::count_live_descendants( $this->ids['about'], 'page', 100 ) );
 		$this->assert_finished_inline( 'Trash.' );
 
-		$this->handler()->reset_request_budget();
-		Change_Log::reset_request();
+		Harness::fresh_budget( $this->handler() );
+		Harness::new_request();
 		wp_untrash_post( $this->ids['about'] );
 
 		$this->assertSame( Operations::DEFAULT_CORE_THRESHOLD, Subtree::count_live_descendants( $this->ids['about'], 'page', 100 ) );
@@ -545,7 +545,7 @@ final class TrashHandlerTest extends WP_UnitTestCase {
 		wp_trash_post( $this->ids['about'] );
 
 		// A real Undo is a new request with a fresh budget.
-		$this->handler()->reset_request_budget();
+		Harness::fresh_budget( $this->handler() );
 		$this->core_undo( $this->ids['about'] );
 		$this->assertSame( 5, Subtree::count_live_children( $this->ids['about'], 'page', 10 ), 'The inline restore already brought back the two that moved.' );
 		$this->processor()->run( $this->ids['about'] );
@@ -581,7 +581,7 @@ final class TrashHandlerTest extends WP_UnitTestCase {
 				'post_name' => 'older-2',
 			]
 		);
-		Change_Log::reset_request();
+		Harness::new_request();
 
 		wp_trash_post( $this->ids['about'] );
 		// Cron runs the job in another process while the trash request is still finishing.
@@ -592,7 +592,7 @@ final class TrashHandlerTest extends WP_UnitTestCase {
 				return (string) ( $change['action'] ?? '' );
 			}
 		);
-		Change_Log::reset_request();
+		Harness::new_request();
 
 		$this->assertSame( 'save', $seen, 'The trash’s change is written once, when its request ends; the run does not need it.' );
 		$this->assertNull( $this->queue->load( $this->ids['about'] ), 'Precondition: the run finished the job.' );
@@ -612,7 +612,7 @@ final class TrashHandlerTest extends WP_UnitTestCase {
 		$this->core_bulk( 'trash', [ $this->ids['about'], $services ] );
 		// ...and about's run finishes in another process before the request ends.
 		$this->in_another_process( fn() => $this->processor()->run( $this->ids['about'] ) );
-		Change_Log::reset_request();
+		Harness::new_request();
 
 		$change = $this->stored_change( $this->admin );
 		$root   = $change['roots'][ $this->ids['about'] ];
@@ -627,8 +627,8 @@ final class TrashHandlerTest extends WP_UnitTestCase {
 		add_filter( 'hierarchy_guard_batch_threshold', static fn(): int => 1 );
 		wp_trash_post( $this->ids['about'] );
 		// The Undo is a new request, while a run holds the lock.
-		Change_Log::reset_request();
-		$this->handler()->reset_request_budget();
+		Harness::new_request();
+		Harness::fresh_budget( $this->handler() );
 		$token = $this->queue->lock( $this->ids['about'] );
 
 		$this->core_undo( $this->ids['about'] );
@@ -640,7 +640,7 @@ final class TrashHandlerTest extends WP_UnitTestCase {
 				$this->processor()->run( $this->ids['about'] );
 			}
 		);
-		Change_Log::reset_request();
+		Harness::new_request();
 
 		$change = $this->stored_change( $this->admin );
 		$this->assertSame( 'restore', $change['action'] );
@@ -657,7 +657,7 @@ final class TrashHandlerTest extends WP_UnitTestCase {
 
 		$this->core_bulk( 'trash', [ $this->ids['about'], $services ] );
 		$this->in_another_process( fn() => $this->processor()->run( $this->ids['about'] ) );
-		Change_Log::reset_request();
+		Harness::new_request();
 
 		$change = $this->stored_change( $this->admin );
 		$about  = $change['roots'][ $this->ids['about'] ];
@@ -694,7 +694,7 @@ final class TrashHandlerTest extends WP_UnitTestCase {
 		$this->assertTrue( $ran, 'Precondition: about’s run finished before careers was trashed.' );
 		$this->assertNotNull( $this->queue->load( $careers ), 'Precondition: careers queued a job too.' );
 		$this->in_another_process( fn() => $this->processor()->run( $careers ) );
-		Change_Log::reset_request();
+		Harness::new_request();
 
 		$change = $this->stored_change( $this->admin );
 		$this->assertFalse( $change['roots'][ $about ]['job'] );
@@ -718,7 +718,7 @@ final class TrashHandlerTest extends WP_UnitTestCase {
 
 		$this->core_bulk( 'trash', [ $this->ids['about'], $careers, $services ] );
 		$cron( fn() => $this->processor()->run( $this->ids['about'] ) );
-		Change_Log::reset_request();
+		Harness::new_request();
 		$cron( fn() => $this->processor()->run( $careers ) );
 
 		$change = $this->stored_change( $this->admin );
@@ -751,7 +751,7 @@ final class TrashHandlerTest extends WP_UnitTestCase {
 
 		$this->assertSame( 0, $writes, 'Nothing is written while the request trashes.' );
 		$this->assertGreaterThanOrEqual( 999 - Operations::DEFAULT_THRESHOLD, count( $this->queue->roots( 1000 ) ), 'Precondition: past the budget, every later parent queues a job.' );
-		Change_Log::reset_request();
+		Harness::new_request();
 		$this->assertSame( 1, $writes, 'The change is written once, when the request ends.' );
 		$change = $this->stored_change( $this->admin );
 		$this->assertCount( 999, $change['roots'] );
@@ -772,8 +772,8 @@ final class TrashHandlerTest extends WP_UnitTestCase {
 			$this->page( $slug, $parent );
 		}
 		restore_current_blog();
-		Change_Log::reset_request();
-		$this->handler()->reset_request_budget();
+		Harness::new_request();
+		Harness::fresh_budget( $this->handler() );
 
 		// One request: a trash on site B that queues a job, then a save on the main site.
 		switch_to_blog( $site );
@@ -786,7 +786,7 @@ final class TrashHandlerTest extends WP_UnitTestCase {
 				'post_name' => 'about-2',
 			]
 		);
-		Change_Log::reset_request();
+		Harness::new_request();
 		$this->assertTrue( $queued, 'Precondition: the trash queued a job on site B.' );
 
 		// Site B's cron finishes the job.
@@ -891,8 +891,8 @@ final class TrashHandlerTest extends WP_UnitTestCase {
 		$draft = $this->page( 'draft-kid', $this->ids['team'], 'draft' );
 		$older = $this->page( 'older-kid', $this->ids['team'] );
 		wp_trash_post( $older );
-		$this->handler()->reset_request_budget();
-		Change_Log::reset_request();
+		Harness::fresh_budget( $this->handler() );
+		Harness::new_request();
 		wp_trash_post( $this->ids['about'] );
 
 		wp_delete_post( $this->ids['team'], true );
@@ -969,11 +969,11 @@ final class TrashHandlerTest extends WP_UnitTestCase {
 	public function test_a_trashed_page_is_not_redirected_to_its_parent_after_the_parent_is_trashed_and_restored(): void {
 		$this->policy( Settings::POLICY_REPARENT );
 		wp_trash_post( $this->ids['about'] );
-		$this->handler()->reset_request_budget();
-		Change_Log::reset_request();
+		Harness::fresh_budget( $this->handler() );
+		Harness::new_request();
 		wp_trash_post( $this->ids['company'] );
-		$this->handler()->reset_request_budget();
-		Change_Log::reset_request();
+		Harness::fresh_budget( $this->handler() );
+		Harness::new_request();
 
 		wp_untrash_post( $this->ids['company'] );
 		wp_publish_post( $this->ids['company'] );
@@ -1089,8 +1089,8 @@ final class TrashHandlerTest extends WP_UnitTestCase {
 		$this->policy( Settings::POLICY_REPARENT );
 		$org = $this->company_under_org();
 		wp_trash_post( $this->ids['about'] );
-		$this->handler()->reset_request_budget();
-		Change_Log::reset_request();
+		Harness::fresh_budget( $this->handler() );
+		Harness::new_request();
 		wp_trash_post( $this->ids['company'] );
 
 		$this->rename_page( $org, 'group' );
