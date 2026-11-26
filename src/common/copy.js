@@ -103,23 +103,6 @@ export function viewAllLabel( count, capped ) {
 }
 
 /**
- * The URL a kept subpage gets while its parent is in the trash.
- *
- * @param {Object} page A page from the trash preview.
- * @return {string} URL relative to the home URL, or an empty string.
- */
-export function keptUrl( page ) {
-	if ( ! page.example || ! page.path ) {
-		return '';
-	}
-	// With or without a trailing slash, as the permalink structure has it.
-	const base = page.path.replace( /\/$/, '' );
-	return page.example.from.startsWith( base + '/' )
-		? base + '__trashed' + page.example.from.slice( base.length )
-		: '';
-}
-
-/**
  * The dialog's title, known when the Trash link is clicked.
  *
  * @param {number} selected Pages selected.
@@ -558,7 +541,7 @@ function pageDescriptions( page, cap ) {
 						page.title
 					),
 		[ contract.POLICY_KEEP ]: () =>
-			keptUrl( page )
+			page.example
 				? /* translators: "Their" and "them" are the subpages; <from /> and <to /> are replaced by URLs. */
 					__(
 						'Their URLs change until you move them, for example <from /> becomes <to />.',

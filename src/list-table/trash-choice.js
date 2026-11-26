@@ -111,6 +111,25 @@ export function rowFacts( doc, id ) {
 }
 
 /**
+ * The URLs an option's description shows for one page's first published
+ * subpage: where it is now, and where the policy takes it, which the
+ * server builds, core's trashed slug included for one that stays.
+ *
+ * @param {string} policy Policy: reparent or keep, whose descriptions show URLs.
+ * @param {Object} page   A page from the trash preview, with its example.
+ * @return {{from: string, to: string}} URLs.
+ */
+export function exampleOf( policy, page ) {
+	return {
+		from: page.example.from,
+		to:
+			contract.POLICY_KEEP === policy
+				? page.example.kept
+				: page.example.to,
+	};
+}
+
+/**
  * One option of the dialog: its label, its description, which may be
  * empty, as under plain permalinks, and then points to nothing, and
  * whether it can't be chosen: trashing one page's subpages too, past the

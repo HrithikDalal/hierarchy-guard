@@ -296,23 +296,28 @@ final class Hierarchy_Controller {
 
 	/**
 	 * What a URL change looks like, on the first published subpage: a draft
-	 * has no URL to change.
+	 * has no URL to change. The subpage's URL now, where moving up takes
+	 * it, and where it stays while the page is in the Trash, under core's
+	 * trashed slug.
 	 *
 	 * @param WP_Post $post    Page.
 	 * @param int     $to      The page its subpages would move under, or 0.
 	 * @param int[]   $checked Subpages checked, the ones looked at first.
-	 * @return array{from:string,to:string}|null
+	 * @return array{from:string,to:string,kept:string}|null
 	 */
 	private static function example( WP_Post $post, int $to, array $checked ): ?array {
 		$type = (string) $post->post_type;
 		foreach ( [] !== $checked ? $checked : Subtree::live_children( (int) $post->ID, $type, 1 ) as $candidate ) {
 			$child = get_post( $candidate );
 			if ( $child instanceof WP_Post && 'publish' === $child->post_status && '' !== $child->post_name ) {
-				$slug = (string) $child->post_name;
-				$base = $to > 0 ? Paths::uri( get_post( $to ) ) . '/' : '';
+				$slug   = (string) $child->post_name;
+				$base   = $to > 0 ? Paths::uri( get_post( $to ) ) . '/' : '';
+				$parent = get_post( (int) $post->post_parent );
+				$above  = $parent instanceof WP_Post ? Paths::untrashed_uri( $parent ) . '/' : '';
 				return [
 					'from' => Paths::relative( Paths::url( $type, Paths::untrashed_uri( $post ) . '/' . $slug ) ),
 					'to'   => Paths::relative( Paths::url( $type, $base . $slug ) ),
+					'kept' => Paths::relative( Paths::url( $type, $above . Paths::trashed_slug( $post ) . '/' . $slug ) ),
 				];
 			}
 		}

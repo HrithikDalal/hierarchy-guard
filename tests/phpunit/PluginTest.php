@@ -346,6 +346,8 @@ final class PluginTest extends WP_UnitTestCase {
 				"Pairs::dropped 'trashed'"                 => 1,
 				"Pairs_Blocks::live_target 'trash'"        => 1,
 				"Pairs_Blocks::trash_blocks 'trash'"       => 1,
+				// Core's trash status, for the slug core gives a page it trashes.
+				"Paths::trashed_slug 'trash'"              => 1,
 				// The route kind other.
 				"Prefetched_View::is_404 'other'"          => 1,
 				// Each redirect plugin's active field.
