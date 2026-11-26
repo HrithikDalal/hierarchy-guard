@@ -434,7 +434,7 @@ final class Notices {
 		}
 		foreach ( $progress as $sentence ) {
 			wp_admin_notice(
-				esc_html( $sentence ),
+				self::code( esc_html( $sentence ) ),
 				[
 					'type'               => 'info',
 					'additional_classes' => [ 'hierarchy-guard-progress' ],
@@ -444,6 +444,17 @@ final class Notices {
 		if ( $this->wants_nudge() ) {
 			$this->render_nudge( self::setup_url( $this->providers->detect() ) );
 		}
+	}
+
+	/**
+	 * An escaped sentence with the text it holds in backticks, a WP-CLI
+	 * command, shown as code.
+	 *
+	 * @param string $escaped Sentence, escaped for HTML.
+	 * @return string
+	 */
+	private static function code( string $escaped ): string {
+		return (string) preg_replace( '/`([^`]+)`/', '<code>$1</code>', $escaped );
 	}
 
 	/**
@@ -604,9 +615,9 @@ final class Notices {
 	 */
 	private static function stopped_sentence( string $action, string $title ): string {
 		return match ( $action ) {
-			/* translators: %s: page title. The text in backticks is a WP-CLI command: leave it as it is. */
+			/* translators: %s: page title. The text in backticks is a WP-CLI command, shown as code: leave it and its backticks as they are. */
 			Change_Log::ACTION_TRASH   => sprintf( __( 'Moving the subpages of “%s” stopped because of an error: run `wp hierarchy-guard process-jobs` to try again, or restore the page.', 'hierarchy-guard' ), $title ),
-			/* translators: %s: page title. The text in backticks is a WP-CLI command: leave it as it is. */
+			/* translators: %s: page title. The text in backticks is a WP-CLI command, shown as code: leave it and its backticks as they are. */
 			Change_Log::ACTION_RESTORE => sprintf( __( 'Restoring the subpages of “%s” stopped because of an error: run `wp hierarchy-guard process-jobs` to try again.', 'hierarchy-guard' ), $title ),
 		};
 	}
