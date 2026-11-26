@@ -33,7 +33,7 @@ function render( rows ) {
 			${ rows
 				.map(
 					( row ) =>
-						`<tr id="post-${ row.id }"><th><input type="checkbox" name="post[]" value="${ row.id }"${ row.checked ? ' checked' : '' }></th><td><span class="hierarchy-guard-cell" data-id="${ row.id }" data-children="${ row.children }" data-capped="0" data-status="${ row.status }" data-parent="${ row.parent }"></span></td></tr>`
+						`<tr id="post-${ row.id }"><th><input type="checkbox" name="post[]" value="${ row.id }"${ row.checked ? ' checked' : '' }></th><td><span class="hierarchy-guard-cell" data-id="${ row.id }" data-children="${ row.children }" data-capped="0" data-urls-change="${ 'publish' === row.status ? 1 : 0 }" data-parent="${ row.parent }"></span></td></tr>`
 				)
 				.join( '' ) }
 		</tbody></table>`;

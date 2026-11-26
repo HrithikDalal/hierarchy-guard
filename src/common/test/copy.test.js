@@ -17,6 +17,7 @@ import {
 	formatCount,
 	importNotes,
 	initialSentence,
+	optionNote,
 	keptUrl,
 	optionDescription,
 	optionLabel,
@@ -281,6 +282,66 @@ describe( 'the trash dialog', () => {
 		);
 	} );
 
+	it( 'names no URL under plain permalinks, where none changes', () => {
+		expect( initialSentence( 'Team', 2, false, 'reparent', false ) ).toBe(
+			'“Team” has 2 subpages. The subpages move up one level.'
+		);
+		expect( initialSentence( 'Team', 2, false, 'keep', false ) ).toBe(
+			'“Team” has 2 subpages. The subpages stay where they are.'
+		);
+		expect(
+			initialSentence( 'Team', 2, false, 'trash_children', false )
+		).toBe(
+			'“Team” has 2 subpages. The subpages go to the Trash too. Restoring their parent restores them with their original status.'
+		);
+		expect( trashSentence( team, 'reparent', 1000, false ) ).toBe(
+			'“Team” has 2 subpages directly under it, 3 in all. They’ll move up under “Studio”.'
+		);
+		expect(
+			trashSentence( { ...team, to: null }, 'reparent', 1000, false )
+		).toBe(
+			'“Team” has 2 subpages directly under it, 3 in all. They’ll become top-level pages.'
+		);
+		expect( trashSentence( team, 'keep', 1000, false ) ).toBe(
+			'“Team” has 2 subpages directly under it, 3 in all. They stay where they are.'
+		);
+		expect(
+			trashSentence(
+				{
+					...team,
+					children: 1,
+					descendants: { count: 1, capped: false },
+				},
+				'keep',
+				1000,
+				false
+			)
+		).toBe( '“Team” has 1 subpage. It stays where it is.' );
+		expect(
+			bulkSentence(
+				{
+					pages: [ team, team ],
+					total: { count: 19, capped: false },
+					more: 0,
+				},
+				'keep',
+				3,
+				1000,
+				false
+			)
+		).toBe(
+			'3 of the selected pages have subpages, 19 in all. The subpages stay where they are.'
+		);
+		expect( optionNote( 'reparent', team, 1000, false ) ).toBe( '' );
+		expect( optionNote( 'keep', null, 1000, false ) ).toBe( '' );
+		expect( optionNote( 'trash_children', null, 1000, false ) ).toBe(
+			'Restoring their parent restores them with their original status.'
+		);
+		expect( optionNote( 'keep', null, 1000, true ) ).toBe(
+			'Their URLs will contain “__trashed” until you move them.'
+		);
+	} );
+
 	it( 'names the right that is missing, and what an error leads to', () => {
 		expect( deniedSentence( 'reparent' ) ).toBe(
 			'You can’t edit some of the subpages. They’ll stay where they are.'
@@ -465,21 +526,20 @@ describe( 'the CSV download', () => {
 
 	it( 'shows the import notes whenever the CSV button shows, built-in redirects on or off', () => {
 		const provider = { name: 'Redirection', note: '' };
-		const serving = config.serving;
-		config.serving = true;
+		const served = config.served;
+		config.served = true;
 		expect( shownImportNotes( { total: 3 }, provider ) ).toEqual( [
 			'If Redirection already added any of these redirects itself, skip those rows.',
 		] );
-		config.serving = serving;
+		config.served = served;
 		expect( shownImportNotes( { total: 0 }, provider ) ).toEqual( [] );
 	} );
 } );
 
 describe( 'what redirects the pairs', () => {
-	it( 'follows the pairs, not the page, when the page itself is not redirected to', () => {
+	it( 'reads whether the type is served', () => {
 		const redirects = pairsRedirects( {
-			serving: false,
-			pairs_served: true,
+			served: true,
 			provider: null,
 		} );
 		expect( redirects.serving ).toBe( true );
@@ -491,16 +551,15 @@ describe( 'what redirects the pairs', () => {
 		).toBe( '3 old URLs now redirect to their new pages.' );
 	} );
 
-	it( 'keeps the provider, and falls back to the page’s answer', () => {
+	it( 'keeps the provider', () => {
 		const provider = { name: 'Redirection', csv: 'redirection' };
 		expect(
 			pairsRedirects( {
-				serving: false,
-				pairs_served: false,
+				served: false,
 				provider,
 			} )
 		).toEqual( { serving: false, provider } );
-		expect( pairsRedirects( { serving: true, provider: null } ) ).toEqual( {
+		expect( pairsRedirects( { served: true, provider: null } ) ).toEqual( {
 			serving: true,
 			provider: null,
 		} );

@@ -141,12 +141,19 @@ export function dialogTitle( selected ) {
 }
 
 /**
- * What a policy does, without any page's details.
+ * What a policy does, without any page's details. Under plain permalinks no
+ * URL changes, so the sentence names none.
  *
- * @param {string} policy Policy.
+ * @param {string}  policy     Policy.
+ * @param {boolean} urlsChange Whether a page's URL changes when it moves: config.urlsChange.
  * @return {string} Sentence.
  */
-function genericTail( policy ) {
+function genericTail( policy, urlsChange ) {
+	if ( ! urlsChange && 'trash_children' !== policy ) {
+		return 'keep' === policy
+			? __( 'The subpages stay where they are.', 'hierarchy-guard' )
+			: __( 'The subpages move up one level.', 'hierarchy-guard' );
+	}
 	const tails = {
 		reparent: __(
 			'The subpages move up one level and get new URLs.',
@@ -171,13 +178,20 @@ function genericTail( policy ) {
 /**
  * The sentence shown while the dialog checks the subpages, from the row alone.
  *
- * @param {string}  title    Page title.
- * @param {number}  children Direct subpages, from the Hierarchy column, at most the cap.
- * @param {boolean} capped   Whether more than the cap exist.
- * @param {string}  policy   Policy.
+ * @param {string}  title      Page title.
+ * @param {number}  children   Direct subpages, from the Hierarchy column, at most the cap.
+ * @param {boolean} capped     Whether more than the cap exist.
+ * @param {string}  policy     Policy.
+ * @param {boolean} urlsChange Whether a page's URL changes when it moves: config.urlsChange.
  * @return {string} Sentence.
  */
-export function initialSentence( title, children, capped, policy ) {
+export function initialSentence(
+	title,
+	children,
+	capped,
+	policy,
+	urlsChange = true
+) {
 	return (
 		sprintf(
 			/* translators: 1: page title, 2: number of subpages. */
@@ -191,19 +205,20 @@ export function initialSentence( title, children, capped, policy ) {
 			formatCount( children, capped )
 		) +
 		' ' +
-		genericTail( policy )
+		genericTail( policy, urlsChange )
 	);
 }
 
 /**
  * What trashing one page does to its subpages under a policy.
  *
- * @param {Object} page   A page from the trash preview.
- * @param {string} policy Policy.
- * @param {number} cap    Count cap.
+ * @param {Object}  page       A page from the trash preview.
+ * @param {string}  policy     Policy.
+ * @param {number}  cap        Count cap.
+ * @param {boolean} urlsChange Whether a page's URL changes when it moves: config.urlsChange.
  * @return {string} Sentence.
  */
-export function trashSentence( page, policy, cap ) {
+export function trashSentence( page, policy, cap, urlsChange = true ) {
 	const children = page.children;
 	const all = page.descendants.count;
 	const head =
@@ -265,7 +280,24 @@ export function trashSentence( page, policy, cap ) {
 				page.title
 			)
 		);
-	} else if ( 'keep' === policy ) {
+	} else if ( urlsChange ) {
+		movedTail( parts, page, policy, children );
+	} else {
+		plainMovedTail( parts, page, policy, children );
+	}
+	return parts.join( ' ' );
+}
+
+/**
+ * Where the subpages go when they stay or move up, and that their URLs change.
+ *
+ * @param {string[]} parts    Sentences so far; the one is added.
+ * @param {Object}   page     A page from the trash preview.
+ * @param {string}   policy   Policy: reparent or keep.
+ * @param {number}   children Direct subpages.
+ */
+function movedTail( parts, page, policy, children ) {
+	if ( 'keep' === policy ) {
 		parts.push(
 			/* translators: "It" or "They" are the subpages of the page being trashed. */
 			_n(
@@ -299,19 +331,71 @@ export function trashSentence( page, policy, cap ) {
 			)
 		);
 	}
-	return parts.join( ' ' );
+}
+
+/**
+ * Where the subpages go when they stay or move up, under plain permalinks,
+ * where no URL changes.
+ *
+ * @param {string[]} parts    Sentences so far; the one is added.
+ * @param {Object}   page     A page from the trash preview.
+ * @param {string}   policy   Policy: reparent or keep.
+ * @param {number}   children Direct subpages.
+ */
+function plainMovedTail( parts, page, policy, children ) {
+	if ( 'keep' === policy ) {
+		parts.push(
+			/* translators: "It" or "They" are the subpages of the page being trashed. */
+			_n(
+				'It stays where it is.',
+				'They stay where they are.',
+				children,
+				'hierarchy-guard'
+			)
+		);
+	} else if ( page.to ) {
+		parts.push(
+			sprintf(
+				/* translators: %s: title of the page the subpages move under; "It" or "They" are the subpages. */
+				_n(
+					'It’ll move up under “%s”.',
+					'They’ll move up under “%s”.',
+					children,
+					'hierarchy-guard'
+				),
+				page.to.title
+			)
+		);
+	} else {
+		parts.push(
+			/* translators: "It" or "They" are the subpages of the page being trashed. */
+			_n(
+				'It’ll become a top-level page.',
+				'They’ll become top-level pages.',
+				children,
+				'hierarchy-guard'
+			)
+		);
+	}
 }
 
 /**
  * What a bulk trash does to the subpages of the selected pages.
  *
- * @param {Object} preview      Trash preview.
- * @param {string} policy       Policy.
- * @param {number} withChildren Selected pages with subpages, counted on the screen.
- * @param {number} cap          Count cap.
+ * @param {Object}  preview      Trash preview.
+ * @param {string}  policy       Policy.
+ * @param {number}  withChildren Selected pages with subpages, counted on the screen.
+ * @param {number}  cap          Count cap.
+ * @param {boolean} urlsChange   Whether a page's URL changes when it moves: config.urlsChange.
  * @return {string} Sentence.
  */
-export function bulkSentence( preview, policy, withChildren, cap ) {
+export function bulkSentence(
+	preview,
+	policy,
+	withChildren,
+	cap,
+	urlsChange = true
+) {
 	const parents = Math.max( withChildren, preview.pages.length );
 	let out =
 		sprintf(
@@ -329,7 +413,7 @@ export function bulkSentence( preview, policy, withChildren, cap ) {
 			)
 		) +
 		' ' +
-		genericTail( policy );
+		genericTail( policy, urlsChange );
 	if (
 		'trash_children' === policy &&
 		preview.pages.some( ( page ) => false !== page.fallback )
@@ -466,6 +550,23 @@ export function optionDescription( policy, page, cap ) {
 		);
 	}
 	return sentence[ 0 ];
+}
+
+/**
+ * The description under a policy option, as optionDescription() words it;
+ * none for a policy whose description is about URLs while no URL changes,
+ * under plain permalinks.
+ *
+ * @param {string}      policy     Policy.
+ * @param {Object|null} page       The only page with subpages, or null for several.
+ * @param {number}      cap        Count cap.
+ * @param {boolean}     urlsChange Whether a page's URL changes when it moves: config.urlsChange.
+ * @return {string} Description or template, or ''.
+ */
+export function optionNote( policy, page, cap, urlsChange ) {
+	return urlsChange || 'trash_children' === policy
+		? optionDescription( policy, page, cap )
+		: '';
 }
 
 /**
@@ -769,21 +870,15 @@ export function shownImportNotes( data, provider ) {
 }
 
 /**
- * What handles the redirects of a page's pairs: the server redirects them
- * whenever it serves the type, even when the page itself is not viewable,
- * since the pairs list only pages it redirects to. A page's own old URL
- * follows the page's own `serving` instead.
+ * What handles the redirects of a page's pairs: whether the server serves
+ * the type, and the redirect plugin detected.
  *
- * @param {{serving: boolean, pairs_served: (boolean|undefined), provider: (Object|null)}} redirects The page's redirects from the REST route, or the site's.
+ * @param {{served: boolean, provider: (Object|null)}} redirects The page's redirects from the REST route, or the type's.
  * @return {{serving: boolean, provider: (Object|null)}} Redirects for the pairs.
  */
 export function pairsRedirects( redirects ) {
 	return {
-		serving: Boolean(
-			undefined !== redirects.pairs_served
-				? redirects.pairs_served
-				: redirects.serving
-		),
+		serving: Boolean( redirects.served ),
 		provider: redirects.provider || null,
 	};
 }

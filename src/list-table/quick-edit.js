@@ -33,15 +33,14 @@ function makeDismissible() {
 }
 
 /**
- * What handles redirects for the site, used when the page's own answer could
- * not be loaded.
+ * What handles redirects for the list's type, used when the page's own
+ * answer could not be loaded.
  *
- * @return {{serving: boolean, pairs_served: boolean, provider: Object|null}} Redirects.
+ * @return {{served: boolean, provider: Object|null}} Redirects.
  */
 function siteRedirects() {
 	return {
-		serving: config.serving,
-		pairs_served: config.serving,
+		served: config.served,
 		provider: config.provider,
 	};
 }
@@ -118,7 +117,7 @@ function printFailure( postId, source, redirects = siteRedirects() ) {
 			view: __( 'View redirects', 'hierarchy-guard' ),
 			// Never offered while redirects are on for the site.
 			setup:
-				! config.serving &&
+				! config.served &&
 				! redirects.provider &&
 				!! config.settingsUrl,
 		},
@@ -162,7 +161,7 @@ function attach( postId ) {
 		! cell ||
 		! form ||
 		! Number( cell.dataset.children || 0 ) ||
-		'publish' !== cell.dataset.status
+		'1' !== cell.dataset.urlsChange
 	) {
 		return;
 	}

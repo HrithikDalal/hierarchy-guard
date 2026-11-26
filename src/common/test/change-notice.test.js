@@ -19,7 +19,7 @@ beforeAll( () => {
 } );
 
 afterEach( () => {
-	config.serving = false;
+	config.served = false;
 	config.settingsUrl = '';
 } );
 
@@ -131,17 +131,17 @@ describe( 'the loads of a page’s hierarchy', () => {
 
 describe( 'the notice after a save', () => {
 	it( 'is not raised when no URL needs a redirect', () => {
-		const redirects = { serving: false, provider: null };
+		const redirects = { served: false, provider: null };
 		expect( changeNotice( pairs( 0 ), redirects ) ).toBe( null );
 		expect( changeNotice( null, redirects ) ).toBe( null );
 	} );
 
 	it( 'says the old URLs redirect when the server serves them, with nothing to do', () => {
-		config.serving = true;
+		config.served = true;
 		config.settingsUrl =
 			'/wp-admin/options-general.php?page=hierarchy-guard#hierarchy-guard-redirects';
 		expect(
-			changeNotice( pairs( 12 ), { serving: true, provider: null } )
+			changeNotice( pairs( 12 ), { served: true, provider: null } )
 		).toEqual( {
 			status: 'success',
 			sentence: '12 old URLs now redirect to their new pages.',
@@ -150,23 +150,12 @@ describe( 'the notice after a save', () => {
 		} );
 	} );
 
-	it( 'follows the pairs, not the page, when the page itself is not redirected to', () => {
-		config.serving = true;
-		expect(
-			changeNotice( pairs( 3 ), {
-				serving: false,
-				pairs_served: true,
-				provider: null,
-			} ).status
-		).toBe( 'success' );
-	} );
-
 	it( 'names the redirect plugin and offers the redirects', () => {
 		config.settingsUrl =
 			'/wp-admin/options-general.php?page=hierarchy-guard#hierarchy-guard-redirects';
 		expect(
 			changeNotice( pairs( 1000, true ), {
-				serving: false,
+				served: false,
 				provider: { name: 'Redirection', csv: 'redirection' },
 			} )
 		).toEqual( {
@@ -179,7 +168,7 @@ describe( 'the notice after a save', () => {
 	} );
 
 	it( 'warns when nothing handles redirects, and offers to set them up to those who can', () => {
-		const redirects = { serving: false, provider: null };
+		const redirects = { served: false, provider: null };
 		expect( changeNotice( pairs( 1 ), redirects ) ).toEqual( {
 			status: 'warning',
 			sentence: '1 old URL may now show “Page not found”.',

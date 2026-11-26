@@ -10,13 +10,14 @@ import { saveWarning } from '../common/copy';
 
 /**
  * The warning in the Quick Edit form of a page whose subpages' URLs a save
- * would change, with what happens to the old URLs, as in the editors.
+ * would change, with what happens to the old URLs, as in the editors: the
+ * list's type is served or not (config.served).
  *
  * @param {{count: number, capped: boolean}} descendants The page's subpages at every level.
  * @return {string} Two sentences.
  */
 export function warningText( descendants ) {
-	return saveWarning( descendants.count, descendants.capped, config.serving );
+	return saveWarning( descendants.count, descendants.capped, config.served );
 }
 
 /**

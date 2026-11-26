@@ -1,6 +1,6 @@
 /**
  * The classic editor: a plain confirmation when the form is submitted with a
- * changed slug or parent on a published page with subpages.
+ * changed slug or parent on a page with subpages whose URLs that changes.
  */
 import domReady from '@wordpress/dom-ready';
 import contract from '../common/contract.json';
@@ -13,7 +13,7 @@ domReady( () => {
 		return;
 	}
 	const count = Number( box.dataset.descendants || 0 );
-	if ( ! count || 'publish' !== box.dataset.status ) {
+	if ( ! count || '1' !== box.dataset.urlsChange ) {
 		return;
 	}
 
@@ -37,11 +37,11 @@ domReady( () => {
 		if ( ! edited ) {
 			return;
 		}
-		// Whether this page is redirected to, not only whether redirects are on.
+		// Whether the server serves the type's old URLs.
 		const message = classicConfirm(
 			count,
 			'1' === box.dataset.capped,
-			'1' === box.dataset.serving
+			'1' === box.dataset.served
 		);
 		// eslint-disable-next-line no-alert
 		if ( ! window.confirm( message ) ) {

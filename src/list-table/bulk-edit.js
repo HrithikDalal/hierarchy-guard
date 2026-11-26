@@ -10,7 +10,8 @@ import { bulkEditWarning } from '../common/copy';
 const BOX = 'hierarchy-guard-bulk-edit';
 
 /**
- * How many selected rows are published pages with subpages that the chosen
+ * How many selected rows are pages with subpages whose URLs a move changes
+ * (their cell's data-urls-change) that the chosen
  * parent moves, from their Hierarchy cells, which hold each row's current
  * parent. Core skips a page chosen as its own
  * parent, so it isn't counted. A page chosen under one of its own subpages
@@ -31,7 +32,7 @@ function parentsSelected( doc, chosen ) {
 		if (
 			cell &&
 			Number( cell.dataset.children || 0 ) > 0 &&
-			'publish' === cell.dataset.status &&
+			'1' === cell.dataset.urlsChange &&
 			box.value !== chosen &&
 			cell.dataset.parent !== chosen
 		) {
@@ -74,7 +75,7 @@ export function updateBulkWarning( doc = window.document ) {
 		box.appendChild( doc.createElement( 'p' ) );
 		bar.insertBefore( box, bar.firstChild );
 	}
-	const text = bulkEditWarning( pages, config.serving );
+	const text = bulkEditWarning( pages, config.served );
 	const changed = box.hidden || box.firstChild.textContent !== text;
 	box.firstChild.textContent = text;
 	box.hidden = false;

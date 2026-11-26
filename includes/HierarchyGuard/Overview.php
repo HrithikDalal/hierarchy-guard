@@ -11,6 +11,7 @@ namespace HierarchyGuard;
 
 use HierarchyGuard\Admin\List_Table;
 use HierarchyGuard\Redirects\Providers;
+use HierarchyGuard\Redirects\Server;
 use HierarchyGuard\Trash\Change_Log;
 use HierarchyGuard\Trash\Trash_Handler;
 use WP_Post;
@@ -76,9 +77,11 @@ final class Overview {
 		$provider    = $this->providers->detect();
 
 		return [
-			'id'        => $id,
-			'status'    => (string) $post->post_status,
-			'ancestors' => $this->ancestors( $post ),
+			'id'          => $id,
+			'status'      => (string) $post->post_status,
+			// Whether a save that moves or renames it changes its URL, and its subpages': the same rule as recording.
+			'urls_change' => Paths::is_recordable( $post ),
+			'ancestors'   => $this->ancestors( $post ),
 		] + $subpages + [
 			'descendants'    => [
 				'count'  => min( $descendants, $cap ),
@@ -86,11 +89,9 @@ final class Overview {
 			],
 			'latest_change'  => $this->latest_change( $id ),
 			'redirects'      => [
-				// The server redirects only to a page anyone can view, outside the trash.
-				'serving'      => Settings::serve_redirects() && is_post_publicly_viewable( $post ) && ! Paths::has_trashed_segment( Paths::uri( $post ) ),
-				// The pairs list only pages the server redirects to, so it serves them whenever it serves the type.
-				'pairs_served' => Settings::serve_redirects() && is_post_type_viewable( $type ),
-				'provider'     => Providers::described( $provider ),
+				// The type's answer: before a save, where the page will be isn't known.
+				'served'   => Server::serves( $type ),
+				'provider' => Providers::described( $provider ),
 			],
 			'trash_policy'   => $fallback ? Settings::POLICY_REPARENT : $policy,
 			'trash_fallback' => $fallback,
@@ -317,6 +318,7 @@ final class Overview {
 			'edit_link'       => self::edit_link( $child_id ),
 			'status'          => $status,
 			'status_label'    => null !== $object ? (string) $object->label : $status,
+			'urls_change'     => Paths::is_recordable( $child ),
 			'position'        => $position,
 			'setsize'         => $setsize,
 			'classes'         => self::row_classes( $child ),

@@ -104,7 +104,6 @@ export function changeNotice( pairs, redirects ) {
 			provider
 		),
 		view: serving ? '' : viewRedirectsLabel( pairs.total, pairs.capped ),
-		// Never offered while redirects are on for the site, even when this page isn't served.
-		setup: ! config.serving && ! provider && !! config.settingsUrl,
+		setup: ! config.served && ! provider && !! config.settingsUrl,
 	};
 }
