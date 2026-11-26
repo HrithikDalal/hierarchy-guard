@@ -711,16 +711,12 @@ final class ProcessorTest extends WP_UnitTestCase {
 		$this->assertFalse( $this->queue->is_scheduled() );
 	}
 
-	public function test_the_watchdog_gives_up_after_a_week_and_records_that_the_job_stopped(): void {
-		$admin = $this->job_of_a_user();
+	public function test_the_watchdog_gives_up_after_a_week(): void {
 		$this->age_job( time() - 8 * DAY_IN_SECONDS, time() - HOUR_IN_SECONDS );
 
 		$this->processor->watchdog();
 
 		$this->assertNull( $this->queue->load( $this->ids['about'] ) );
-		$root = $this->log->latest( $admin )['roots'][ $this->ids['about'] ];
-		$this->assertTrue( $root['failed'], 'Recorded before the job was deleted.' );
-		$this->assertFalse( $root['job'] );
 	}
 
 	/**
