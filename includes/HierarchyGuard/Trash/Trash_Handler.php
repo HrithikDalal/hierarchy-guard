@@ -511,17 +511,11 @@ final class Trash_Handler {
 		$running = true;
 		try {
 			$this->supersede( $root );
-			// Saved before any work, so a request that dies mid-step leaves the job for the watchdog.
+			// Saved with its change before any work, so a step that throws, or a request that dies, leaves the job and its record for the next run.
+			$job['change'] = $this->summarize( $job, true );
 			$this->queue->save( $job );
 
-			$moves = $inline ? max( 0, Operations::threshold() - $this->spent['moves'] ) : 0;
-			$calls = $inline ? max( 0, Operations::core_threshold() - $this->spent['calls'] ) : 0;
-			if ( $moves > 0 || $calls > 0 ) {
-				$job                   = Ledger::deferred( fn() => $this->operations->step( $job, $moves, $calls ) );
-				$this->spent['moves'] += (int) $job['work']['moves'];
-				$this->spent['calls'] += (int) $job['work']['calls'];
-			}
-
+			$job           = $this->step_inline( $job, $inline );
 			$running       = empty( $job['finished'] );
 			$job['change'] = $this->summarize( $job, $running );
 			if ( $running ) {
@@ -531,13 +525,33 @@ final class Trash_Handler {
 			}
 		} finally {
 			$this->queue->unlock( $root, $token );
-		}
-
-		// Scheduled after the unlock; an offer that arrived during the inline step needs a run too.
-		if ( $running || null !== $this->queue->offered( $root ) ) {
-			$this->queue->schedule();
+			// Scheduled after the unlock, and when the step threw too: the job waits, and an offer that arrived during the step needs a run.
+			if ( $running || null !== $this->queue->offered( $root ) ) {
+				$this->queue->schedule();
+			}
 		}
 		$this->cli( self::cli_lines( $job, $running ) );
+	}
+
+	/**
+	 * The job's first step, within what is left of this request's budget;
+	 * none when the budget is spent or the work is not to be done inline. A
+	 * step that throws is recorded as failed (Change_Log::run_step()).
+	 *
+	 * @param array<string,mixed> $job    Job, with its change.
+	 * @param bool                $inline Whether to do any work in this request.
+	 * @return array<string,mixed>
+	 */
+	private function step_inline( array $job, bool $inline ): array {
+		$moves = $inline ? max( 0, Operations::threshold() - $this->spent['moves'] ) : 0;
+		$calls = $inline ? max( 0, Operations::core_threshold() - $this->spent['calls'] ) : 0;
+		if ( $moves < 1 && $calls < 1 ) {
+			return $job;
+		}
+		$job                   = $this->log->run_step( $job, fn( array $job ): array => Ledger::deferred( fn() => $this->operations->step( $job, $moves, $calls ) ) );
+		$this->spent['moves'] += (int) $job['work']['moves'];
+		$this->spent['calls'] += (int) $job['work']['calls'];
+		return $job;
 	}
 
 	/**

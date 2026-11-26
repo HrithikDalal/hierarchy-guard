@@ -314,21 +314,15 @@ final class Processor {
 	}
 
 	/**
-	 * One step of a job. A step that fails is recorded on the job's record
-	 * while this run holds the lock, so the notice says the work stopped,
-	 * then the failure goes on to the caller.
+	 * One step of a job, with the default budgets. A step that fails is
+	 * recorded while this run holds the lock (Change_Log::run_step()), then
+	 * the failure goes on to the caller.
 	 *
 	 * @param array<string,mixed> $job Job.
 	 * @return array<string,mixed> The stepped job.
-	 * @throws Throwable What the step threw.
 	 */
 	private function step( array $job ): array {
-		try {
-			return Ledger::deferred( fn() => $this->operations->step( $job, Operations::threshold(), Operations::core_threshold() ) );
-		} catch ( Throwable $e ) {
-			$this->log->update( $job, true, true );
-			throw $e;
-		}
+		return $this->log->run_step( $job, fn( array $job ): array => Ledger::deferred( fn() => $this->operations->step( $job, Operations::threshold(), Operations::core_threshold() ) ) );
 	}
 
 	/**
