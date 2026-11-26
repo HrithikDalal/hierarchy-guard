@@ -13,6 +13,7 @@ use HierarchyGuard\Paths;
 use HierarchyGuard\Post_Types;
 use HierarchyGuard\Subtree;
 use HierarchyGuard\Trash\Markers;
+use HierarchyGuard\Trash\Trash_Handler;
 use WP_Post;
 use WP_Query;
 
@@ -252,6 +253,8 @@ final class List_Table {
 			Contract::DATA_CHILDREN    => min( $count, $cap ),
 			Contract::DATA_CAPPED      => $count > $cap ? 1 : 0,
 			Contract::DATA_URLS_CHANGE => Paths::is_recordable( $post ) ? 1 : 0,
+			// The policy the trash dialog states first, the page's own, filters included.
+			Contract::DATA_POLICY      => Trash_Handler::policy_for( $post ),
 		];
 	}
 

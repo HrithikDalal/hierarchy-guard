@@ -18,15 +18,13 @@ import {
 	deniedSentence,
 	dialogTitle,
 	keptUrl,
-	optionDescription,
-	optionLabel,
 	previewError,
 } from '../common/copy';
 import Url from '../common/url';
 import {
-	confirmedPolicy,
 	dialogSentence,
 	openingPolicy,
+	optionView,
 	policyOptions,
 	showsDenied,
 	singlePage,
@@ -36,12 +34,12 @@ import {
  * An option's description, with any example URLs in code.
  *
  * @param {Object}      props        Props.
+ * @param {string}      props.text   The description or its template.
  * @param {string}      props.policy Policy.
  * @param {Object|null} props.page   The only page with subpages, or null.
  * @return {Element} Description.
  */
-function Description( { policy, page } ) {
-	const text = optionDescription( policy, page, config.cap );
+function Description( { text, policy, page } ) {
 	if ( ! page || ! page.example || ! text.includes( '<from />' ) ) {
 		return text;
 	}
@@ -54,36 +52,131 @@ function Description( { policy, page } ) {
 }
 
 /**
- * The dialog.
+ * One policy, as a radio with its label and, when it has one, its description.
  *
- * @param {Object}                        props              Props.
- * @param {number[]}                      props.ids          Selected pages with subpages, every one.
- * @param {number}                        props.selected     Pages selected in all.
- * @param {number}                        props.withChildren Selected pages with subpages, counted on the screen.
- * @param {string}                        props.title        The row's title, for a single page.
- * @param {number}                        props.children     The row's direct subpages, for a single page, at most the cap.
- * @param {boolean}                       props.capped       Whether the row has more than the cap.
- * @param {() => void}                    props.onCancel     Closes the dialog.
- * @param {(policy: string|null) => void} props.onConfirm    Trashes; null keeps the page's own policy.
- * @return {Element} Modal.
+ * @param {Object}                   props          Props.
+ * @param {string}                   props.value    Policy.
+ * @param {string}                   props.policy   The policy chosen.
+ * @param {Object|null}              props.single   The only page with subpages, or null.
+ * @param {boolean}                  props.busy     Whether the trash is on its way.
+ * @param {(policy: string) => void} props.onChoose Chooses the policy.
+ * @return {Element} Option.
  */
-export default function TrashDialog( {
-	ids,
-	selected,
-	withChildren,
-	title,
-	children,
-	capped,
-	onCancel,
-	onConfirm,
-} ) {
+function Option( { value, policy, single, busy, onChoose } ) {
+	const option = optionView( value, single, config.cap );
+	return (
+		<div className="hierarchy-guard-dialog__option">
+			<input
+				type="radio"
+				id={ option.id }
+				name="hierarchy-guard-policy"
+				value={ value }
+				checked={ policy === value }
+				disabled={ option.unavailable || busy }
+				aria-describedby={ option.describedBy }
+				onChange={ () => onChoose( value ) }
+			/>
+			<label htmlFor={ option.id }>{ option.label }</label>
+			{ option.describedBy && (
+				<p id={ option.describedBy } className="description">
+					<Description
+						text={ option.description }
+						policy={ value }
+						page={ single }
+					/>
+				</p>
+			) }
+		</div>
+	);
+}
+
+/**
+ * "Change what happens to the subpages" and the policies it reveals.
+ *
+ * @param {Object}                   props          Props.
+ * @param {string}                   props.policy   The policy chosen.
+ * @param {Object|null}              props.single   The only page with subpages, or null.
+ * @param {boolean}                  props.busy     Whether the trash is on its way.
+ * @param {(policy: string) => void} props.onChoose Chooses a policy.
+ * @return {Element} Options.
+ */
+function Options( { policy, single, busy, onChoose } ) {
+	const [ expanded, setExpanded ] = useState( false );
+	return (
+		<>
+			<Button
+				variant="link"
+				icon={ expanded ? chevronUp : chevronDown }
+				iconPosition="right"
+				aria-expanded={ expanded }
+				aria-controls="hierarchy-guard-options"
+				onClick={ () => setExpanded( ! expanded ) }
+			>
+				{ __(
+					'Change what happens to the subpages',
+					'hierarchy-guard'
+				) }
+			</Button>
+			<fieldset
+				id="hierarchy-guard-options"
+				className="hierarchy-guard-dialog__options"
+				hidden={ ! expanded }
+			>
+				<legend className="screen-reader-text">
+					{ __( 'What happens to the subpages', 'hierarchy-guard' ) }
+				</legend>
+				{ policyOptions().map( ( value ) => (
+					<Option
+						key={ value }
+						value={ value }
+						policy={ policy }
+						single={ single }
+						busy={ busy }
+						onChoose={ onChoose }
+					/>
+				) ) }
+			</fieldset>
+		</>
+	);
+}
+
+/**
+ * While the subpages are checked, a spinner; when they couldn't be, what
+ * continuing does.
+ *
+ * @param {Object}      props         Props.
+ * @param {Object|null} props.preview The trash preview, or null.
+ * @param {boolean}     props.failed  Whether the preview failed.
+ * @param {string}      props.policy  The policy stated.
+ * @return {Element|null} Status.
+ */
+function Status( { preview, failed, policy } ) {
+	if ( failed ) {
+		return (
+			<Notice status="warning" isDismissible={ false }>
+				{ previewError( policy ) }
+			</Notice>
+		);
+	}
+	return preview ? null : (
+		<p className="hierarchy-guard-dialog__loading">
+			<Spinner />
+			{ __( 'Checking the subpages…', 'hierarchy-guard' ) }
+		</p>
+	);
+}
+
+/**
+ * The preview of the pages the dialog opened with, asked for once.
+ *
+ * @param {number[]}                  ids      Selected pages with subpages.
+ * @param {(preview: Object) => void} onArrive Called with the preview.
+ * @param {() => void}                onGone   Called when no page has subpages any more.
+ * @return {{preview: (Object|null), failed: boolean}} The preview and whether it failed.
+ */
+function usePreview( ids, onArrive, onGone ) {
 	const [ preview, setPreview ] = useState( null );
 	const [ failed, setFailed ] = useState( false );
-	const [ initial, setInitial ] = useState( config.policy );
-	const [ policy, setPolicy ] = useState( config.policy );
-	const [ expanded, setExpanded ] = useState( false );
-	const [ busy, setBusy ] = useState( false );
-
 	useEffect( () => {
 		let live = true;
 		trashPreview( ids )
@@ -92,33 +185,11 @@ export default function TrashDialog( {
 					return;
 				}
 				if ( ! result.pages.length ) {
-					// The subpages are gone since the list loaded: nothing to ask.
-					setBusy( true );
-					onConfirm( null );
+					onGone();
 					return;
 				}
-				const own = openingPolicy( result, selected );
-				setInitial( own );
-				setPolicy( own );
+				onArrive( result );
 				setPreview( result );
-				// Said once, when the preview arrives; each option reads its own description.
-				speak(
-					[
-						dialogSentence( {
-							preview: result,
-							policy: own,
-							selected,
-							withChildren,
-							title,
-							children,
-							capped,
-						} ),
-						showsDenied( result, own ) ? deniedSentence( own ) : '',
-					]
-						.filter( Boolean )
-						.join( ' ' ),
-					'polite'
-				);
 			} )
 			.catch( () => {
 				if ( live ) {
@@ -131,31 +202,81 @@ export default function TrashDialog( {
 		// The dialog asks once, for the pages it opened with.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [] );
+	return { preview, failed };
+}
 
-	const single = singlePage( preview, selected );
-	const sentence = dialogSentence( {
-		preview,
-		policy,
-		selected,
-		withChildren,
-		title,
-		children,
-		capped,
-	} );
-	const denied = showsDenied( preview, policy );
-
-	const confirm = () => {
+/**
+ * The dialog. It states one policy at a time and sends the one it states.
+ *
+ * @param {Object}                   props              Props.
+ * @param {number[]}                 props.ids          Selected pages with subpages, every one.
+ * @param {number}                   props.selected     Pages selected in all.
+ * @param {number}                   props.withChildren Selected pages with subpages, counted on the screen.
+ * @param {string}                   props.title        The row's title, for a single page.
+ * @param {number}                   props.children     The row's direct subpages, for a single page, at most the cap.
+ * @param {boolean}                  props.capped       Whether the row has more than the cap.
+ * @param {string}                   props.policy       The policy stated until the preview arrives: one row's own, or the site's for several.
+ * @param {() => void}               props.onCancel     Closes the dialog.
+ * @param {(policy: string) => void} props.onConfirm    Trashes with the policy stated.
+ * @return {Element} Modal.
+ */
+export default function TrashDialog( {
+	ids,
+	selected,
+	withChildren,
+	title,
+	children,
+	capped,
+	policy: stated,
+	onCancel,
+	onConfirm,
+} ) {
+	const [ policy, setPolicy ] = useState( stated );
+	const [ busy, setBusy ] = useState( false );
+	const sentenceOf = ( preview, chosen ) =>
+		dialogSentence( {
+			preview,
+			policy: chosen,
+			selected,
+			withChildren,
+			title,
+			children,
+			capped,
+		} );
+	const confirm = ( chosen ) => {
 		setBusy( true );
-		onConfirm( confirmedPolicy( preview, single, policy, initial ) );
+		onConfirm( chosen );
 	};
+	const { preview, failed } = usePreview(
+		ids,
+		( result ) => {
+			const own = openingPolicy( result, selected );
+			setPolicy( own );
+			// Said once, when the preview arrives; each option reads its own description.
+			speak(
+				[
+					sentenceOf( result, own ),
+					showsDenied( result, own ) ? deniedSentence( own ) : '',
+				]
+					.filter( Boolean )
+					.join( ' ' ),
+				'polite'
+			);
+		},
+		// The subpages are gone since the list loaded: nothing to ask.
+		() => confirm( stated )
+	);
+	const sentence = sentenceOf( preview, policy );
+	const denied = showsDenied( preview, policy );
+	const closable = ! busy;
 
 	return (
 		<Modal
 			title={ dialogTitle( selected ) }
-			onRequestClose={ busy ? () => {} : onCancel }
-			isDismissible={ ! busy }
-			shouldCloseOnEsc={ ! busy }
-			shouldCloseOnClickOutside={ ! busy }
+			onRequestClose={ () => closable && onCancel() }
+			isDismissible={ closable }
+			shouldCloseOnEsc={ closable }
+			shouldCloseOnClickOutside={ closable }
 			className="hierarchy-guard-dialog"
 			size="medium"
 			aria={ { describedby: 'hierarchy-guard-trash-sentence' } }
@@ -164,81 +285,14 @@ export default function TrashDialog( {
 				{ sentence && <p>{ sentence }</p> }
 				{ denied && <p>{ deniedSentence( policy ) }</p> }
 			</div>
-			{ ! failed && ! preview && (
-				<p className="hierarchy-guard-dialog__loading">
-					<Spinner />
-					{ __( 'Checking the subpages…', 'hierarchy-guard' ) }
-				</p>
-			) }
-			{ failed && (
-				<Notice status="warning" isDismissible={ false }>
-					{ previewError( policy ) }
-				</Notice>
-			) }
+			<Status preview={ preview } failed={ failed } policy={ policy } />
 			{ preview && (
-				<>
-					<Button
-						variant="link"
-						icon={ expanded ? chevronUp : chevronDown }
-						iconPosition="right"
-						aria-expanded={ expanded }
-						aria-controls="hierarchy-guard-options"
-						onClick={ () => setExpanded( ! expanded ) }
-					>
-						{ __(
-							'Change what happens to the subpages',
-							'hierarchy-guard'
-						) }
-					</Button>
-					<fieldset
-						id="hierarchy-guard-options"
-						className="hierarchy-guard-dialog__options"
-						hidden={ ! expanded }
-					>
-						<legend className="screen-reader-text">
-							{ __(
-								'What happens to the subpages',
-								'hierarchy-guard'
-							) }
-						</legend>
-						{ policyOptions().map( ( value ) => {
-							const id = `hierarchy-guard-policy-${ value }`;
-							const disabled =
-								contract.POLICY_TRASH_CHILDREN === value &&
-								!! single &&
-								true === single.fallback;
-							return (
-								<div
-									key={ value }
-									className="hierarchy-guard-dialog__option"
-								>
-									<input
-										type="radio"
-										id={ id }
-										name="hierarchy-guard-policy"
-										value={ value }
-										checked={ policy === value }
-										disabled={ disabled || busy }
-										aria-describedby={ `${ id }-description` }
-										onChange={ () => setPolicy( value ) }
-									/>
-									<label htmlFor={ id }>
-										{ optionLabel( value, single ) }
-									</label>
-									<p
-										id={ `${ id }-description` }
-										className="description"
-									>
-										<Description
-											policy={ value }
-											page={ single }
-										/>
-									</p>
-								</div>
-							);
-						} ) }
-					</fieldset>
-				</>
+				<Options
+					policy={ policy }
+					single={ singlePage( preview, selected ) }
+					busy={ busy }
+					onChoose={ setPolicy }
+				/>
 			) }
 			<div className="hierarchy-guard-modal__actions">
 				<Button
@@ -253,7 +307,7 @@ export default function TrashDialog( {
 					isDestructive
 					isBusy={ busy }
 					disabled={ ( ! preview && ! failed ) || busy }
-					onClick={ confirm }
+					onClick={ () => confirm( policy ) }
 				>
 					{ __( 'Move to Trash', 'hierarchy-guard' ) }
 				</Button>

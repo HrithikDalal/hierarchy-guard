@@ -10,43 +10,16 @@ import RedirectsModal from '../common/redirects-modal';
 import bindBulkEdit from './bulk-edit';
 import bindQuickEdit from './quick-edit';
 import TrashDialog from './trash-dialog';
-import { rowTitle } from './trash-choice';
+import {
+	choiceField,
+	linkWithChoice,
+	rowFacts,
+	rowTitle,
+} from './trash-choice';
+import config from '../common/config';
 import contract from '../common/contract.json';
 import '../common/modal.scss';
 import './list-table.scss';
-
-/**
- * A row's Hierarchy cell, or null.
- *
- * @param {number} id Post ID.
- * @return {HTMLElement|null} Cell.
- */
-const cellOf = ( id ) =>
-	window.document.querySelector(
-		`#${ contract.CORE_ROW_ID }${ id } .${ contract.CLASS_CELL }`
-	);
-
-/**
- * A row's live child count, from the Hierarchy column's cell, at most the cap.
- *
- * @param {number} id Post ID.
- * @return {number} Count.
- */
-function childCount( id ) {
-	const cell = cellOf( id );
-	return cell ? Number( cell.dataset.children || 0 ) : 0;
-}
-
-/**
- * Whether a row has more children than the cap, from its Hierarchy cell.
- *
- * @param {number} id Post ID.
- * @return {boolean} Whether capped.
- */
-function childrenCapped( id ) {
-	const cell = cellOf( id );
-	return !! cell && '1' === cell.dataset.capped;
-}
 
 /**
  * Moves the "Subpages of …" sentence beside the heading, the way core shows
@@ -81,8 +54,8 @@ function bindRowTrash() {
 		const id = row
 			? Number( row.id.replace( contract.CORE_ROW_ID, '' ) )
 			: 0;
-		const children = id ? childCount( id ) : 0;
-		if ( ! children ) {
+		const facts = id ? rowFacts( window.document, id ) : null;
+		if ( ! facts || ! facts.children ) {
 			return;
 		}
 		event.preventDefault();
@@ -92,15 +65,12 @@ function bindRowTrash() {
 				selected={ 1 }
 				withChildren={ 1 }
 				title={ rowTitle( window.document, id ) }
-				children={ children }
-				capped={ childrenCapped( id ) }
+				children={ facts.children }
+				capped={ facts.capped }
+				policy={ facts.policy }
 				onCancel={ close }
 				onConfirm={ ( policy ) => {
-					const url = new window.URL( link.href );
-					if ( policy ) {
-						url.searchParams.set( contract.PARAM_POLICY, policy );
-					}
-					window.location.href = url.toString();
+					window.location.href = linkWithChoice( link.href, policy );
 				} }
 			/>
 		) );
@@ -133,36 +103,31 @@ function bindBulkTrash() {
 				`input[name="${ contract.CORE_ROW_BOX }"]:checked`
 			)
 		).map( ( box ) => Number( box.value ) );
-		const parents = selected.filter( ( id ) => childCount( id ) > 0 );
+		const parents = selected.filter( ( id ) => {
+			const facts = rowFacts( window.document, id );
+			return !! facts && facts.children > 0;
+		} );
 		if ( ! parents.length ) {
 			return;
 		}
 		event.preventDefault();
+		// One selected page is stated as its row says; several, by the site's policy until the preview arrives.
+		const one =
+			1 === selected.length
+				? rowFacts( window.document, selected[ 0 ] )
+				: null;
 		open( ( close ) => (
 			<TrashDialog
 				ids={ parents }
 				selected={ selected.length }
 				withChildren={ parents.length }
-				title={
-					1 === selected.length
-						? rowTitle( window.document, selected[ 0 ] )
-						: ''
-				}
-				children={
-					1 === selected.length ? childCount( selected[ 0 ] ) : 0
-				}
-				capped={
-					1 === selected.length && childrenCapped( selected[ 0 ] )
-				}
+				title={ one ? rowTitle( window.document, selected[ 0 ] ) : '' }
+				children={ one ? one.children : 0 }
+				capped={ !! one && one.capped }
+				policy={ one ? one.policy : config.policy }
 				onCancel={ close }
 				onConfirm={ ( policy ) => {
-					if ( policy ) {
-						const input = window.document.createElement( 'input' );
-						input.type = 'hidden';
-						input.name = contract.PARAM_POLICY;
-						input.value = policy;
-						form.appendChild( input );
-					}
+					form.appendChild( choiceField( window.document, policy ) );
 					form.submit();
 				} }
 			/>

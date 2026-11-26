@@ -998,6 +998,16 @@ final class HierarchyControllerTest extends WP_UnitTestCase {
 		$this->assertSame( $note, $data['trash_note'] );
 	}
 
+	public function test_each_child_holds_its_own_trash_policy_for_the_dialog(): void {
+		$team = $this->ids['team'];
+		add_filter( 'hierarchy_guard_trash_policy', static fn( string $policy, \WP_Post $post ): string => $team === (int) $post->ID ? Settings::POLICY_KEEP : $policy, 10, 2 );
+
+		$data = $this->get( '/posts/' . $this->ids['about'] . '/hierarchy' )->get_data();
+
+		$this->assertSame( [ 'History', 'Team' ], array_column( $data['children'], 'title' ) );
+		$this->assertSame( [ Settings::POLICY_REPARENT, Settings::POLICY_KEEP ], array_column( $data['children'], 'policy' ) );
+	}
+
 	public function test_a_page_without_subpages_has_no_trash_note_and_nothing_more_to_view(): void {
 		$data = $this->get( '/posts/' . $this->ids['history'] . '/hierarchy' )->get_data();
 

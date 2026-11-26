@@ -120,6 +120,7 @@ export function child( id, title, overrides = {} ) {
 		status,
 		status_label: 'Published',
 		urls_change: 'publish' === status,
+		policy: 'reparent',
 		classes: [
 			'iedit',
 			'author-other',

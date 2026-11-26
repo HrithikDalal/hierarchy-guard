@@ -86,13 +86,15 @@ final class Contract {
 	public const CLASS_NUDGE          = 'hierarchy-guard-nudge';
 
 	/**
-	 * Data attributes: a row's facts on its Hierarchy cell, the Tree view's
-	 * settings, the classic editor box's counts, the URLs notice's change,
-	 * and the questions a Delete on the Redirects tab asks.
+	 * Data attributes: a row's facts on its Hierarchy cell, its own trash
+	 * policy among them, the Tree view's settings, the classic editor box's
+	 * counts, the URLs notice's change, and the questions a Delete on the
+	 * Redirects tab asks.
 	 */
 	public const DATA_ID          = 'data-id';
 	public const DATA_CHILDREN    = 'data-children';
 	public const DATA_URLS_CHANGE = 'data-urls-change';
+	public const DATA_POLICY      = 'data-policy';
 	public const DATA_LEVEL       = 'data-level';
 	public const DATA_PARENT      = 'data-parent';
 	public const DATA_PAGE        = 'data-page';

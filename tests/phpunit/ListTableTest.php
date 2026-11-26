@@ -42,6 +42,8 @@ final class ListTableTest extends WP_UnitTestCase {
 		$this->table = new List_Table();
 		set_current_screen( 'edit-page' );
 		$GLOBALS['pagenow'] = 'edit.php';
+		// The list screen reads the settings before its rows, when Assets prints them for the scripts; the query counts below are the rows'.
+		Settings::trash_policy();
 	}
 
 	public function tear_down(): void {
@@ -239,10 +241,19 @@ final class ListTableTest extends WP_UnitTestCase {
 		// phpcs:enable WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound
 	}
 
+	public function test_a_cell_holds_the_page_s_own_trash_policy_for_the_dialog(): void {
+		$about = $this->ids['about'];
+		add_filter( 'hierarchy_guard_trash_policy', static fn( string $policy, \WP_Post $post ): string => $about === (int) $post->ID ? Settings::POLICY_KEEP : $policy, 10, 2 );
+		update_option( Settings::OPTION, [ Settings::KEY_TRASH_POLICY => Settings::POLICY_TRASH_CHILDREN ] );
+
+		$this->assertStringContainsString( 'data-policy="keep"', $this->cell( $about ), 'A filter chose this page’s own.' );
+		$this->assertStringContainsString( 'data-policy="trash_children"', $this->cell( $this->ids['team'] ), 'The setting, for the others.' );
+	}
+
 	public function test_a_cell_shows_the_parent_and_the_subpage_count(): void {
 		$cell = $this->cell( $this->ids['about'] );
 
-		$this->assertStringContainsString( 'data-id="' . $this->ids['about'] . '" data-children="2" data-capped="0" data-urls-change="0" data-parent="' . $this->ids['company'] . '"', $cell, 'The parent the row has now, which Bulk Edit compares with the one chosen.' );
+		$this->assertStringContainsString( 'data-id="' . $this->ids['about'] . '" data-children="2" data-capped="0" data-urls-change="0" data-policy="reparent" data-parent="' . $this->ids['company'] . '"', $cell, 'The parent the row has now, which Bulk Edit compares with the one chosen.' );
 		$this->assertStringContainsString( '<span class="screen-reader-text">Parent Page: </span><a href="', $cell );
 		$this->set_permalink_structure( '/%postname%/' );
 		$this->assertStringContainsString( 'data-urls-change="1"', $this->cell( $this->ids['about'] ), 'A published page whose URL a save changes, with pretty permalinks only.' );
@@ -656,7 +667,7 @@ final class ListTableTest extends WP_UnitTestCase {
 		$this->assertStringNotContainsString( 'Parent:', $cell, 'The indent shows the parent.' );
 		$this->assertStringContainsString( '<a class="hierarchy-guard-toggle" href="' . esc_url( Tree_View::place_url( 'page', $this->ids['team'] ) ) . '"><span class="dashicons dashicons-arrow-right-alt2" aria-hidden="true"></span><span class="screen-reader-text">Show the subpages of “Team”</span></a>', $cell, 'Without JavaScript the toggle reloads the view opened at the page.' );
 		$this->assertStringContainsString( 'aria-label="View the 1 subpage of “Team”">1 subpage</a>', $cell );
-		$this->assertStringContainsString( 'data-id="' . $this->ids['team'] . '" data-children="1" data-capped="0" data-urls-change="0" data-level="2" data-parent="' . $this->ids['about'] . '" data-page="1" data-position="2" data-setsize="2"', $cell );
+		$this->assertStringContainsString( 'data-id="' . $this->ids['team'] . '" data-children="1" data-capped="0" data-urls-change="0" data-policy="reparent" data-level="2" data-parent="' . $this->ids['about'] . '" data-page="1" data-position="2" data-setsize="2"', $cell );
 	}
 
 	public function test_an_opened_tree_row_closes_to_its_parent_and_says_what_it_shows(): void {
@@ -832,8 +843,8 @@ final class ListTableTest extends WP_UnitTestCase {
 		$this->cell( $deep );
 		$this->cell( $this->ids['history'] );
 
-		// The counts; the rows' parents, Leadership and About; then Team; then Company: one query per level, whatever the rows.
-		$this->assertSame( 4, get_num_queries() - $queries );
+		// The counts; the rows' parents, Leadership and About; then theirs, Team and Company: one query per level, whatever the rows.
+		$this->assertSame( 3, get_num_queries() - $queries );
 		$this->assertStringContainsString( '>Leadership</a>', $this->cell( $deep ) );
 	}
 }

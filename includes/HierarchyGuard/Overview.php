@@ -360,6 +360,8 @@ final class Overview {
 			'status'          => $status,
 			'status_label'    => null !== $object ? (string) $object->label : $status,
 			'urls_change'     => Paths::is_recordable( $child ),
+			// The policy the trash dialog states first for its row, the child's own.
+			'policy'          => Trash_Handler::policy_for( $child ),
 			'position'        => $position,
 			'setsize'         => $setsize,
 			'classes'         => self::row_classes( $child ),
