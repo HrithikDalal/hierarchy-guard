@@ -25,7 +25,6 @@ import {
 	saveWarning,
 	shownImportNotes,
 	subpagesLabel,
-	trashNote,
 	trashSentence,
 	treeCappedSentence,
 	treeRowLabels,
@@ -391,39 +390,6 @@ describe( 'warnings and outcomes', () => {
 		);
 		expect( classicConfirm( 1, false, true ) ).toBe(
 			'Saving will change the URL of this page and of its 1 subpage. The old URLs will redirect to the new ones. Continue?'
-		);
-	} );
-
-	it( 'says what trashing the page would do, by policy', () => {
-		const data = {
-			children_total: 4,
-			children_capped: false,
-			descendants: { count: 12, capped: false },
-			trash_policy: 'reparent',
-			trash_to: { title: 'Company' },
-		};
-		expect( trashNote( data ) ).toBe(
-			'Trashing this page moves its 4 subpages under “Company”.'
-		);
-		expect( trashNote( { ...data, trash_to: null } ) ).toBe(
-			'Trashing this page makes its 4 subpages top-level pages.'
-		);
-		expect( trashNote( { ...data, trash_policy: 'trash_children' } ) ).toBe(
-			'Trashing this page moves its 12 subpages to the trash too.'
-		);
-		expect( trashNote( { ...data, trash_policy: 'keep' } ) ).toBe(
-			'Trashing this page leaves its 4 subpages where they are.'
-		);
-		expect( trashNote( { ...data, children_total: 0 } ) ).toBe( '' );
-		expect(
-			trashNote( {
-				...data,
-				children_total: 1000,
-				children_capped: true,
-				trash_policy: 'keep',
-			} )
-		).toBe(
-			'Trashing this page leaves its 1,000+ subpages where they are.'
 		);
 	} );
 

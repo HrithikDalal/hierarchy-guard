@@ -16,12 +16,7 @@ import { store as noticesStore } from '@wordpress/notices';
 import { fetchHierarchy, fetchPairs } from '../common/api';
 import { afterSave, loadSequence } from '../common/change-notice';
 import config from '../common/config';
-import {
-	countsLine,
-	subpagesLabel,
-	trashNote,
-	viewAllLabel,
-} from '../common/copy';
+import { countsLine, subpagesLabel, viewAllLabel } from '../common/copy';
 import { loadingText, speakLoading, waiting } from '../common/loading';
 import { warningOf } from './warning';
 import RedirectsModal from '../common/redirects-modal';
@@ -70,7 +65,6 @@ function Heading( { children } ) {
  * @return {Element} Sections.
  */
 function Overview( { data } ) {
-	const trash = trashNote( data );
 	return (
 		<div className="hierarchy-guard-panel__body">
 			{ data.ancestors.length > 1 && (
@@ -113,9 +107,7 @@ function Overview( { data } ) {
 								</li>
 							) ) }
 						</ul>
-						{ ( data.has_more ||
-							data.descendants.capped ||
-							data.descendants.count > data.children.length ) && (
+						{ data.show_all && (
 							<p>
 								<a href={ data.list_url }>
 									{ viewAllLabel(
@@ -129,9 +121,9 @@ function Overview( { data } ) {
 				) }
 			</div>
 
-			{ trash && (
+			{ data.trash_note && (
 				<p className="hierarchy-guard-panel__note">
-					{ trash }{ ' ' }
+					{ data.trash_note }{ ' ' }
 					{ config.policyUrl && (
 						<a href={ config.policyUrl }>
 							{ __(

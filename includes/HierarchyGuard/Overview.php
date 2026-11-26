@@ -71,9 +71,12 @@ final class Overview {
 		$subpages = $this->subpages( $post, $children_page, $per_page );
 
 		$descendants = $subpages['children_total'] > 0 ? Subtree::count_live_descendants( $id, $type, $cap ) : 0;
-		$applied     = Trash_Handler::effective_policy( Trash_Handler::policy_for( $post ), $descendants );
-		$to          = Subtree::nearest_live_ancestor( $post );
+		$outcome     = $subpages['children_total'] > 0 ? Trash_Handler::effective_policy( Trash_Handler::policy_for( $post ), $descendants )['policy'] : null;
 		$provider    = $this->providers->detect();
+		$all         = [
+			'count'  => min( $descendants, $cap ),
+			'capped' => $descendants > $cap,
+		];
 
 		return [
 			'id'          => $id,
@@ -82,21 +85,60 @@ final class Overview {
 			'urls_change' => Paths::is_recordable( $post ),
 			'ancestors'   => $this->ancestors( $post ),
 		] + $subpages + [
-			'descendants'    => [
-				'count'  => min( $descendants, $cap ),
-				'capped' => $descendants > $cap,
-			],
-			'latest_change'  => $this->latest_change( $id ),
-			'redirects'      => [
+			'descendants'   => $all,
+			// Whether the list holds subpages the panel and the box don't show: a next page of them is one of these.
+			'show_all'      => $all['capped'] || $all['count'] > count( $subpages['children'] ),
+			'latest_change' => $this->latest_change( $id ),
+			'redirects'     => [
 				// The type's answer: before a save, where the page will be isn't known.
 				'served'   => Server::serves( $type ),
 				'provider' => Providers::described( $provider ),
 			],
-			'trash_policy'   => $applied['policy'],
-			'trash_fallback' => $applied['fallback'],
-			'trash_to'       => $to > 0 ? self::ref( $to ) : null,
-			'list_url'       => List_Table::filter_url( $type, $id ),
+			// The policy that applies, one of Settings::POLICIES, or null without subpages; the note says it.
+			'trash_outcome' => $outcome,
+			'trash_note'    => null !== $outcome ? self::trash_note( $outcome, $subpages, $all, Subtree::nearest_live_ancestor( $post ) ) : '',
+			'list_url'      => List_Table::filter_url( $type, $id ),
 		];
+	}
+
+	/**
+	 * What trashing the page does to its subpages, by the policy that
+	 * applies: every subpage goes to the Trash, the direct ones stay or move.
+	 *
+	 * @param string                                                  $outcome  One of Settings::POLICIES.
+	 * @param array{children_total:int,children_capped:bool}          $subpages Direct subpages.
+	 * @param array{count:int,capped:bool}                            $all      Subpages at every level.
+	 * @param int                                                     $to       The page the subpages move under, or 0.
+	 * @return string
+	 */
+	private static function trash_note( string $outcome, array $subpages, array $all, int $to ): string {
+		$children = (int) $subpages['children_total'];
+		$direct   = Subtree::format_count( $children, (bool) $subpages['children_capped'] );
+		return match ( $outcome ) {
+			/* translators: %s: number of subpages at every level. */
+			Settings::POLICY_TRASH_CHILDREN => sprintf( _n( 'Trashing this page moves its %s subpage to the Trash too.', 'Trashing this page moves its %s subpages to the Trash too.', $all['count'], 'hierarchy-guard' ), Subtree::format_count( $all['count'], $all['capped'] ) ),
+			/* translators: %s: number of direct subpages. */
+			Settings::POLICY_KEEP           => sprintf( _n( 'Trashing this page leaves its %s subpage where it is.', 'Trashing this page leaves its %s subpages where they are.', $children, 'hierarchy-guard' ), $direct ),
+			Settings::POLICY_REPARENT       => self::moved_note( $children, $direct, $to ),
+		};
+	}
+
+	/**
+	 * Where trashing the page moves its direct subpages: under the nearest
+	 * live ancestor, or to the top level.
+	 *
+	 * @param int    $children Direct subpages.
+	 * @param string $direct   Their count as shown.
+	 * @param int    $to       The page they move under, or 0.
+	 * @return string
+	 */
+	private static function moved_note( int $children, string $direct, int $to ): string {
+		if ( $to > 0 ) {
+			/* translators: 1: number of direct subpages, 2: title of the page they would move under. */
+			return sprintf( _n( 'Trashing this page moves its %1$s subpage under “%2$s”.', 'Trashing this page moves its %1$s subpages under “%2$s”.', $children, 'hierarchy-guard' ), $direct, self::ref( $to )['title'] );
+		}
+		/* translators: %s: number of direct subpages. */
+		return sprintf( _n( 'Trashing this page makes its %s subpage a top-level page.', 'Trashing this page makes its %s subpages top-level pages.', $children, 'hierarchy-guard' ), $direct );
 	}
 
 	/**

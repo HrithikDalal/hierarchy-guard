@@ -11,7 +11,6 @@ namespace HierarchyGuard\Admin;
 
 use HierarchyGuard\Overview;
 use HierarchyGuard\Post_Types;
-use HierarchyGuard\Settings;
 use HierarchyGuard\Subtree;
 use WP_Post;
 
@@ -76,64 +75,97 @@ final class Meta_Box {
 	 * @param WP_Post $post Post being edited.
 	 */
 	public function render( WP_Post $post ): void {
-		$data        = $this->overview->describe( $post );
-		$descendants = (int) $data['descendants']['count'];
+		$data = $this->overview->describe( $post );
 
 		$facts = [
-			Contract::DATA_DESCENDANTS => $descendants,
+			Contract::DATA_DESCENDANTS => (int) $data['descendants']['count'],
 			Contract::DATA_CAPPED      => $data['descendants']['capped'] ? 1 : 0,
 			Contract::DATA_URLS_CHANGE => $data['urls_change'] ? 1 : 0,
 			Contract::DATA_SERVED      => $data['redirects']['served'] ? 1 : 0,
 		];
 		printf( '<div class="%1$s"%2$s>', esc_attr( Contract::CLASS_BOX ), Contract::attributes( $facts ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped by Contract::attributes().
+		self::parents( $data['ancestors'] );
+		self::subpages( $data );
+		if ( '' !== $data['trash_note'] ) {
+			echo '<p class="description">' . esc_html( $data['trash_note'] ) . '</p>';
+		}
+		echo '</div>';
+	}
 
-		// Headings in the look of core's Page Attributes labels, at the level under the box's own title.
-		echo '<p class="post-attributes-label-wrapper" role="heading" aria-level="3"><span class="post-attributes-label">' . esc_html__( 'Parent pages', 'hierarchy-guard' ) . '</span></p><p>';
-		if ( [] === $data['ancestors'] ) {
+	/**
+	 * A heading in the look of core's Page Attributes labels, at the level
+	 * under the box's own title.
+	 *
+	 * @param string $text Heading.
+	 */
+	private static function heading( string $text ): void {
+		echo '<p class="post-attributes-label-wrapper" role="heading" aria-level="3"><span class="post-attributes-label">' . esc_html( $text ) . '</span></p>';
+	}
+
+	/**
+	 * The page's parent pages, top level first.
+	 *
+	 * @param array<int,array<string,mixed>> $ancestors Post references from Overview.
+	 */
+	private static function parents( array $ancestors ): void {
+		self::heading( __( 'Parent pages', 'hierarchy-guard' ) );
+		echo '<p>';
+		if ( [] === $ancestors ) {
 			esc_html_e( 'None.', 'hierarchy-guard' );
 			echo ' ';
 			esc_html_e( 'This is a top-level page.', 'hierarchy-guard' );
 		} else {
-			$crumbs = array_map( [ self::class, 'link' ], $data['ancestors'] );
-			echo implode( '<span aria-hidden="true"> › </span>', $crumbs ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Each crumb is escaped by link().
+			echo implode( '<span aria-hidden="true"> › </span>', array_map( [ self::class, 'link' ], $ancestors ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Each crumb is escaped by link().
 		}
 		echo '</p>';
+	}
 
-		echo '<p class="post-attributes-label-wrapper" role="heading" aria-level="3"><span class="post-attributes-label">' . esc_html__( 'Subpages', 'hierarchy-guard' ) . '</span></p><p>';
+	/**
+	 * The page's subpages: their counts, the first page of them, and the
+	 * link to the list when it holds more.
+	 *
+	 * @param array<string,mixed> $data Overview.
+	 */
+	private static function subpages( array $data ): void {
+		self::heading( __( 'Subpages', 'hierarchy-guard' ) );
 		if ( 0 === (int) $data['children_total'] ) {
-			esc_html_e( 'No subpages.', 'hierarchy-guard' );
-			echo '</p>';
-		} else {
-			echo esc_html( self::counts_line( $data ) ) . '</p><ul class="hierarchy-guard-box__children">';
-			foreach ( $data['children'] as $child ) {
-				$note = (int) $child['children_count'] > 0
-					/* translators: %s: number of subpages, such as 3 or 1,000+. */
-					? sprintf( _n( '%s subpage', '%s subpages', (int) $child['children_count'], 'hierarchy-guard' ), Subtree::format_count( (int) $child['children_count'], (bool) $child['children_capped'] ) )
-					: '';
-				$state = 'publish' !== $child['status'] ? (string) $child['status_label'] : '';
-				printf(
-					'<li>%1$s%2$s%3$s</li>',
-					self::link( $child ), // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped by link().
-					'' !== $state ? '<span aria-hidden="true"> — </span>' . esc_html( $state ) : '',
-					'' !== $note ? '<span aria-hidden="true"> · </span>' . esc_html( $note ) : ''
-				);
-			}
-			echo '</ul>';
-			if ( $data['has_more'] || $descendants > count( $data['children'] ) || ! empty( $data['descendants']['capped'] ) ) {
-				printf(
-					'<p><a href="%1$s">%2$s</a></p>',
-					esc_url( (string) $data['list_url'] ),
-					/* translators: %s: number of subpages in all, such as 12 or 1,000+. */
-					esc_html( sprintf( _n( 'View all %s subpage in the list', 'View all %s subpages in the list', $descendants, 'hierarchy-guard' ), Subtree::format_count( $descendants, (bool) $data['descendants']['capped'] ) ) )
-				);
-			}
+			echo '<p>' . esc_html__( 'No subpages.', 'hierarchy-guard' ) . '</p>';
+			return;
 		}
+		echo '<p>' . esc_html( self::counts_line( $data ) ) . '</p><ul class="hierarchy-guard-box__children">';
+		foreach ( $data['children'] as $child ) {
+			self::child( $child );
+		}
+		echo '</ul>';
+		if ( $data['show_all'] ) {
+			$all = (int) $data['descendants']['count'];
+			printf(
+				'<p><a href="%1$s">%2$s</a></p>',
+				esc_url( (string) $data['list_url'] ),
+				/* translators: %s: number of subpages in all, such as 12 or 1,000+. */
+				esc_html( sprintf( _n( 'View all %s subpage in the list', 'View all %s subpages in the list', $all, 'hierarchy-guard' ), Subtree::format_count( $all, (bool) $data['descendants']['capped'] ) ) )
+			);
+		}
+	}
 
-		$trash = self::trash_sentence( $data );
-		if ( '' !== $trash ) {
-			echo '<p class="description">' . esc_html( $trash ) . '</p>';
-		}
-		echo '</div>';
+	/**
+	 * One subpage: its title, its status unless published, and its own subpages' count.
+	 *
+	 * @param array<string,mixed> $child A child from Overview.
+	 */
+	private static function child( array $child ): void {
+		$count = (int) $child['children_count'];
+		$note  = $count > 0
+			/* translators: %s: number of subpages, such as 3 or 1,000+. */
+			? sprintf( _n( '%s subpage', '%s subpages', $count, 'hierarchy-guard' ), Subtree::format_count( $count, (bool) $child['children_capped'] ) )
+			: '';
+		$state = 'publish' !== $child['status'] ? (string) $child['status_label'] : '';
+		printf(
+			'<li>%1$s%2$s%3$s</li>',
+			self::link( $child ), // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped by link().
+			'' !== $state ? '<span aria-hidden="true"> — </span>' . esc_html( $state ) : '',
+			'' !== $note ? '<span aria-hidden="true"> · </span>' . esc_html( $note ) : ''
+		);
 	}
 
 	/**
@@ -147,38 +179,6 @@ final class Meta_Box {
 		$all    = Subtree::format_count( (int) $data['descendants']['count'], (bool) $data['descendants']['capped'] );
 		/* translators: 1: number of direct subpages, 2: number of subpages at every level. */
 		return sprintf( __( '%1$s direct · %2$s in total', 'hierarchy-guard' ), $direct, $all );
-	}
-
-	/**
-	 * What trashing the page would do to its subpages under its policy.
-	 *
-	 * @param array<string,mixed> $data Overview.
-	 * @return string
-	 */
-	public static function trash_sentence( array $data ): string {
-		$children        = (int) $data['children_total'];
-		$children_capped = (bool) ( $data['children_capped'] ?? false );
-		if ( 0 === $children ) {
-			return '';
-		}
-		$all        = (int) $data['descendants']['count'];
-		$all_capped = (bool) ( $data['descendants']['capped'] ?? false );
-
-		switch ( $data['trash_policy'] ) {
-			case Settings::POLICY_TRASH_CHILDREN:
-				/* translators: %s: number of subpages at every level. */
-				return sprintf( _n( 'Trashing this page moves its %s subpage to the Trash too.', 'Trashing this page moves its %s subpages to the Trash too.', $all, 'hierarchy-guard' ), Subtree::format_count( $all, $all_capped ) );
-			case Settings::POLICY_KEEP:
-				/* translators: %s: number of direct subpages. */
-				return sprintf( _n( 'Trashing this page leaves its %s subpage where it is.', 'Trashing this page leaves its %s subpages where they are.', $children, 'hierarchy-guard' ), Subtree::format_count( $children, $children_capped ) );
-		}
-
-		if ( null !== $data['trash_to'] ) {
-			/* translators: 1: number of direct subpages, 2: title of the page they would move under. */
-			return sprintf( _n( 'Trashing this page moves its %1$s subpage under “%2$s”.', 'Trashing this page moves its %1$s subpages under “%2$s”.', $children, 'hierarchy-guard' ), Subtree::format_count( $children, $children_capped ), $data['trash_to']['title'] );
-		}
-		/* translators: %s: number of direct subpages. */
-		return sprintf( _n( 'Trashing this page makes its %s subpage a top-level page.', 'Trashing this page makes its %s subpages top-level pages.', $children, 'hierarchy-guard' ), Subtree::format_count( $children, $children_capped ) );
 	}
 
 	/**

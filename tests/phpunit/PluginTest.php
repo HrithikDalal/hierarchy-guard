@@ -323,8 +323,6 @@ final class PluginTest extends WP_UnitTestCase {
 				"List_Table::parent_cell 'trash'"          => 2,
 				"List_Table::screen_counts 'trash'"        => 1,
 				"List_Table::trail 'trash'"                => 1,
-				// The box reading the editor model's trash_policy field.
-				"Meta_Box::trash_sentence 'trash_policy'"  => 1,
 				// A move's result, an array key.
 				"Mover::move 'moved'"                      => 2,
 				// Core's trashed message.
@@ -337,9 +335,8 @@ final class PluginTest extends WP_UnitTestCase {
 				"Operations::step_reparent 'trash'"        => 1,
 				"Operations::step_restore 'trash'"         => 1,
 				"Operations::step_trash_children 'trash'"  => 2,
-				// The editor model's redirects and trash_policy fields; the box reads the second.
+				// The editor model's redirects field.
 				"Overview::describe 'redirects'"           => 1,
-				"Overview::describe 'trash_policy'"        => 1,
 				"Overview::lock_holder 'trash'"            => 1,
 				"Overview::ref 'trash'"                    => 1,
 				// Core's author-other row class.

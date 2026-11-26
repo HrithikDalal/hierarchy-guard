@@ -757,67 +757,6 @@ export function shownImportNotes( data, provider ) {
 }
 
 /**
- * What trashing a page would do to its subpages, for the editor panel.
- *
- * @param {Object} data Hierarchy from the REST route.
- * @return {string} Sentence, or an empty string without subpages.
- */
-export function trashNote( data ) {
-	const children = data.children_total;
-	const all = data.descendants.count;
-	if ( ! children ) {
-		return '';
-	}
-	if ( 'trash_children' === data.trash_policy ) {
-		return sprintf(
-			/* translators: %s: number of subpages at every level. */
-			_n(
-				'Trashing this page moves its %s subpage to the trash too.',
-				'Trashing this page moves its %s subpages to the trash too.',
-				all,
-				'hierarchy-guard'
-			),
-			formatCount( all, data.descendants.capped )
-		);
-	}
-	if ( 'keep' === data.trash_policy ) {
-		return sprintf(
-			/* translators: %s: number of direct subpages. */
-			_n(
-				'Trashing this page leaves its %s subpage where it is.',
-				'Trashing this page leaves its %s subpages where they are.',
-				children,
-				'hierarchy-guard'
-			),
-			formatCount( children, data.children_capped )
-		);
-	}
-	if ( data.trash_to ) {
-		return sprintf(
-			/* translators: 1: number of direct subpages, 2: title of the page they would move under. */
-			_n(
-				'Trashing this page moves its %1$s subpage under “%2$s”.',
-				'Trashing this page moves its %1$s subpages under “%2$s”.',
-				children,
-				'hierarchy-guard'
-			),
-			formatCount( children, data.children_capped ),
-			data.trash_to.title
-		);
-	}
-	return sprintf(
-		/* translators: %s: number of direct subpages. */
-		_n(
-			'Trashing this page makes its %s subpage a top-level page.',
-			'Trashing this page makes its %s subpages top-level pages.',
-			children,
-			'hierarchy-guard'
-		),
-		formatCount( children, data.children_capped )
-	);
-}
-
-/**
  * Why an old URL has no new one, by the reason the pairs route gives:
  * Pairs::REASONS. A reason this has no words for falls back to the plainest
  * sentence, with a warning in development.
