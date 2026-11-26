@@ -220,6 +220,25 @@ final class OperationsReparentTest extends WP_UnitTestCase {
 		$this->assertSame( 0, $job['counts']['kept'] );
 	}
 
+	public function test_a_selected_subpage_someone_else_is_editing_moves_up_with_the_others(): void {
+		update_post_meta( $this->ids['team'], '_edit_lock', time() . ':' . self::factory()->user->create( [ 'role' => 'editor' ] ) );
+		$this->start_core_bulk( 'trash', [ $this->ids['about'], $this->ids['team'] ] );
+
+		$job = $this->operations->run( $this->job() );
+
+		$this->assertSame( $this->ids['company'], (int) get_post( $this->ids['team'] )->post_parent, 'Core passes over a page someone is editing, so it is not left under the trashed page.' );
+		$this->assertSame( 2, $job['counts']['moved'] );
+	}
+
+	public function test_a_selected_subpage_after_an_id_core_stops_at_moves_up_with_the_others(): void {
+		$this->start_core_bulk( 'trash', [ $this->ids['about'], -$this->ids['team'], $this->ids['team'] ] );
+
+		$job = $this->operations->run( $this->job() );
+
+		$this->assertSame( $this->ids['company'], (int) get_post( $this->ids['team'] )->post_parent, 'Core stops at the negative ID and never reaches it.' );
+		$this->assertSame( 2, $job['counts']['moved'] );
+	}
+
 	public function test_reports_the_moved_children(): void {
 		$seen = [];
 		add_action(

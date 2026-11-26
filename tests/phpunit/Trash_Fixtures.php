@@ -124,13 +124,18 @@ trait Trash_Fixtures {
 	}
 
 	/**
-	 * Makes the request look like core's bulk action on the Pages list.
+	 * Makes the request look like core's bulk action on the Pages list, made
+	 * by a user who may trash and restore the pages: an administrator, unless
+	 * the test logged a user in.
 	 *
 	 * @param string $action  trash or untrash.
 	 * @param int[]  $ids     Selected IDs.
 	 * @param bool   $as_list Pass them the way Undo does, as a comma-separated ids parameter.
 	 */
 	protected function start_core_bulk( string $action, array $ids, bool $as_list = false ): void {
+		if ( 0 === get_current_user_id() ) {
+			wp_set_current_user( self::factory()->user->create( [ 'role' => 'administrator' ] ) );
+		}
 		$GLOBALS['pagenow'] = 'edit.php';
 		$_REQUEST['action'] = $action;
 		if ( $as_list ) {
