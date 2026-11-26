@@ -224,10 +224,12 @@ final class Records {
 	 */
 	public function statuses( array $rows ): array {
 		Batch_Resolver::prime_with_ancestors( array_values( array_filter( array_column( $rows, 'holder' ) ) ) );
+		// One resolver for the page of rows, so its lookups are shared.
+		$resolver = new Resolver( $this->ledger );
 
 		$out = [];
 		foreach ( $rows as $row ) {
-			$out[ $row['id'] ] = self::status_of( $row );
+			$out[ $row['id'] ] = self::status_of( $row, $resolver );
 		}
 		return $out;
 	}
@@ -236,15 +238,16 @@ final class Records {
 	 * One row's status: the first check of statuses() that applies, what the
 	 * page's state says, then what the server refuses.
 	 *
-	 * @param array{id:string,holder:int,post_type:string,path:string,old:string,target:array{url:string,code:int}|null} $row Row.
+	 * @param array{id:string,holder:int,post_type:string,path:string,old:string,target:array{url:string,code:int}|null} $row      Row.
+	 * @param Resolver                                                                                                   $resolver Resolver, shared by the page of rows.
 	 * @return string One of the STATUS_ constants.
 	 */
-	private static function status_of( array $row ): string {
+	private static function status_of( array $row, Resolver $resolver ): string {
 		$holder = $row['holder'] > 0 ? get_post( $row['holder'] ) : null;
 		$url    = null !== $row['target'] ? $row['target']['url'] : '';
 		return self::page_reason( $row, $holder, $url )
 			// A top-level root-list entry serves only the URLs one segment under it.
-			?? Server::refusal( $row['post_type'], $row['path'], $url, self::is_top_level( $row ) ? 1 : 0 )
+			?? Server::refusal( $row['post_type'], $row['path'], $url, self::is_top_level( $row ) ? 1 : 0, $resolver )
 			?? self::STATUS_ACTIVE;
 	}
 
@@ -389,7 +392,7 @@ final class Records {
 	 * @return true|WP_Error
 	 */
 	private function set_url( array $record, string $url, int $code ) {
-		$refusal = Server::url_refusal( $record['post_type'], $record['path'], $url );
+		$refusal = Server::url_refusal( $record['post_type'], $record['path'], $url, new Resolver( $this->ledger ) );
 		if ( Server::REFUSAL_LOOP === $refusal ) {
 			return self::refused( self::ERROR_OWN_URL, __( 'That URL is the old URL itself.', 'hierarchy-guard' ) );
 		}

@@ -176,7 +176,7 @@ final class Server {
 		 */
 		$url = (string) apply_filters( 'hierarchy_guard_redirect_url', $this->append_query_string( $url ), $post, $request['path'] );
 		$url = null !== $post ? wp_validate_redirect( $url, '' ) : Overrides::sendable( $url );
-		if ( '' === $url || null !== self::url_refusal( $found['type'], $found['path'], null !== $post ? '' : $url ) || $this->requested( $url, null !== $post ) ) {
+		if ( '' === $url || null !== self::url_refusal( $found['type'], $found['path'], null !== $post ? '' : $url, $this->resolver ) || $this->requested( $url, null !== $post ) ) {
 			return null;
 		}
 		return [
@@ -282,17 +282,18 @@ final class Server {
 	 * refuses before it looks; a URL target that would loop or chain
 	 * (url_refusal()); built-in redirects off; plain permalinks.
 	 *
-	 * @param string $type  Post type name.
-	 * @param string $path  Normalized old path, without the type's rewrite prefix.
-	 * @param string $url   The record's URL target, or '' for a page target.
-	 * @param int    $under Segments every URL it serves has past the path: 1 for a top-level root-list entry.
+	 * @param string        $type     Post type name.
+	 * @param string        $path     Normalized old path, without the type's rewrite prefix.
+	 * @param string        $url      The record's URL target, or '' for a page target.
+	 * @param int           $under    Segments every URL it serves has past the path: 1 for a top-level root-list entry.
+	 * @param Resolver|null $resolver The resolver that answers the chained check, or null for a new one.
 	 * @return string|null One of the REFUSAL_ constants, or null when it would be sent.
 	 */
-	public static function refusal( string $type, string $path, string $url, int $under = 0 ): ?string {
+	public static function refusal( string $type, string $path, string $url, int $under = 0, ?Resolver $resolver = null ): ?string {
 		if ( substr_count( $path, '/' ) + 1 + $under > self::room( $type ) ) {
 			return self::REFUSAL_TOO_DEEP;
 		}
-		return self::url_refusal( $type, $path, $url ) ?? self::switch_refusal();
+		return self::url_refusal( $type, $path, $url, $resolver ) ?? self::switch_refusal();
 	}
 
 	/**
@@ -301,19 +302,20 @@ final class Server {
 	 * redirects (redirected()), which it never sends. A URL on another host
 	 * or port is never refused here.
 	 *
-	 * @param string $type Post type name.
-	 * @param string $path Normalized old path, without the type's rewrite prefix.
-	 * @param string $url  The URL target, or '' for a page target.
+	 * @param string        $type     Post type name.
+	 * @param string        $path     Normalized old path, without the type's rewrite prefix.
+	 * @param string        $url      The URL target, or '' for a page target.
+	 * @param Resolver|null $resolver The resolver that answers the chained check, or null for a new one.
 	 * @return string|null REFUSAL_LOOP, REFUSAL_CHAINED, or null.
 	 */
-	public static function url_refusal( string $type, string $path, string $url ): ?string {
+	public static function url_refusal( string $type, string $path, string $url, ?Resolver $resolver = null ): ?string {
 		if ( '' === $url || ! self::is_here( $url ) ) {
 			return null;
 		}
 		if ( self::same_path( $url, self::old_url( $type, $path ) ) ) {
 			return self::REFUSAL_LOOP;
 		}
-		return self::redirected( new Resolver( new Ledger() ), $url ) ? self::REFUSAL_CHAINED : null;
+		return self::redirected( $resolver ?? new Resolver( new Ledger() ), $url ) ? self::REFUSAL_CHAINED : null;
 	}
 
 	/**
