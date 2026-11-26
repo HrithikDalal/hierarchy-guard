@@ -334,7 +334,8 @@ final class PluginTest extends WP_UnitTestCase {
 				"Operations::restore_trashed 'trash'"      => 2,
 				"Operations::step_reparent 'trash'"        => 1,
 				"Operations::step_restore 'trash'"         => 1,
-				"Operations::step_trash_children 'trash'"  => 2,
+				"Operations::step_trash_children 'trash'"  => 1,
+				"Operations::trash_child 'trash'"          => 1,
 				// The editor model's redirects field.
 				"Overview::describe 'redirects'"           => 1,
 				"Overview::lock_holder 'trash'"            => 1,

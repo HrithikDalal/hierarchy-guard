@@ -134,21 +134,12 @@ final class Processor {
 	 * the watchdog, which drops a row that does not decode.
 	 */
 	public function handle(): void {
-		$max     = null === $this->limit ? self::max_execution_time() : (int) ( $this->limit )();
-		$limit   = self::time_limit( $max );
-		$shared  = $max > 0;
-		$start   = self::box_start( $max, $this->now() );
-		$stepped = false;
-		if ( $shared && (int) floor( $limit - ( $this->now() - $start ) ) < 1 ) {
-			if ( [] === $this->queue->roots( 1 ) ) {
-				// No job waits: end as a run that found no root does.
-				$this->queue->unschedule();
-				return;
-			}
-			// The request's box is spent before the run starts. Its successor is due a few seconds
-			// ahead, so a runner that claims due actions again in this request doesn't spin on it.
-			$this->queue->forget_queued();
-			$this->queue->schedule( self::SPENT_DELAY );
+		$max    = null === $this->limit ? self::max_execution_time() : (int) ( $this->limit )();
+		$limit  = self::time_limit( $max );
+		$strict = $max > 0;
+		$start  = self::box_start( $max, $this->now() );
+		if ( $strict && $this->left( $limit, $start ) < 1 ) {
+			$this->spent();
 			return;
 		}
 		$carried = $this->queue->passed_over();
@@ -162,40 +153,91 @@ final class Processor {
 			foreach ( $roots as $root_id ) {
 				// Whole seconds left. In a box of its own the first root always gets a step, as run()
 				// always takes one; once a shared box is spent, no run of the request starts a step.
-				$left = (int) floor( $limit - ( $this->now() - $start ) );
-				if ( $this->out_of_time( $start, 0 ) || ( ( $stepped || $shared ) && $left < 1 ) ) {
-					$this->queue->mark_stepping( 0, $carried );
-					$this->queue->forget_queued();
-					$this->queue->schedule();
+				$left = $this->left( $limit, $start );
+				if ( $this->out_of_time( $start, 0 ) || ( $strict && $left < 1 ) ) {
+					$this->time_stop( $carried );
 					return;
 				}
-				$stepped  = true;
+				$strict   = true;
 				$passed[] = $root_id;
 				$this->queue->mark_stepping( $root_id, $carried );
-				try {
-					$state = $this->run( $root_id, max( 1, $left ) )['state'];
-					if ( in_array( $state, [ 'busy', 'idle' ], true ) ) {
-						$skip[] = $root_id;
-					}
-					if ( 'busy' === $state ) {
-						$busy[] = $root_id;
-					}
-				} catch ( Throwable $e ) {
-					$skip[] = $root_id;
-					wp_trigger_error(
-						__METHOD__,
-						sprintf(
-							/* translators: 1: post ID, 2: the error's message. */
-							__( 'The background job for post %1$d failed: %2$s', 'hierarchy-guard' ),
-							$root_id,
-							$e->getMessage()
-						)
-					);
-				}
+				$this->step_root( $root_id, max( 1, $left ), $skip, $busy );
 			}
 		} while ( [] !== $roots );
 
 		$this->wind_up( $skip, $busy );
+	}
+
+	/**
+	 * Whole seconds left in the run's time box.
+	 *
+	 * @param int   $limit Seconds the box holds.
+	 * @param float $start When the box started.
+	 * @return int
+	 */
+	private function left( int $limit, float $start ): int {
+		return (int) floor( $limit - ( $this->now() - $start ) );
+	}
+
+	/**
+	 * Ends a run whose request's box was spent before it started. With no
+	 * job waiting it ends as a run that found no root does; else its
+	 * successor is due a few seconds ahead, so a runner that claims due
+	 * actions again in this request doesn't spin on it.
+	 */
+	private function spent(): void {
+		if ( [] === $this->queue->roots( 1 ) ) {
+			$this->queue->unschedule();
+			return;
+		}
+		$this->queue->forget_queued();
+		$this->queue->schedule( self::SPENT_DELAY );
+	}
+
+	/**
+	 * Ends a run whose time is up: the note keeps passing its carried roots
+	 * over, and its successor is scheduled again, in case a run beside it
+	 * cleared it.
+	 *
+	 * @param int[] $carried Roots runs before this one passed over.
+	 */
+	private function time_stop( array $carried ): void {
+		$this->queue->mark_stepping( 0, $carried );
+		$this->queue->forget_queued();
+		$this->queue->schedule();
+	}
+
+	/**
+	 * Runs one root's job and notes the root as passed over when the run
+	 * could not step it: another process holds it, it has nothing to step,
+	 * or its step failed, which is reported under WP_DEBUG.
+	 *
+	 * @param int   $root_id Root page.
+	 * @param int   $left    Seconds left.
+	 * @param int[] $skip    Roots passed over, added to.
+	 * @param int[] $busy    Those another process holds, added to.
+	 */
+	private function step_root( int $root_id, int $left, array &$skip, array &$busy ): void {
+		try {
+			$state = $this->run( $root_id, $left )['state'];
+		} catch ( Throwable $e ) {
+			$state = 'failed';
+			wp_trigger_error(
+				__METHOD__,
+				sprintf(
+					/* translators: 1: post ID, 2: the error's message. */
+					__( 'The background job for post %1$d failed: %2$s', 'hierarchy-guard' ),
+					$root_id,
+					$e->getMessage()
+				)
+			);
+		}
+		if ( in_array( $state, [ 'busy', 'idle', 'failed' ], true ) ) {
+			$skip[] = $root_id;
+		}
+		if ( 'busy' === $state ) {
+			$busy[] = $root_id;
+		}
 	}
 
 	/**
