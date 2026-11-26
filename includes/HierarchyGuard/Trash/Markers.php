@@ -227,6 +227,19 @@ final class Markers {
 	}
 
 	/**
+	 * How many marker rows hold a key: one count on the meta_key index.
+	 *
+	 * @param string $key Marker key.
+	 * @return int
+	 */
+	public static function tally( string $key ): int {
+		global $wpdb;
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- A count on the meta_key index; the rows change with every step.
+		return (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->postmeta} WHERE meta_key = %s", $key ) );
+	}
+
+	/**
 	 * How many marker rows point at a root, stopping at a cap.
 	 *
 	 * @param int $root_id Root page.

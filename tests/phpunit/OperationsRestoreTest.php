@@ -399,6 +399,7 @@ final class OperationsRestoreTest extends WP_UnitTestCase {
 		$this->assertSame( [ [ [ $this->ids['team'], $history ], $this->ids['company'], $this->ids['about'] ] ], $seen, 'Listeners hear of both.' );
 		$this->assertSame( [], Markers::rows( Markers::moved_key( $this->ids['about'] ), 10 ) );
 		$this->assertNull( $this->ledger->find( 'page', 'company/about/team' ), 'No URL is recorded for a page that is back at it.' );
+		$this->assertSame( $history, $this->ledger->find( 'page', 'company/history' ), 'The interim URL the step that died never recorded keeps working.' );
 	}
 
 	public function test_a_subpage_an_editor_put_back_under_its_parent_with_another_slug_is_left_as_it_is(): void {

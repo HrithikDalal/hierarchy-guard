@@ -111,6 +111,50 @@ final class Subtree {
 	}
 
 	/**
+	 * The direct children a trash of the subtree walks, lowest ID first,
+	 * after a cursor: the live ones, and those in the Trash that carry the
+	 * trash's marker, under which a step that died may have left live
+	 * subpages.
+	 *
+	 * @param int    $parent_id Parent post ID.
+	 * @param string $post_type Post type name.
+	 * @param int    $limit     Maximum IDs to return.
+	 * @param int    $after_id  Only IDs above this one.
+	 * @param string $marker    The trash's marker key.
+	 * @return array{live:int[],marked:int[]}
+	 */
+	public static function children_to_trash( int $parent_id, string $post_type, int $limit, int $after_id, string $marker ): array {
+		global $wpdb;
+
+		$live = self::live_sql();
+		$kids = [
+			'live'   => [],
+			'marked' => [],
+		];
+		if ( $limit < 1 ) {
+			return $kids;
+		}
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Cursor over the post_parent index; every batch writes, so a cache would serve stale pages.
+		$rows = $wpdb->get_results(
+			$wpdb->prepare(
+				// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $live is self::live_sql(), built from constants.
+				"SELECT ID, post_status FROM {$wpdb->posts} WHERE post_parent = %d AND post_type = %s AND ID > %d AND ( {$live} OR ( post_status = 'trash' AND EXISTS ( SELECT 1 FROM {$wpdb->postmeta} WHERE post_id = {$wpdb->posts}.ID AND meta_key = %s ) ) ) ORDER BY ID ASC LIMIT %d",
+				$parent_id,
+				$post_type,
+				$after_id,
+				$marker,
+				$limit
+			),
+			ARRAY_A
+		);
+		foreach ( (array) $rows as $row ) {
+			$kids[ self::is_live( (string) $row['post_status'] ) ? 'live' : 'marked' ][] = (int) $row['ID'];
+		}
+		return $kids;
+	}
+
+	/**
 	 * Direct children in any status, lowest ID first, as core's own
 	 * re-parent on a delete finds them: one read of the post_parent index
 	 * that stops at the limit, never sorting every child, and no query
