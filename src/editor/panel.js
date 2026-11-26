@@ -18,12 +18,12 @@ import { afterSave, loadSequence } from '../common/change-notice';
 import config from '../common/config';
 import {
 	countsLine,
-	saveWarning,
 	subpagesLabel,
 	trashNote,
 	viewAllLabel,
 } from '../common/copy';
 import { loadingText, speakLoading, waiting } from '../common/loading';
+import { warningOf } from './warning';
 import RedirectsModal from '../common/redirects-modal';
 
 const PANEL = 'hierarchy-guard/hierarchy-guard';
@@ -392,20 +392,14 @@ function useSaveNotice( {
  * @return {Element|null} Warning.
  */
 function SaveWarning( { data, urlEdited } ) {
-	if ( ! data || ! data.urls_change || ! urlEdited ) {
-		return null;
-	}
-	if ( ! data.descendants.count ) {
+	const text = warningOf( data, urlEdited );
+	if ( ! text ) {
 		return null;
 	}
 	return (
 		<PluginPostStatusInfo className="hierarchy-guard-save-warning">
 			<Notice status="warning" isDismissible={ false }>
-				{ saveWarning(
-					data.descendants.count,
-					data.descendants.capped,
-					data.redirects.served
-				) }
+				{ text }
 			</Notice>
 		</PluginPostStatusInfo>
 	);
