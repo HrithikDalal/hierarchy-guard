@@ -415,6 +415,22 @@ describe( 'a row title', () => {
 		);
 	} );
 
+	it( 'says a row past the cap moves its subpages up instead, before the preview arrives', () => {
+		expect(
+			dialogSentence( {
+				preview: null,
+				policy: 'trash_children',
+				selected: 1,
+				withChildren: 1,
+				title: 'Team',
+				children: 1000,
+				capped: true,
+			} )
+		).toBe(
+			'“Team” has 1,000+ subpages. That’s more than 1,000, so they’ll move up one level instead of going to the Trash.'
+		);
+	} );
+
 	it( 'names a page titled 0 “(no title)” before and after the preview arrives, as core’s list does', () => {
 		const doc = {
 			querySelector: ( selector ) =>

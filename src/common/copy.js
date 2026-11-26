@@ -181,16 +181,55 @@ function genericTail( policy, urlsChange ) {
 }
 
 /**
- * The sentence shown while the dialog checks the subpages, from the row alone.
+ * That trashing the subpages too would trash more than the cap, so they
+ * move up instead.
+ *
+ * @param {number} cap Count cap.
+ * @return {string} Sentence.
+ */
+function fallbackSentence( cap ) {
+	return sprintf(
+		/* translators: %s: the most subpages trashed together with a page, such as 1,000; "they" are the page's subpages. */
+		__(
+			'That’s more than %s, so they’ll move up one level instead of going to the Trash.',
+			'hierarchy-guard'
+		),
+		formatCount( cap )
+	);
+}
+
+/**
+ * Whether a row already shows that trashing its subpages too falls back:
+ * its direct subpages alone pass the cap.
+ *
+ * @param {string}  policy Policy.
+ * @param {boolean} capped Whether the row has more direct subpages than the cap.
+ * @return {boolean} Whether they move up instead.
+ */
+const fallsBack = ( policy, capped ) =>
+	contract.POLICY_TRASH_CHILDREN === policy && capped;
+
+/**
+ * The sentence shown while the dialog checks the subpages, from the row
+ * alone. A row past the cap already shows that trashing its subpages too
+ * moves them up instead.
  *
  * @param {string}  title      Page title.
  * @param {number}  children   Direct subpages, from the Hierarchy column, at most the cap.
  * @param {boolean} capped     Whether more than the cap exist.
  * @param {string}  policy     Policy.
+ * @param {number}  cap        Count cap.
  * @param {boolean} urlsChange Whether a page's URL changes when it moves: config.urlsChange.
  * @return {string} Sentence.
  */
-export function initialSentence( title, children, capped, policy, urlsChange ) {
+export function initialSentence(
+	title,
+	children,
+	capped,
+	policy,
+	cap,
+	urlsChange
+) {
 	return (
 		sprintf(
 			/* translators: 1: page title, 2: number of subpages. */
@@ -204,7 +243,9 @@ export function initialSentence( title, children, capped, policy, urlsChange ) {
 			formatCount( children, capped )
 		) +
 		' ' +
-		genericTail( policy, urlsChange )
+		( fallsBack( policy, capped )
+			? fallbackSentence( cap )
+			: genericTail( policy, urlsChange ) )
 	);
 }
 
@@ -273,16 +314,7 @@ function trashedTail( page, cap ) {
 	const all = page.descendants.count;
 	// Each sentence is passed as an argument, so the minifier keeps its translator comment beside it.
 	if ( true === page.fallback ) {
-		return [
-			sprintf(
-				/* translators: %s: the most subpages trashed together with a page, such as 1,000; "they" are the page's subpages. */
-				__(
-					'That’s more than %s, so they’ll move up one level instead of going to the Trash.',
-					'hierarchy-guard'
-				),
-				formatCount( cap )
-			),
-		];
+		return [ fallbackSentence( cap ) ];
 	}
 	return [
 		/* translators: "It" or "They" are the subpages of the page being trashed. */
@@ -571,12 +603,15 @@ export function deniedSentence( policy ) {
 }
 
 /**
- * What continuing does when the subpages couldn't be checked.
+ * What continuing does when the subpages couldn't be checked; for a row
+ * past the cap under Trash subpages too, that they move up instead.
  *
- * @param {string} policy Policy that will apply.
+ * @param {string}  policy Policy that will apply.
+ * @param {boolean} capped Whether the row has more direct subpages than the cap; false for several pages.
+ * @param {number}  cap    Count cap.
  * @return {string} Sentence.
  */
-export function previewError( policy ) {
+export function previewError( policy, capped, cap ) {
 	const outcomes = {
 		/* translators: "they" are the subpages of the page being trashed. */
 		[ contract.POLICY_REPARENT ]: __(
@@ -597,7 +632,9 @@ export function previewError( policy ) {
 	return (
 		__( 'The subpages couldn’t be checked.', 'hierarchy-guard' ) +
 		' ' +
-		byPolicy( outcomes, policy )
+		( fallsBack( policy, capped )
+			? fallbackSentence( cap )
+			: byPolicy( outcomes, policy ) )
 	);
 }
 

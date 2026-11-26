@@ -142,13 +142,14 @@ function Options( { policy, single, busy, onChoose } ) {
  * @param {Object|null} props.preview The trash preview, or null.
  * @param {boolean}     props.failed  Whether the preview failed.
  * @param {string}      props.policy  The policy stated.
+ * @param {boolean}     props.capped  Whether the row has more direct subpages than the cap.
  * @return {Element|null} Status.
  */
-function Status( { preview, failed, policy } ) {
+function Status( { preview, failed, policy, capped } ) {
 	if ( failed ) {
 		return (
 			<Notice status="warning" isDismissible={ false }>
-				{ previewError( policy ) }
+				{ previewError( policy, capped, config.cap ) }
 			</Notice>
 		);
 	}
@@ -279,7 +280,12 @@ export default function TrashDialog( {
 				{ sentence && <p>{ sentence }</p> }
 				{ denied && <p>{ deniedSentence( policy ) }</p> }
 			</div>
-			<Status preview={ preview } failed={ failed } policy={ policy } />
+			<Status
+				preview={ preview }
+				failed={ failed }
+				policy={ policy }
+				capped={ capped }
+			/>
 			{ preview && (
 				<Options
 					policy={ policy }

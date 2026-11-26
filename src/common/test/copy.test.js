@@ -131,7 +131,9 @@ describe( 'the trash dialog', () => {
 	} );
 
 	it( 'says something useful before the subpages are checked', () => {
-		expect( initialSentence( 'Team', 2, false, 'reparent', true ) ).toBe(
+		expect(
+			initialSentence( 'Team', 2, false, 'reparent', 1000, true )
+		).toBe(
 			'“Team” has 2 subpages. The subpages move up one level and get new URLs.'
 		);
 	} );
@@ -188,9 +190,14 @@ describe( 'the trash dialog', () => {
 
 	it( 'shows a capped direct count with a plus', () => {
 		expect(
-			initialSentence( 'Team', 1000, true, 'reparent', true ).startsWith(
-				'“Team” has 1,000+ subpages.'
-			)
+			initialSentence(
+				'Team',
+				1000,
+				true,
+				'reparent',
+				1000,
+				true
+			).startsWith( '“Team” has 1,000+ subpages.' )
 		).toBe( true );
 		expect(
 			trashSentence(
@@ -273,8 +280,8 @@ describe( 'the trash dialog', () => {
 				optionLabel( policy, null ),
 				optionDescription( policy, team, 1000 ),
 				optionDescription( policy, null, 1000 ),
-				initialSentence( 'Team', 2, false, policy, true ),
-				initialSentence( 'Team', 2, false, policy, false ),
+				initialSentence( 'Team', 2, false, policy, 1000, true ),
+				initialSentence( 'Team', 2, false, policy, 1000, false ),
 				trashSentence( team, policy, 1000, true ),
 				trashSentence( team, policy, 1000, false ),
 				bulkSentence(
@@ -284,7 +291,7 @@ describe( 'the trash dialog', () => {
 					1000,
 					true
 				),
-				previewError( policy ),
+				previewError( policy, false, 1000 ),
 			];
 			expect( {
 				policy,
@@ -299,10 +306,10 @@ describe( 'the trash dialog', () => {
 		expect( () => optionDescription( 'delete', team, 1000 ) ).toThrow();
 		expect( () => optionDescription( 'delete', null, 1000 ) ).toThrow();
 		expect( () =>
-			initialSentence( 'Team', 2, false, 'delete', true )
+			initialSentence( 'Team', 2, false, 'delete', 1000, true )
 		).toThrow();
 		expect( () => trashSentence( team, 'delete', 1000, true ) ).toThrow();
-		expect( () => previewError( 'delete' ) ).toThrow();
+		expect( () => previewError( 'delete', false, 1000 ) ).toThrow();
 	} );
 
 	it( 'says what restoring brings back in the words the server prints', () => {
@@ -315,7 +322,14 @@ describe( 'the trash dialog', () => {
 				},
 			};
 			expect(
-				initialSentence( 'Team', 2, false, 'trash_children', true )
+				initialSentence(
+					'Team',
+					2,
+					false,
+					'trash_children',
+					1000,
+					true
+				)
 			).toBe(
 				'“Team” has 2 subpages. The subpages go to the Trash too. Printed restore words.'
 			);
@@ -402,14 +416,14 @@ describe( 'the trash dialog', () => {
 	} );
 
 	it( 'names no URL under plain permalinks, where none changes', () => {
-		expect( initialSentence( 'Team', 2, false, 'reparent', false ) ).toBe(
-			'“Team” has 2 subpages. The subpages move up one level.'
-		);
-		expect( initialSentence( 'Team', 2, false, 'keep', false ) ).toBe(
+		expect(
+			initialSentence( 'Team', 2, false, 'reparent', 1000, false )
+		).toBe( '“Team” has 2 subpages. The subpages move up one level.' );
+		expect( initialSentence( 'Team', 2, false, 'keep', 1000, false ) ).toBe(
 			'“Team” has 2 subpages. The subpages stay where they are.'
 		);
 		expect(
-			initialSentence( 'Team', 2, false, 'trash_children', false )
+			initialSentence( 'Team', 2, false, 'trash_children', 1000, false )
 		).toBe(
 			'“Team” has 2 subpages. The subpages go to the Trash too. Restoring their parent restores them with their original status.'
 		);
@@ -472,6 +486,26 @@ describe( 'the trash dialog', () => {
 		).toBe( 'Their URLs change.' );
 	} );
 
+	it( 'says a row past the cap moves its subpages up instead, before the preview and after it fails', () => {
+		expect(
+			initialSentence( 'Team', 1000, true, 'trash_children', 1000, true )
+		).toBe(
+			'“Team” has 1,000+ subpages. That’s more than 1,000, so they’ll move up one level instead of going to the Trash.'
+		);
+		expect( previewError( 'trash_children', true, 1000 ) ).toBe(
+			'The subpages couldn’t be checked. That’s more than 1,000, so they’ll move up one level instead of going to the Trash.'
+		);
+		expect(
+			previewError( 'trash_children', false, 1000 ),
+			'A row within the cap can’t tell.'
+		).toBe(
+			'The subpages couldn’t be checked. If you continue, they’ll go to the Trash too.'
+		);
+		expect( previewError( 'keep', true, 1000 ) ).toBe(
+			'The subpages couldn’t be checked. If you continue, they’ll stay where they are.'
+		);
+	} );
+
 	it( 'names the right that is missing, and what an error leads to', () => {
 		expect( deniedSentence( 'reparent' ) ).toBe(
 			'You can’t edit some of the subpages. They’ll stay where they are.'
@@ -479,7 +513,7 @@ describe( 'the trash dialog', () => {
 		expect( deniedSentence( 'trash_children' ) ).toBe(
 			'You can’t move some of the subpages to the Trash. They’ll stay where they are.'
 		);
-		expect( previewError( 'keep' ) ).toBe(
+		expect( previewError( 'keep', false, 1000 ) ).toBe(
 			'The subpages couldn’t be checked. If you continue, they’ll stay where they are.'
 		);
 	} );
