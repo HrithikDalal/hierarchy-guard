@@ -17,6 +17,7 @@ use HierarchyGuard\Redirects\Providers;
 use HierarchyGuard\Redirects\Server;
 use HierarchyGuard\Settings;
 use HierarchyGuard\Subtree;
+use HierarchyGuard\Trash\Trash_Handler;
 use WP_Screen;
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -277,7 +278,8 @@ final class Assets {
 			Contract::CONFIG_URLS_CHANGE => Paths::pretty(),
 			Contract::CONFIG_PROVIDER    => Providers::described( $provider ),
 			Contract::CONFIG_SETUP_URL   => Notices::setup_url( $provider ),
-			Contract::CONFIG_POLICY_URL  => current_user_can( 'manage_options' ) ? Settings_Page::policy_url() : '',
+			// With the Trash off no setting changes what deleting a page does, so none is offered.
+			Contract::CONFIG_POLICY_URL  => current_user_can( 'manage_options' ) && ! Trash_Handler::trash_is_off() ? Settings_Page::policy_url() : '',
 			Contract::CONFIG_POLICY      => Settings::trash_policy(),
 			Contract::CONFIG_POLICY_COPY => Settings::policy_copy(),
 			Contract::CONFIG_POST_TYPES  => Post_Types::supported(),

@@ -119,8 +119,26 @@ final class Overview {
 			Settings::POLICY_TRASH_CHILDREN => sprintf( _n( 'Trashing this page moves its %s subpage to the Trash too.', 'Trashing this page moves its %s subpages to the Trash too.', $all['count'], 'hierarchy-guard' ), Subtree::format_count( $all['count'], $all['capped'] ) ),
 			/* translators: %s: number of direct subpages. */
 			Settings::POLICY_KEEP           => sprintf( _n( 'Trashing this page leaves its %s subpage where it is.', 'Trashing this page leaves its %s subpages where they are.', $children, 'hierarchy-guard' ), $direct ),
-			Settings::POLICY_REPARENT       => self::moved_note( $children, $direct, $to ),
+			Settings::POLICY_REPARENT       => Trash_Handler::trash_is_off() ? self::deleted_note( $children, $direct, $to ) : self::moved_note( $children, $direct, $to ),
 		};
+	}
+
+	/**
+	 * Where deleting the page for good moves its direct subpages, on a site
+	 * with the Trash off: under the page's own parent, or to the top level.
+	 *
+	 * @param int    $children Direct subpages.
+	 * @param string $direct   Their count as shown.
+	 * @param int    $to       The page they move under, or 0.
+	 * @return string
+	 */
+	private static function deleted_note( int $children, string $direct, int $to ): string {
+		if ( $to > 0 ) {
+			/* translators: 1: number of direct subpages, 2: title of the page they would move under. */
+			return sprintf( _n( 'Deleting this page permanently moves its %1$s subpage under “%2$s”.', 'Deleting this page permanently moves its %1$s subpages under “%2$s”.', $children, 'hierarchy-guard' ), $direct, self::ref( $to )['title'] );
+		}
+		/* translators: %s: number of direct subpages. */
+		return sprintf( _n( 'Deleting this page permanently makes its %s subpage a top-level page.', 'Deleting this page permanently makes its %s subpages top-level pages.', $children, 'hierarchy-guard' ), $direct );
 	}
 
 	/**
