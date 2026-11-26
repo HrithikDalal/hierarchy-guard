@@ -17,7 +17,7 @@ import {
 	deniedSentence,
 	dialogTitle,
 	keptUrl,
-	optionDescription,
+	optionNote,
 	optionLabel,
 	previewError,
 } from '../common/copy';
@@ -40,7 +40,7 @@ import {
  * @return {Element} Description.
  */
 function Description( { policy, page } ) {
-	const text = optionDescription( policy, page, config.cap );
+	const text = optionNote( policy, page, config.cap, config.urlsChange );
 	if ( ! page || ! page.example || ! text.includes( '<from />' ) ) {
 		return text;
 	}

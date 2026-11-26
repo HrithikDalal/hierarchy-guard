@@ -4,7 +4,8 @@
  * these empty ones stand in only where nothing was printed.
  */
 const empty = {
-	serving: false,
+	served: false,
+	urlsChange: false,
 	provider: null,
 	settingsUrl: '',
 	policyUrl: '',

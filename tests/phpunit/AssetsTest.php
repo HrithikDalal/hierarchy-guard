@@ -145,11 +145,32 @@ final class AssetsTest extends WP_UnitTestCase {
 		$this->assertFalse( wp_styles()->get_data( 'hierarchy-guard-list-table', 'rtl' ) );
 	}
 
+	public function test_the_scripts_read_whether_the_screen_s_type_is_served_and_whether_urls_change(): void {
+		update_option( Settings::OPTION, [ 'serve_redirects' => true ] );
+		$this->set_permalink_structure( '/%postname%/' );
+		set_current_screen( 'edit-page' );
+
+		$config = ( new Assets( new Providers(), $this->dir ) )->config();
+		$this->assertTrue( $config['served'] );
+		$this->assertTrue( $config['urlsChange'] );
+
+		set_current_screen( 'front' );
+		$this->assertFalse( ( new Assets( new Providers(), $this->dir ) )->config()['served'], 'A screen of no type.' );
+
+		set_current_screen( 'edit-page' );
+		$this->set_permalink_structure( '' );
+		$config = ( new Assets( new Providers(), $this->dir ) )->config();
+		$this->assertFalse( $config['served'] );
+		$this->assertFalse( $config['urlsChange'] );
+		delete_option( Settings::OPTION );
+	}
+
 	public function test_the_settings_every_bundle_reads(): void {
 		$config = ( new Assets( new Providers(), $this->dir ) )->config();
 
 		$this->assertSame( 'hierarchy-guard/v1', $config['namespace'] );
-		$this->assertFalse( $config['serving'] );
+		$this->assertFalse( $config['served'] );
+		$this->assertFalse( $config['urlsChange'], 'This test site has plain permalinks.' );
 		$this->assertNull( $config['provider'] );
 		$this->assertSame( admin_url( 'options-general.php?page=hierarchy-guard#hierarchy-guard-redirects' ), $config['settingsUrl'] );
 		$this->assertSame( admin_url( 'options-general.php?page=hierarchy-guard#hierarchy-guard-trash-policy' ), $config['policyUrl'] );

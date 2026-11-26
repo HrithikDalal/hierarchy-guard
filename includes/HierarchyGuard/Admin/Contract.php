@@ -82,7 +82,7 @@ final class Contract {
 	 */
 	public const DATA_ID          = 'data-id';
 	public const DATA_CHILDREN    = 'data-children';
-	public const DATA_STATUS      = 'data-status';
+	public const DATA_URLS_CHANGE = 'data-urls-change';
 	public const DATA_LEVEL       = 'data-level';
 	public const DATA_PARENT      = 'data-parent';
 	public const DATA_PAGE        = 'data-page';
@@ -93,7 +93,7 @@ final class Contract {
 	public const DATA_PLACE       = 'data-place';
 	public const DATA_DESCENDANTS = 'data-descendants';
 	public const DATA_CAPPED      = 'data-capped';
-	public const DATA_SERVING     = 'data-serving';
+	public const DATA_SERVED      = 'data-served';
 	public const DATA_CHANGE      = 'data-change';
 	public const DATA_LABEL       = 'data-label';
 	public const DATA_CONFIRM     = 'data-hierarchy-guard-confirm';
@@ -103,7 +103,8 @@ final class Contract {
 	 * The keys of the settings printed before each bundle, Assets::config().
 	 */
 	public const CONFIG_NAMESPACE    = 'namespace';
-	public const CONFIG_SERVING      = 'serving';
+	public const CONFIG_SERVED       = 'served';
+	public const CONFIG_URLS_CHANGE  = 'urlsChange';
 	public const CONFIG_PROVIDER     = 'provider';
 	public const CONFIG_SETTINGS_URL = 'settingsUrl';
 	public const CONFIG_POLICY_URL   = 'policyUrl';

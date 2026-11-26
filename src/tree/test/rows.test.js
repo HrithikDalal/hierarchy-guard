@@ -255,7 +255,7 @@ describe( 'a loaded subpage’s row', () => {
 			id: '5',
 			children: '1000',
 			capped: '1',
-			status: 'publish',
+			urlsChange: '1',
 			level: '1',
 			parent: '4',
 			page: '1',

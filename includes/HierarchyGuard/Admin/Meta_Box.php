@@ -82,8 +82,8 @@ final class Meta_Box {
 		$facts = [
 			Contract::DATA_DESCENDANTS => $descendants,
 			Contract::DATA_CAPPED      => $data['descendants']['capped'] ? 1 : 0,
-			Contract::DATA_STATUS      => (string) $data['status'],
-			Contract::DATA_SERVING     => $data['redirects']['serving'] ? 1 : 0,
+			Contract::DATA_URLS_CHANGE => $data['urls_change'] ? 1 : 0,
+			Contract::DATA_SERVED      => $data['redirects']['served'] ? 1 : 0,
 		];
 		printf( '<div class="%1$s"%2$s>', esc_attr( Contract::CLASS_BOX ), Contract::attributes( $facts ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped by Contract::attributes().
 

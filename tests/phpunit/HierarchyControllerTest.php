@@ -133,12 +133,13 @@ final class HierarchyControllerTest extends WP_UnitTestCase {
 		$this->assertNull( $data['latest_change'] );
 		$this->assertSame(
 			[
-				'serving'      => false,
-				'pairs_served' => false,
-				'provider'     => null,
+				'served'   => false,
+				'provider' => null,
 			],
 			$data['redirects']
 		);
+		$this->assertTrue( $data['urls_change'], 'A published page with pretty permalinks.' );
+		$this->assertSame( [ true, true ], array_column( $data['children'], 'urls_change' ) );
 		$this->assertSame( Settings::POLICY_REPARENT, $data['trash_policy'] );
 		$this->assertSame( 'Company', $data['trash_to']['title'] );
 		$this->assertStringContainsString( 'hierarchy_guard_under=' . $this->ids['about'], $data['list_url'] );
@@ -921,29 +922,33 @@ final class HierarchyControllerTest extends WP_UnitTestCase {
 		$this->assertSame( [ 'Team' ], array_column( $data['children'], 'title' ) );
 	}
 
-	public function test_a_page_under_a_trashed_ancestor_is_not_served_redirects(): void {
+	public function test_whether_redirects_are_served_is_the_type_s_answer_whatever_the_page_s_state(): void {
 		update_option( Settings::OPTION, [ 'serve_redirects' => true ] );
 		$route = '/posts/' . $this->ids['team'] . '/hierarchy';
-		$this->assertTrue( $this->get( $route )->get_data()['redirects']['serving'] );
+		$this->assertTrue( $this->get( $route )->get_data()['redirects']['served'] );
 
 		$this->trash_raw( $this->ids['about'] );
-
-		$this->assertFalse( $this->get( $route )->get_data()['redirects']['serving'] );
-	}
-
-	public function test_a_page_nobody_can_view_is_not_served_redirects(): void {
-		update_option( Settings::OPTION, [ 'serve_redirects' => true ] );
-		$route = '/posts/' . $this->ids['about'] . '/hierarchy';
-		$this->assertTrue( $this->get( $route )->get_data()['redirects']['serving'] );
-
 		wp_update_post(
 			[
-				'ID'          => $this->ids['about'],
+				'ID'          => $this->ids['team'],
 				'post_status' => 'private',
 			]
 		);
 
-		$this->assertFalse( $this->get( $route )->get_data()['redirects']['serving'] );
+		$data = $this->get( $route )->get_data();
+		$this->assertTrue( $data['redirects']['served'], 'Before a save, where the page will be is not known: its type is served.' );
+		$this->assertFalse( $data['urls_change'], 'A private page has no URL to change.' );
+	}
+
+	public function test_under_plain_permalinks_no_url_changes_and_nothing_is_served(): void {
+		update_option( Settings::OPTION, [ 'serve_redirects' => true ] );
+		$this->set_permalink_structure( '' );
+
+		$data = $this->get( '/posts/' . $this->ids['about'] . '/hierarchy' )->get_data();
+
+		$this->assertFalse( $data['redirects']['served'] );
+		$this->assertFalse( $data['urls_change'] );
+		$this->assertSame( [ false, false ], array_column( $data['children'], 'urls_change' ) );
 	}
 
 	public function test_the_trash_policy_shows_the_fallback_for_a_large_subtree(): void {
@@ -1018,11 +1023,10 @@ final class HierarchyControllerTest extends WP_UnitTestCase {
 
 		$data = $this->get( '/posts/' . $this->ids['about'] . '/hierarchy' )->get_data();
 
-		$this->assertFalse( $data['redirects']['serving'], 'Nothing redirects to the page itself.' );
-		$this->assertTrue( $data['redirects']['pairs_served'], 'Its published subpages are redirected to.' );
+		$this->assertTrue( $data['redirects']['served'], 'Its published subpages are redirected to.' );
 
 		delete_option( Settings::OPTION );
-		$this->assertFalse( $this->get( '/posts/' . $this->ids['about'] . '/hierarchy' )->get_data()['redirects']['pairs_served'] );
+		$this->assertFalse( $this->get( '/posts/' . $this->ids['about'] . '/hierarchy' )->get_data()['redirects']['served'] );
 	}
 
 	public function test_titles_carry_no_private_or_protected_prefix(): void {

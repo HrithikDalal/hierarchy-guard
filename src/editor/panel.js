@@ -147,21 +147,13 @@ function Overview( { data } ) {
 }
 
 /**
- * The plugin.
+ * What the plugin reads from the editor: the page, whether its slug or
+ * parent differs from the saved one, the save's state and the panel's.
  *
- * @return {Element|null} Its parts, or null for unsupported types.
+ * @return {Object} The editor's state.
  */
-export default function HierarchyPlugin() {
-	const {
-		postId,
-		postType,
-		status,
-		urlEdited,
-		saving,
-		autosaving,
-		saved,
-		opened,
-	} = useSelect( ( select ) => {
+function useEditedPost() {
+	return useSelect( ( select ) => {
 		const editor = select( editorStore );
 		return {
 			postId: editor.getCurrentPostId(),
@@ -178,17 +170,25 @@ export default function HierarchyPlugin() {
 			opened: editor.isEditorPanelOpened( PANEL ),
 		};
 	}, [] );
-	const { createNotice, removeNotice } = useDispatch( noticesStore );
+}
 
-	const supported = config.postTypes.includes( postType );
-	const published = 'publish' === status;
+/**
+ * The page's hierarchy from the REST route, loaded once something needs it
+ * and again when the page's saved status changes, as its answers (whether
+ * its URL changes, its trash note) follow the status.
+ *
+ * @param {number}  postId Post ID.
+ * @param {boolean} needed Whether something shows the data.
+ * @param {string}  status The page's saved status.
+ * @return {{data: Object|null, error: string, load: function(boolean=): Promise, baseline: Object}} The hierarchy, its error, a loader, and the page's latest change as first loaded.
+ */
+function useHierarchy( postId, needed, status ) {
 	const [ data, setData ] = useState( null );
 	const [ error, setError ] = useState( '' );
-	const [ modal, setModal ] = useState( null );
 	const requested = useRef( false );
+	const loadedStatus = useRef( status );
 	// The page's latest change as first loaded: a save's change is the one after it.
 	const baseline = useRef( undefined );
-	const savingUrl = useRef( false );
 	const loads = useRef( null );
 	if ( null === loads.current ) {
 		loads.current = loadSequence();
@@ -231,29 +231,105 @@ export default function HierarchyPlugin() {
 		[ postId ]
 	);
 
-	// Load once something shows the data: the panel, or the warning before a save.
-	const needed =
-		supported && !! postId && ( opened || ( published && urlEdited ) );
 	useEffect( () => {
 		if ( needed && ! requested.current ) {
 			requested.current = true;
+			loadedStatus.current = status;
 			load();
 		}
-	}, [ needed, load ] );
+	}, [ needed, status, load ] );
 
-	// The spinner shows in the open panel until the hierarchy or an error does.
-	const spinning = waiting( supported && opened, data, error );
 	useEffect( () => {
-		if ( spinning ) {
-			speakLoading();
+		if ( requested.current && status !== loadedStatus.current ) {
+			loadedStatus.current = status;
+			load();
 		}
-	}, [ spinning ] );
+	}, [ status, load ] );
 
-	// A save that changed the slug or parent moved the page: show where it
-	// is now, and the redirects of the change it recorded.
+	return { data, error, load, baseline };
+}
+
+/**
+ * The warning when a save that changed URLs could not load its redirects.
+ *
+ * @param {(status: string, content: string, options: Object) => void} createNotice The notices store's action.
+ * @param {(() => void)|null}                                          view         Opens the change's redirects, or null when the change isn't known.
+ */
+function failedNotice( createNotice, view ) {
+	createNotice(
+		'warning',
+		__(
+			'This save changed URLs, but their redirects couldn’t be loaded.',
+			'hierarchy-guard'
+		),
+		{
+			id: NOTICE,
+			isDismissible: true,
+			actions: view
+				? [
+						{
+							label: __( 'View redirects', 'hierarchy-guard' ),
+							onClick: view,
+						},
+					]
+				: [],
+		}
+	);
+}
+
+/**
+ * Raises the notice of a change's redirects, from the first page of its pairs.
+ *
+ * @param {Object}                                                     notice       The notice: status, sentence, view label, setup.
+ * @param {(status: string, content: string, options: Object) => void} createNotice The notices store's action.
+ * @param {() => void}                                                 view         Opens the change's redirects.
+ */
+function changeNoticeOf( notice, createNotice, view ) {
+	const actions = [];
+	if ( notice.view ) {
+		actions.push( { label: notice.view, onClick: view } );
+	}
+	if ( notice.setup ) {
+		actions.push( {
+			label: __( 'Set up redirects', 'hierarchy-guard' ),
+			url: config.settingsUrl,
+		} );
+	}
+	createNotice( notice.status, notice.sentence, {
+		id: NOTICE,
+		isDismissible: true,
+		actions,
+	} );
+}
+
+/**
+ * After a save that edited the slug or parent: the hierarchy is reloaded,
+ * and the change it recorded, if any, is announced with its redirects.
+ *
+ * @param {Object}                                                   args            Arguments.
+ * @param {boolean}                                                  args.saving     Whether a save is running.
+ * @param {boolean}                                                  args.autosaving Whether it is an autosave.
+ * @param {boolean}                                                  args.saved      Whether the last save succeeded.
+ * @param {boolean}                                                  args.urlEdited  Whether the slug or parent differs from the saved one.
+ * @param {(afterSaving: boolean) => Promise<Object|null|undefined>} args.load       Loads the hierarchy.
+ * @param {Object}                                                   args.baseline   The page's latest change as known.
+ * @param {(modal: Object|null) => void}                             args.setModal   Opens the redirects modal.
+ */
+function useSaveNotice( {
+	saving,
+	autosaving,
+	saved,
+	urlEdited,
+	load,
+	baseline,
+	setModal,
+} ) {
+	const { createNotice, removeNotice } = useDispatch( noticesStore );
+	const savingUrl = useRef( false );
+
 	useEffect( () => {
 		if ( saving && ! autosaving ) {
-			savingUrl.current = savingUrl.current || ( published && urlEdited );
+			savingUrl.current = savingUrl.current || urlEdited;
 			return;
 		}
 		if ( saving || ! savingUrl.current ) {
@@ -269,14 +345,7 @@ export default function HierarchyPlugin() {
 			const next = afterSave( before, result );
 			if ( 'failed' === next.action ) {
 				// Which change the save made is not known, so there is nothing to view.
-				createNotice(
-					'warning',
-					__(
-						'This save changed URLs, but their redirects couldn’t be loaded.',
-						'hierarchy-guard'
-					),
-					{ id: NOTICE, isDismissible: true }
-				);
+				failedNotice( createNotice, null );
 				return;
 			}
 			// A later load answers instead, or the notice on screen still holds.
@@ -293,79 +362,69 @@ export default function HierarchyPlugin() {
 				setModal( { source, redirects: result.redirects } );
 			fetchPairs( source, 1, 1 )
 				.then( ( pairs ) => {
-					if ( ! current() ) {
-						return;
-					}
 					const notice = changeNotice( pairs, result.redirects );
-					if ( ! notice ) {
-						return;
+					if ( current() && notice ) {
+						changeNoticeOf( notice, createNotice, view );
 					}
-					const actions = [];
-					if ( notice.view ) {
-						actions.push( { label: notice.view, onClick: view } );
-					}
-					if ( notice.setup ) {
-						actions.push( {
-							label: __( 'Set up redirects', 'hierarchy-guard' ),
-							url: config.settingsUrl,
-						} );
-					}
-					createNotice( notice.status, notice.sentence, {
-						id: NOTICE,
-						isDismissible: true,
-						actions,
-					} );
 				} )
-				.catch( () => {
-					if ( ! current() ) {
-						return;
-					}
-					createNotice(
-						'warning',
-						__(
-							'This save changed URLs, but their redirects couldn’t be loaded.',
-							'hierarchy-guard'
-						),
-						{
-							id: NOTICE,
-							isDismissible: true,
-							actions: [
-								{
-									label: __(
-										'View redirects',
-										'hierarchy-guard'
-									),
-									onClick: view,
-								},
-							],
-						}
-					);
-				} );
+				.catch( () => current() && failedNotice( createNotice, view ) );
 		} );
 	}, [
 		saving,
 		autosaving,
 		saved,
-		published,
 		urlEdited,
 		load,
+		baseline,
+		setModal,
 		createNotice,
 		removeNotice,
 	] );
+}
+
+/**
+ * The plugin.
+ *
+ * @return {Element|null} Its parts, or null for unsupported types.
+ */
+export default function HierarchyPlugin() {
+	const edited = useEditedPost();
+	const { postId, postType, urlEdited, opened } = edited;
+	const supported = config.postTypes.includes( postType );
+	// Load once something shows the data: the panel, or the warning before a save.
+	const needed = supported && !! postId && ( opened || urlEdited );
+	const { data, error, load, baseline } = useHierarchy(
+		postId,
+		needed,
+		edited.status
+	);
+	const [ modal, setModal ] = useState( null );
+	useSaveNotice( { ...edited, load, baseline, setModal } );
+
+	// The spinner shows in the open panel until the hierarchy or an error does.
+	const spinning = waiting( supported && opened, data, error );
+	useEffect( () => {
+		if ( spinning ) {
+			speakLoading();
+		}
+	}, [ spinning ] );
 
 	if ( ! supported ) {
 		return null;
 	}
 
+	// The server says whether a save that moves this page changes its URL.
+	const warns =
+		data && data.urls_change && urlEdited && data.descendants.count > 0;
 	return (
 		<>
-			{ data && published && urlEdited && data.descendants.count > 0 && (
+			{ warns && (
 				<PluginPostStatusInfo className="hierarchy-guard-save-warning">
 					<Notice status="warning" isDismissible={ false }>
 						{ saveWarning(
 							data.descendants.count,
 							data.descendants.capped,
-							data.redirects.serving
+							data.redirects.served
 						) }
 					</Notice>
 				</PluginPostStatusInfo>

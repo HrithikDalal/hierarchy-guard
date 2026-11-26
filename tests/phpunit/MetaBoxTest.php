@@ -78,10 +78,11 @@ final class MetaBoxTest extends WP_UnitTestCase {
 	public function test_the_box_shows_parents_children_and_the_trash_policy(): void {
 		$html = $this->html( $this->ids['about'] );
 
-		$this->assertStringContainsString( 'data-serving="0"', $html, 'The classic confirmation reads whether this page is redirected to.' );
+		$this->assertStringContainsString( 'data-served="0"', $html, 'The classic confirmation reads whether the type is served.' );
 
 		$this->assertStringContainsString( 'data-descendants="3"', $html );
-		$this->assertStringContainsString( 'data-status="publish"', $html );
+		$this->assertStringContainsString( 'data-urls-change="1"', $html );
+		$this->assertStringNotContainsString( 'data-status', $html );
 		$this->assertStringContainsString( '>Company</a>', $html );
 		$this->assertStringContainsString( '<p class="post-attributes-label-wrapper" role="heading" aria-level="3"><span class="post-attributes-label">Parent pages</span></p>', $html, 'Headings under the box’s own title, styled as core’s Page Attributes labels.' );
 		$this->assertStringContainsString( '<p class="post-attributes-label-wrapper" role="heading" aria-level="3"><span class="post-attributes-label">Subpages</span></p>', $html );
@@ -120,7 +121,17 @@ final class MetaBoxTest extends WP_UnitTestCase {
 	public function test_the_box_says_whether_the_page_is_redirected_to(): void {
 		update_option( Settings::OPTION, [ 'serve_redirects' => true ] );
 
-		$this->assertStringContainsString( 'data-serving="1"', $this->html( $this->ids['about'] ) );
+		$this->assertStringContainsString( 'data-served="1"', $this->html( $this->ids['about'] ) );
+	}
+
+	public function test_under_plain_permalinks_the_box_says_no_url_changes_and_nothing_is_served(): void {
+		update_option( Settings::OPTION, [ 'serve_redirects' => true ] );
+		$this->set_permalink_structure( '' );
+
+		$html = $this->html( $this->ids['about'] );
+
+		$this->assertStringContainsString( 'data-urls-change="0"', $html );
+		$this->assertStringContainsString( 'data-served="0"', $html );
 	}
 
 	public function test_a_capped_count_links_to_the_list(): void {

@@ -10,9 +10,11 @@ declare( strict_types=1 );
 
 namespace HierarchyGuard\Admin;
 
+use HierarchyGuard\Paths;
 use HierarchyGuard\Post_Types;
 use HierarchyGuard\REST\Hierarchy_Controller;
 use HierarchyGuard\Redirects\Providers;
+use HierarchyGuard\Redirects\Server;
 use HierarchyGuard\Settings;
 use HierarchyGuard\Subtree;
 use WP_Screen;
@@ -252,6 +254,16 @@ final class Assets {
 	}
 
 	/**
+	 * The post type of the screen the bundles load on, '' for none.
+	 *
+	 * @return string
+	 */
+	private static function screen_type(): string {
+		$screen = function_exists( 'get_current_screen' ) ? get_current_screen() : null;
+		return $screen instanceof WP_Screen ? (string) $screen->post_type : '';
+	}
+
+	/**
 	 * What every bundle needs to know about the site, keyed by the
 	 * Contract's CONFIG_ names.
 	 *
@@ -261,7 +273,8 @@ final class Assets {
 		$provider = $this->providers->detect();
 		return [
 			Contract::CONFIG_NAMESPACE    => Hierarchy_Controller::NAMESPACE,
-			Contract::CONFIG_SERVING      => Settings::serve_redirects(),
+			Contract::CONFIG_SERVED       => Server::serves( self::screen_type() ),
+			Contract::CONFIG_URLS_CHANGE  => Paths::pretty(),
 			Contract::CONFIG_PROVIDER     => Providers::described( $provider ),
 			Contract::CONFIG_SETTINGS_URL => current_user_can( 'manage_options' ) ? Settings_Page::redirects_url() : '',
 			Contract::CONFIG_POLICY_URL   => current_user_can( 'manage_options' ) ? Settings_Page::policy_url() : '',

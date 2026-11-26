@@ -9,6 +9,7 @@ declare( strict_types=1 );
 
 namespace HierarchyGuard\Admin;
 
+use HierarchyGuard\Paths;
 use HierarchyGuard\Post_Types;
 use HierarchyGuard\Recent_Records;
 use HierarchyGuard\Redirects\Providers;
@@ -274,48 +275,8 @@ final class Settings_Page {
 		$table = new Redirects_Table( $this->records );
 		$table->prepare_items();
 
-		if ( Recent_Records::building() ) {
-			$building = __( 'The list of recorded redirects is still being built.', 'hierarchy-guard' );
-			/* translators: "it" is the list of recorded redirects. */
-			$older = __( 'Older redirects will appear when it’s finished.', 'hierarchy-guard' );
-			$this->inline_notice( esc_html( $building . ' ' . $older ), 'info' );
-		}
-		if ( ! Settings::serve_redirects() ) {
-			$off = esc_html__( 'Built-in redirects are off, so these redirects aren’t served.', 'hierarchy-guard' );
-			/* translators: %s: URL of the Built-in redirects field on the Settings tab. */
-			$on = sprintf( __( 'Turn on built-in redirects in the <a href="%s">Settings tab</a>.', 'hierarchy-guard' ), esc_url( self::redirects_url() ) );
-			$this->inline_notice( $off . ' ' . $on, 'warning' );
-		}
-		if ( '' === (string) get_option( 'permalink_structure' ) ) {
-			$plain = esc_html__( 'Built-in redirects need a permalink structure other than Plain, so these redirects aren’t served.', 'hierarchy-guard' );
-			/* translators: %s: URL of Settings › Permalinks. */
-			$choose = sprintf( __( 'Choose one in <a href="%s">Permalink settings</a>.', 'hierarchy-guard' ), esc_url( admin_url( 'options-permalink.php' ) ) );
-			$this->inline_notice( $plain . ' ' . $choose, 'warning' );
-		}
-		$provider = $this->providers->detect();
-		if ( null !== $provider ) {
-			$name = $provider['name'];
-			if ( '' !== $name ) {
-				/* translators: %s: name of the detected redirect plugin. */
-				$active = sprintf( __( '%s is active.', 'hierarchy-guard' ), $name );
-			} else {
-				$active = __( 'A redirect plugin is active.', 'hierarchy-guard' );
-			}
-			// The notices offer the redirects to add only while built-in redirects are off; with them on, they say the old URLs redirect.
-			if ( ! Settings::serve_redirects() ) {
-				$active .= ' ' . ( '' !== $name
-					/* translators: %s: name of the detected redirect plugin. */
-					? sprintf( __( 'After each URL change, Hierarchy Guard’s notice offers to add these redirects to %s.', 'hierarchy-guard' ), $name )
-					: __( 'After each URL change, Hierarchy Guard’s notice offers to add these redirects to that plugin.', 'hierarchy-guard' ) );
-			}
-			$this->inline_notice( esc_html( $active ), 'info' );
-		}
-		if ( $table->is_capped() ) {
-			$cap = Subtree::count_cap();
-			/* translators: %s: the most recorded redirects listed, such as 1,000. */
-			$only    = sprintf( _n( 'Only the newest %s recorded redirect is listed.', 'Only the newest %s recorded redirects are listed.', $cap, 'hierarchy-guard' ), number_format_i18n( $cap ) );
-			$another = __( 'To find another, search for its full old URL.', 'hierarchy-guard' );
-			$this->inline_notice( esc_html( $only . ' ' . $another ), 'info' );
+		foreach ( $this->redirects_notices( $table->is_capped() ) as [ $message, $type ] ) {
+			$this->inline_notice( $message, $type );
 		}
 
 		$bulk = __( 'Delete the selected redirects?', 'hierarchy-guard' ) . ' ' . __( 'This can’t be undone.', 'hierarchy-guard' );
@@ -330,6 +291,70 @@ final class Settings_Page {
 		$others = __( 'It doesn’t check archives or other plugins’ redirect rules.', 'hierarchy-guard' );
 		$shared = __( 'If two recorded redirects have the same old URL, only one is served, though both may show Active.', 'hierarchy-guard' );
 		printf( '<p class="description">%s</p>', esc_html( $checks . ' ' . $others . ' ' . $shared ) );
+	}
+
+	/**
+	 * The Redirects tab's notices above the table, in order: the list still
+	 * being built, built-in redirects off, plain permalinks, the redirect
+	 * plugin detected, and the list past its cap.
+	 *
+	 * @param bool $capped Whether the table lists only the newest records.
+	 * @return array<int,array{0:string,1:string}> Each notice's escaped HTML and type.
+	 */
+	private function redirects_notices( bool $capped ): array {
+		$notices = [];
+		if ( Recent_Records::building() ) {
+			$building = __( 'The list of recorded redirects is still being built.', 'hierarchy-guard' );
+			/* translators: "it" is the list of recorded redirects. */
+			$older     = __( 'Older redirects will appear when it’s finished.', 'hierarchy-guard' );
+			$notices[] = [ esc_html( $building . ' ' . $older ), 'info' ];
+		}
+		if ( ! Settings::serve_redirects() ) {
+			$off = esc_html__( 'Built-in redirects are off, so these redirects aren’t served.', 'hierarchy-guard' );
+			/* translators: %s: URL of the Built-in redirects field on the Settings tab. */
+			$on        = sprintf( __( 'Turn on built-in redirects in the <a href="%s">Settings tab</a>.', 'hierarchy-guard' ), esc_url( self::redirects_url() ) );
+			$notices[] = [ $off . ' ' . $on, 'warning' ];
+		}
+		if ( ! Paths::pretty() ) {
+			$plain = esc_html__( 'Built-in redirects need a permalink structure other than Plain, so these redirects aren’t served.', 'hierarchy-guard' );
+			/* translators: %s: URL of Settings › Permalinks. */
+			$choose    = sprintf( __( 'Choose one in <a href="%s">Permalink settings</a>.', 'hierarchy-guard' ), esc_url( admin_url( 'options-permalink.php' ) ) );
+			$notices[] = [ $plain . ' ' . $choose, 'warning' ];
+		}
+		$provider = $this->providers->detect();
+		if ( null !== $provider ) {
+			$notices[] = [ esc_html( self::provider_note( $provider['name'] ) ), 'info' ];
+		}
+		if ( $capped ) {
+			$cap = Subtree::count_cap();
+			/* translators: %s: the most recorded redirects listed, such as 1,000. */
+			$only      = sprintf( _n( 'Only the newest %s recorded redirect is listed.', 'Only the newest %s recorded redirects are listed.', $cap, 'hierarchy-guard' ), number_format_i18n( $cap ) );
+			$another   = __( 'To find another, search for its full old URL.', 'hierarchy-guard' );
+			$notices[] = [ esc_html( $only . ' ' . $another ), 'info' ];
+		}
+		return $notices;
+	}
+
+	/**
+	 * The notice naming the redirect plugin detected; while built-in
+	 * redirects are off, the notice after each URL change offers the
+	 * redirects to add to it, and this says so.
+	 *
+	 * @param string $name The plugin's name, or '' when it has none.
+	 * @return string
+	 */
+	private static function provider_note( string $name ): string {
+		$active = '' !== $name
+			/* translators: %s: name of the detected redirect plugin. */
+			? sprintf( __( '%s is active.', 'hierarchy-guard' ), $name )
+			: __( 'A redirect plugin is active.', 'hierarchy-guard' );
+		if ( Settings::serve_redirects() ) {
+			return $active;
+		}
+		return $active . ' ' . ( '' !== $name
+			/* translators: %s: name of the detected redirect plugin. */
+			? sprintf( __( 'After each URL change, Hierarchy Guard’s notice offers to add these redirects to %s.', 'hierarchy-guard' ), $name )
+			: __( 'After each URL change, Hierarchy Guard’s notice offers to add these redirects to that plugin.', 'hierarchy-guard' ) );
 	}
 
 	/**
@@ -427,26 +452,29 @@ final class Settings_Page {
 			Settings::POLICY_KEEP           => __( 'Leave subpages where they are', 'hierarchy-guard' ),
 		];
 
-		// The trash dialog's own descriptions.
+		// The trash dialog's own descriptions; under plain permalinks no URL changes, so none says one does.
+		$urls         = Paths::pretty();
 		$descriptions = [
 			/* translators: "Their" are the subpages of the page being trashed. */
-			Settings::POLICY_REPARENT       => __( 'Their URLs change.', 'hierarchy-guard' ),
+			Settings::POLICY_REPARENT       => $urls ? __( 'Their URLs change.', 'hierarchy-guard' ) : '',
 			/* translators: "Their parent" is the page being trashed; "them" are its subpages. */
 			Settings::POLICY_TRASH_CHILDREN => __( 'Restoring their parent restores them with their original status.', 'hierarchy-guard' ),
 			/* translators: "Their" and "them" are the subpages of the page being trashed. */
-			Settings::POLICY_KEEP           => __( 'Their URLs will contain “__trashed” until you move them.', 'hierarchy-guard' ),
+			Settings::POLICY_KEEP           => $urls ? __( 'Their URLs will contain “__trashed” until you move them.', 'hierarchy-guard' ) : '',
 		];
 
 		echo '<fieldset id="' . esc_attr( self::ANCHOR_TRASH_POLICY ) . '"><legend class="screen-reader-text"><span>' . esc_html__( 'Trashing a page with subpages', 'hierarchy-guard' ) . '</span></legend>';
 		// Each description sits under its own label's text, with space after it, so it reads as that option's.
 		foreach ( $options as $value => $label ) {
+			$described = '' !== $descriptions[ $value ];
 			printf(
-				'<div style="margin-bottom:12px"><label><input type="radio" name="%1$s" value="%2$s" %3$s aria-describedby="hierarchy-guard-policy-%2$s"> %4$s</label><p class="description" id="hierarchy-guard-policy-%2$s" style="margin-top:0;margin-inline-start:24px">%5$s</p></div>',
+				'<div style="margin-bottom:12px"><label><input type="radio" name="%1$s" value="%2$s" %3$s%4$s> %5$s</label>%6$s</div>',
 				esc_attr( Settings::OPTION . '[' . Settings::KEY_TRASH_POLICY . ']' ),
 				esc_attr( $value ),
 				checked( $current, $value, false ),
+				$described ? ' aria-describedby="hierarchy-guard-policy-' . esc_attr( $value ) . '"' : '',
 				esc_html( $label ),
-				esc_html( $descriptions[ $value ] )
+				$described ? '<p class="description" id="hierarchy-guard-policy-' . esc_attr( $value ) . '" style="margin-top:0;margin-inline-start:24px">' . esc_html( $descriptions[ $value ] ) . '</p>' : '' // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Each part is escaped.
 			);
 		}
 

@@ -42,6 +42,7 @@ final class SettingsPageTest extends WP_UnitTestCase {
 		$screen = new \ReflectionProperty( Settings_Page::class, 'screen' );
 		$screen->setAccessible( true );
 		$screen->setValue( null, '' );
+		$this->set_permalink_structure( '' );
 		parent::tear_down();
 	}
 
@@ -287,6 +288,7 @@ final class SettingsPageTest extends WP_UnitTestCase {
 	}
 
 	public function test_each_trash_policy_says_what_it_does_to_the_subpages(): void {
+		$this->set_permalink_structure( '/%postname%/' );
 		ob_start();
 		$this->page->render_trash_policy();
 		$html = (string) ob_get_clean();
@@ -304,6 +306,18 @@ final class SettingsPageTest extends WP_UnitTestCase {
 			$this->assertMatchesRegularExpression( '#<div style="margin-bottom:12px"><label><input [^>]*value="' . $policy . '"[^>]*>[^<]*</label><p class="description" id="hierarchy-guard-policy-' . $policy . '" style="margin-top:0;margin-inline-start:24px">' . preg_quote( esc_html( $description ), '#' ) . '</p></div>#', $html );
 		}
 		$this->assertMatchesRegularExpression( '#</div><p class="description">[^<]+</p></fieldset>$#', $html, 'The help for the whole field comes after the last option\'s space.' );
+	}
+
+	public function test_under_plain_permalinks_no_policy_says_the_subpages_urls_change(): void {
+		$this->set_permalink_structure( '' );
+		ob_start();
+		$this->page->render_trash_policy();
+		$html = (string) ob_get_clean();
+
+		$this->assertStringNotContainsString( 'URLs', $html );
+		$this->assertStringContainsString( '<p class="description" id="hierarchy-guard-policy-trash_children" style="margin-top:0;margin-inline-start:24px">Restoring their parent restores them with their original status.</p>', $html );
+		$this->assertMatchesRegularExpression( '#<div style="margin-bottom:12px"><label><input type="radio" name="hierarchy_guard_settings\[trash_policy\]" value="reparent" [^>]*> Move subpages up one level</label></div>#', $html, 'No description, and nothing describing it.' );
+		$this->assertStringNotContainsString( 'hierarchy-guard-policy-keep', $html );
 	}
 
 	public function test_the_redirects_help_asks_to_turn_them_on_only_while_they_are_off(): void {

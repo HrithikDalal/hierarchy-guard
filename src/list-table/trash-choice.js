@@ -98,13 +98,25 @@ export function dialogSentence( {
 } ) {
 	const single = singlePage( preview, selected );
 	if ( single ) {
-		return trashSentence( single, policy, config.cap );
+		return trashSentence( single, policy, config.cap, config.urlsChange );
 	}
 	if ( preview ) {
-		return bulkSentence( preview, policy, withChildren, config.cap );
+		return bulkSentence(
+			preview,
+			policy,
+			withChildren,
+			config.cap,
+			config.urlsChange
+		);
 	}
 	if ( 1 === selected ) {
-		return initialSentence( title, children, capped, policy );
+		return initialSentence(
+			title,
+			children,
+			capped,
+			policy,
+			config.urlsChange
+		);
 	}
 	return '';
 }

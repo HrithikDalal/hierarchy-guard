@@ -50,14 +50,14 @@ function rangeLabel( data ) {
  *
  * @param {Object}     props           Props.
  * @param {Object}     props.source    The change: { change }.
- * @param {Object}     props.redirects The page's redirects from the REST route: `serving`, `pairs_served` and `provider`; the site's by default.
+ * @param {Object}     props.redirects The page's redirects from the REST route: `served` and `provider`; the type's by default.
  * @param {boolean}    props.editor    Whether the block editor shows it, which says "trash" in lower case.
  * @param {() => void} props.onClose   Closes the modal.
  * @return {Element} Modal.
  */
 export default function RedirectsModal( {
 	source,
-	redirects = { serving: config.serving, provider: config.provider },
+	redirects = { served: config.served, provider: config.provider },
 	editor = false,
 	onClose,
 } ) {
@@ -357,8 +357,7 @@ export default function RedirectsModal( {
 								{ csvLabel( provider ) }
 							</Button>
 						) }
-						{ /* Never offered while redirects are on for the site, even when this page isn't served. */ }
-						{ ! config.serving &&
+						{ ! config.served &&
 							! provider &&
 							config.settingsUrl && (
 								<Button

@@ -15,6 +15,8 @@ import {
 beforeAll( () => {
 	// The count cap, as the server prints it by default.
 	config.cap = 1000;
+	// A site with pretty permalinks, as the server prints it.
+	config.urlsChange = true;
 } );
 
 const page = ( policy, denied = false, deniedTrash = false ) => ( {
@@ -133,6 +135,35 @@ describe( 'the dialog’s sentence', () => {
 				children: 2,
 			} )
 		).toContain( '“Studio” has 2 subpages directly under it, 5 in all.' );
+	} );
+
+	it( 'names no URL when the server says none changes', () => {
+		config.urlsChange = false;
+		const args = {
+			preview,
+			policy: 'reparent',
+			selected: 1,
+			withChildren: 1,
+			title: 'Studio',
+			children: 2,
+		};
+		expect( dialogSentence( args ) ).toBe(
+			'“Studio” has 2 subpages directly under it, 5 in all. They’ll become top-level pages.'
+		);
+		expect(
+			dialogSentence( {
+				...args,
+				preview: { ...preview, more: 2 },
+				selected: 3,
+				withChildren: 3,
+			} )
+		).toBe(
+			'3 of the selected pages have subpages, 5+ in all. The subpages move up one level.'
+		);
+		expect( dialogSentence( { ...args, preview: null } ) ).toBe(
+			'“Studio” has 2 subpages. The subpages move up one level.'
+		);
+		config.urlsChange = true;
 	} );
 
 	it( 'counts the parents the server left out of the preview', () => {
