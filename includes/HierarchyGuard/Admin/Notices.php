@@ -274,20 +274,28 @@ final class Notices {
 	}
 
 	/**
-	 * Where to set up redirects for a type's old URLs: the Redirects field
-	 * of the settings, while the server doesn't serve the type, no redirect
-	 * plugin is detected and the user can change the settings; otherwise
-	 * none. Every notice and nudge that offers "Set up redirects" reads it.
+	 * Where to set up redirects, by what stops the server
+	 * (Server::switch_refusal()): built-in redirects off, their checkbox;
+	 * plain permalinks, the Redirects tab, whose notice names them and links
+	 * to Permalink settings. With the switches on, the server serves the
+	 * type, or the type isn't viewable, which no setting changes: nothing is
+	 * offered. Nor is it while a redirect plugin is detected, or to a user
+	 * who can't change the settings. Every notice and nudge that offers "Set
+	 * up redirects" reads it.
 	 *
 	 * @param string                   $type     Post type name.
 	 * @param array<string,mixed>|null $provider The redirect plugin detected, or null.
 	 * @return string URL, or ''.
 	 */
 	public static function setup_url( string $type, ?array $provider ): string {
-		if ( Server::serves( $type ) || null !== $provider || ! current_user_can( 'manage_options' ) ) {
+		if ( null !== $provider || ! current_user_can( 'manage_options' ) || Server::serves( $type ) ) {
 			return '';
 		}
-		return Settings_Page::redirects_url();
+		return match ( Server::switch_refusal() ) {
+			Server::REFUSAL_OFF   => Settings_Page::redirects_url(),
+			Server::REFUSAL_PLAIN => Settings_Page::url( Settings_Page::TAB_REDIRECTS ),
+			null                  => '',
+		};
 	}
 
 	/**
@@ -408,21 +416,23 @@ final class Notices {
 			);
 		}
 		if ( $this->wants_nudge( $post_type ) ) {
-			$this->render_nudge();
+			$this->render_nudge( self::setup_url( $post_type, $this->providers->detect() ) );
 		}
 	}
 
 	/**
 	 * The one-time nudge: old URLs are recorded, but nothing redirects them.
+	 *
+	 * @param string $setup Where to set redirects up, from setup_url().
 	 */
-	private function render_nudge(): void {
+	private function render_nudge( string $setup ): void {
 		/** This action is documented in includes/HierarchyGuard/Admin/List_Table.php */
 		do_action( List_Table::SCRIPT ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.DynamicHooknameFound -- The plugin's own hook, by its constant: hierarchy_guard_list_script.
 		wp_admin_notice(
 			sprintf(
 				'%1$s <a href="%2$s">%3$s</a>',
 				esc_html__( 'Hierarchy Guard has recorded old page URLs, but nothing on this site redirects them yet.', 'hierarchy-guard' ),
-				esc_url( Settings_Page::redirects_url() ),
+				esc_url( $setup ),
 				esc_html__( 'Set up redirects', 'hierarchy-guard' )
 			),
 			[

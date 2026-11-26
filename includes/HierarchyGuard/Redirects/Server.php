@@ -318,11 +318,12 @@ final class Server {
 
 	/**
 	 * Why the site's switches stop the server: built-in redirects are off,
-	 * or permalinks are Plain, in that order.
+	 * or permalinks are Plain, in that order. Where "Set up redirects" leads
+	 * follows it (Notices::setup_url()).
 	 *
 	 * @return string|null REFUSAL_OFF, REFUSAL_PLAIN, or null.
 	 */
-	private static function switch_refusal(): ?string {
+	public static function switch_refusal(): ?string {
 		if ( ! Settings::serve_redirects() ) {
 			return self::REFUSAL_OFF;
 		}
