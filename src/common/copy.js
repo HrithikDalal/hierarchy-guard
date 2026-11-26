@@ -165,14 +165,11 @@ function genericTail( policy, urlsChange ) {
 					'hierarchy-guard'
 				)
 			: __( 'The subpages move up one level.', 'hierarchy-guard' ),
+		// What restoring brings back is the description the server prints for this policy.
 		[ contract.POLICY_TRASH_CHILDREN ]:
 			__( 'The subpages go to the Trash too.', 'hierarchy-guard' ) +
 			' ' +
-			/* translators: "Their parent" is the page being trashed; "them" are its subpages. */
-			__(
-				'Restoring their parent restores them with their original status.',
-				'hierarchy-guard'
-			),
+			printed( contract.POLICY_TRASH_CHILDREN ).description,
 		[ contract.POLICY_KEEP ]: urlsChange
 			? __(
 					'The subpages stay where they are, and their URLs will contain “__trashed” until you move them.',
