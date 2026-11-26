@@ -317,7 +317,7 @@ function OpenPlugin( { provider } ) {
 /**
  * The modal's buttons: open the redirect plugin while the server doesn't
  * serve the type, copy, download, and set redirects up where the server
- * offers it (Notices::setup_url(), as its caller passes it).
+ * offers it (config.setupUrl, Notices::setup_url()).
  *
  * @param {Object}      props          Props.
  * @param {Object}      props.source   The change.
@@ -326,10 +326,9 @@ function OpenPlugin( { provider } ) {
  * @param {Object|null} props.provider The redirect plugin detected.
  * @param {Object}      props.copy     The copy's state.
  * @param {() => void}  props.copyAll  Copies every pair.
- * @param {string}      props.setup    Where to set redirects up, or ''.
  * @return {Element} Buttons.
  */
-function Actions( { source, data, served, provider, copy, copyAll, setup } ) {
+function Actions( { source, data, served, provider, copy, copyAll } ) {
 	const opens = ! served && !! provider && !! provider.url;
 	return (
 		<div className="hierarchy-guard-modal__actions">
@@ -356,8 +355,8 @@ function Actions( { source, data, served, provider, copy, copyAll, setup } ) {
 					</Button>
 				</>
 			) }
-			{ setup && (
-				<Button variant="primary" href={ setup }>
+			{ config.setupUrl && (
+				<Button variant="primary" href={ config.setupUrl }>
 					{ __( 'Set up redirects', 'hierarchy-guard' ) }
 				</Button>
 			) }
@@ -378,7 +377,6 @@ function Actions( { source, data, served, provider, copy, copyAll, setup } ) {
  * @param {Object|null}            props.provider The redirect plugin detected.
  * @param {boolean}                props.editor   Whether the block editor shows it.
  * @param {Object}                 props.copying  From useCopyAll().
- * @param {string}                 props.setup    Where to set redirects up, or ''.
  * @return {Element} Body.
  */
 function ModalBody( {
@@ -391,7 +389,6 @@ function ModalBody( {
 	provider,
 	editor,
 	copying,
-	setup,
 } ) {
 	const { copy, copyAll, fallback } = copying;
 	return (
@@ -429,7 +426,6 @@ function ModalBody( {
 				provider={ provider }
 				copy={ copy }
 				copyAll={ copyAll }
-				setup={ setup }
 			/>
 			{ shownImportNotes( data, provider ).map( ( note ) => (
 				<p key={ note } className="description">
@@ -446,7 +442,6 @@ function ModalBody( {
  * @param {Object}     props           Props.
  * @param {Object}     props.source    The change: { change }.
  * @param {Object}     props.redirects The page's redirects from the REST route: `served` and `provider`; the type's by default.
- * @param {string}     props.setup     Where to set redirects up, or '': the change's notice's, or by default the screen's type's (config.setupUrl).
  * @param {boolean}    props.editor    Whether the block editor shows it, which says "trash" in lower case.
  * @param {() => void} props.onClose   Closes the modal.
  * @return {Element} Modal.
@@ -454,7 +449,6 @@ function ModalBody( {
 export default function RedirectsModal( {
 	source,
 	redirects = { served: config.served, provider: config.provider },
-	setup = config.setupUrl,
 	editor = false,
 	onClose,
 } ) {
@@ -506,7 +500,6 @@ export default function RedirectsModal( {
 					provider={ redirects.provider || null }
 					editor={ editor }
 					copying={ copying }
-					setup={ setup }
 				/>
 			) }
 		</Modal>
