@@ -9,6 +9,7 @@ declare( strict_types=1 );
 
 namespace HierarchyGuard\Tests;
 
+use HierarchyGuard\Admin\Assets;
 use HierarchyGuard\Admin\Meta_Box;
 use HierarchyGuard\Admin\Settings_Page;
 use HierarchyGuard\Ledger;
@@ -81,6 +82,26 @@ final class TrashOffTest extends WP_UnitTestCase {
 		$this->assertSame( $ids['company'], (int) get_post_field( 'post_parent', $ids['team'] ), 'Core agrees: under the parent in the Trash.' );
 	}
 
+	public function test_with_the_trash_off_the_note_says_what_deleting_the_page_permanently_does(): void {
+		$this->assertSame( 0, EMPTY_TRASH_DAYS, 'Precondition: this process runs with the Trash turned off.' );
+		$ids      = $this->make_tree();
+		$extra    = $this->page( 'extra', $ids['company'] );
+		$overview = new Overview( new Providers(), new Change_Log() );
+
+		$this->assertSame( 'Deleting this page permanently moves its 1 subpage under “About”.', $overview->describe( get_post( $ids['team'] ) )['trash_note'] );
+		$this->assertSame( 'Deleting this page permanently makes its 2 subpages top-level pages.', $overview->describe( get_post( $ids['company'] ) )['trash_note'] );
+		wp_delete_post( $extra, true );
+		$this->assertSame( 'Deleting this page permanently makes its 1 subpage a top-level page.', $overview->describe( get_post( $ids['company'] ) )['trash_note'] );
+	}
+
+	public function test_with_the_trash_off_no_link_offers_the_policy_setting(): void {
+		$this->assertSame( 0, EMPTY_TRASH_DAYS, 'Precondition: this process runs with the Trash turned off.' );
+
+		$config = ( new Assets( new Providers(), dirname( __DIR__, 2 ) ) )->config();
+
+		$this->assertSame( '', $config['policyUrl'], 'No setting changes what deleting does.' );
+	}
+
 	public function test_with_the_trash_off_the_settings_help_says_the_subpages_always_move_up(): void {
 		$this->assertSame( 0, EMPTY_TRASH_DAYS, 'Precondition: this process runs with the Trash turned off.' );
 
@@ -103,7 +124,7 @@ final class TrashOffTest extends WP_UnitTestCase {
 			$box->render( get_post( $ids['about'] ) );
 			$html = (string) ob_get_clean();
 
-			$this->assertStringContainsString( 'Trashing this page moves its 2 subpages under “Company”.', $html, $policy );
+			$this->assertStringContainsString( '<p class="description">Deleting this page permanently moves its 2 subpages under “Company”.</p>', $html, $policy );
 		}
 	}
 }
