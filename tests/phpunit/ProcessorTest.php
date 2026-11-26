@@ -56,7 +56,7 @@ final class ProcessorTest extends WP_UnitTestCase {
 	public function set_up(): void {
 		parent::set_up();
 		$this->request_time = isset( $_SERVER['REQUEST_TIME_FLOAT'] ) ? (float) $_SERVER['REQUEST_TIME_FLOAT'] : null;
-		Change_Log::reset_request();
+		Harness::new_request();
 		add_filter( 'hierarchy_guard_batch_threshold', static fn(): int => 2 );
 		$this->queue     = new Queue();
 		$this->log       = new Change_Log();

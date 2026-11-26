@@ -209,7 +209,7 @@ final class PairsFuzzTest extends WP_UnitTestCase {
 		update_option( Settings::OPTION, [ 'serve_redirects' => true ] );
 		delete_option( Root_List::OPTION );
 		Post_Types::reset();
-		Change_Log::reset_request();
+		Harness::new_request();
 		$this->set_permalink_structure( '/%postname%/' );
 		$this->admin = self::factory()->user->create( [ 'role' => 'administrator' ] );
 		wp_set_current_user( $this->admin );
@@ -271,8 +271,8 @@ final class PairsFuzzTest extends WP_UnitTestCase {
 
 		for ( $i = 0; $i < self::STEPS; $i++ ) {
 			$this->step = $i + 1;
-			Change_Log::reset_request();
-			$this->handler()->reset_request_budget();
+			Harness::new_request();
+			Harness::fresh_budget( $this->handler() );
 			$this->steps[]        = $this->act();
 			$kind                 = (string) preg_replace( '/ (?:[A-Z]\w*#|#|\/).*$/', '', (string) end( $this->steps ) );
 			self::$kinds[ $kind ] = ( self::$kinds[ $kind ] ?? 0 ) + 1;

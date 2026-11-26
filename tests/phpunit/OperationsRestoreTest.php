@@ -61,7 +61,8 @@ final class OperationsRestoreTest extends WP_UnitTestCase {
 	 * Runs the reparent job for about.
 	 */
 	private function move_out(): void {
-		$this->operations->run(
+		Harness::run_job(
+			$this->operations,
 			Operations::new_job(
 				Operations::TYPE_REPARENT,
 				$this->ids['about'],
@@ -79,7 +80,7 @@ final class OperationsRestoreTest extends WP_UnitTestCase {
 	 * Runs the trash-subtree job for about.
 	 */
 	private function trash_out(): void {
-		$this->operations->run( Operations::new_job( Operations::TYPE_TRASH, $this->ids['about'], 'page', 0 ) );
+		Harness::run_job( $this->operations, Operations::new_job( Operations::TYPE_TRASH, $this->ids['about'], 'page', 0 ) );
 	}
 
 	/**
@@ -88,7 +89,7 @@ final class OperationsRestoreTest extends WP_UnitTestCase {
 	 * @return array<string,mixed>
 	 */
 	private function restore(): array {
-		return $this->operations->run( Operations::new_job( Operations::TYPE_RESTORE, $this->ids['about'], 'page', 0 ) );
+		return Harness::run_job( $this->operations, Operations::new_job( Operations::TYPE_RESTORE, $this->ids['about'], 'page', 0 ) );
 	}
 
 	public function test_moved_children_go_back_under_the_restored_parent(): void {
@@ -322,7 +323,7 @@ final class OperationsRestoreTest extends WP_UnitTestCase {
 		$job = $this->operations->step( $job, 1, 0 );
 		$this->assertFalse( $job['finished'] );
 
-		$job = $this->operations->run( $job );
+		$job = Harness::run_job( $this->operations, $job );
 
 		$this->assertTrue( $job['finished'] );
 		$this->assertSame( [], Markers::rows( Markers::moved_key( $this->ids['about'] ), 10 ) );

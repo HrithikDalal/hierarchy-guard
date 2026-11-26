@@ -56,7 +56,7 @@ final class OperationsTrashTest extends WP_UnitTestCase {
 	}
 
 	public function test_trashes_every_live_descendant_and_marks_it(): void {
-		$job = $this->operations->run( $this->job() );
+		$job = Harness::run_job( $this->operations, $this->job() );
 
 		$this->assertTrue( $job['finished'] );
 		foreach ( [ 'team', 'history', 'leadership', 'plans' ] as $slug ) {
@@ -78,13 +78,13 @@ final class OperationsTrashTest extends WP_UnitTestCase {
 		};
 		add_action( 'wp_trash_post', $fail, 1 );
 		try {
-			$this->operations->run( $this->job() );
+			Harness::run_job( $this->operations, $this->job() );
 			$this->fail( 'The trash of history throws.' );
 		} catch ( \RuntimeException $e ) {
 			$this->assertSame( 'publish', get_post_status( $history ), 'Precondition: marked, not trashed.' );
 		}
 
-		$this->operations->run( $this->job() );
+		Harness::run_job( $this->operations, $this->job() );
 
 		$this->assertSame( 'trash', get_post_status( $history ) );
 		$this->assertSame( [ $history ], array_values( array_filter( $this->marked_ids( Markers::trashed_key( $this->ids['about'] ) ), static fn( int $id ): bool => $history === $id ) ), 'One row, however often its trash was tried.' );
@@ -99,7 +99,7 @@ final class OperationsTrashTest extends WP_UnitTestCase {
 			}
 		);
 
-		$this->operations->run( $this->job() );
+		Harness::run_job( $this->operations, $this->job() );
 
 		$this->assertSame( [ true, true, true, true ], $covered );
 	}
@@ -116,7 +116,7 @@ final class OperationsTrashTest extends WP_UnitTestCase {
 			4
 		);
 
-		$job = $this->operations->run( $this->job( $editor ) );
+		$job = Harness::run_job( $this->operations, $this->job( $editor ) );
 
 		$this->assertSame( 'publish', get_post_status( $locked ) );
 		$this->assertSame( 'publish', get_post_status( $this->ids['leadership'] ), 'Not expanded past a kept page.' );
@@ -129,7 +129,7 @@ final class OperationsTrashTest extends WP_UnitTestCase {
 		update_option( 'show_on_front', 'page' );
 		update_option( 'page_on_front', $this->ids['history'] );
 
-		$job = $this->operations->run( $this->job() );
+		$job = Harness::run_job( $this->operations, $this->job() );
 
 		$this->assertSame( 'publish', get_post_status( $this->ids['history'] ) );
 		$this->assertSame( 'page', get_option( 'show_on_front' ), 'The homepage setting is untouched.' );
@@ -169,7 +169,7 @@ final class OperationsTrashTest extends WP_UnitTestCase {
 	public function test_stops_once_the_parent_leaves_the_trash(): void {
 		$this->untrash_raw( $this->ids['about'] );
 
-		$job = $this->operations->run( $this->job() );
+		$job = Harness::run_job( $this->operations, $this->job() );
 
 		$this->assertTrue( $job['finished'] );
 		$this->assertSame( 'publish', get_post_status( $this->ids['team'] ) );
@@ -209,7 +209,7 @@ final class OperationsTrashTest extends WP_UnitTestCase {
 	public function test_subpages_core_is_about_to_trash_are_left_to_core(): void {
 		$this->start_core_bulk( 'trash', [ $this->ids['about'], $this->ids['team'] ] );
 
-		$job = $this->operations->run( $this->job() );
+		$job = Harness::run_job( $this->operations, $this->job() );
 
 		$this->assertSame( 'publish', get_post_status( $this->ids['team'] ), 'Core trashes it next in its bulk loop.' );
 		$this->assertSame( 'publish', get_post_status( $this->ids['leadership'] ), 'Its own trash handles its subpages.' );
@@ -221,7 +221,7 @@ final class OperationsTrashTest extends WP_UnitTestCase {
 		$blocked = $this->ids['history'];
 		add_filter( 'pre_trash_post', static fn( $check, $post ) => $post->ID === $blocked ? false : $check, 10, 2 );
 
-		$job = $this->operations->run( $this->job() );
+		$job = Harness::run_job( $this->operations, $this->job() );
 
 		$this->assertSame( 'publish', get_post_status( $blocked ) );
 		$this->assertSame( '', get_post_meta( $blocked, Markers::trashed_key( $this->ids['about'] ), true ) );
@@ -233,7 +233,7 @@ final class OperationsTrashTest extends WP_UnitTestCase {
 		$blocked = $this->ids['team'];
 		add_filter( 'pre_trash_post', static fn( $check, $post ) => $post->ID === $blocked ? true : $check, 10, 2 );
 
-		$job = $this->operations->run( $this->job() );
+		$job = Harness::run_job( $this->operations, $this->job() );
 
 		$this->assertSame( 'publish', get_post_status( $blocked ) );
 		$this->assertSame( 'publish', get_post_status( $this->ids['leadership'] ), 'Not expanded past a page that stayed live.' );

@@ -27,7 +27,7 @@ final class ChangeLogTest extends WP_UnitTestCase {
 
 	public function set_up(): void {
 		parent::set_up();
-		Change_Log::reset_request();
+		Harness::new_request();
 		$this->log   = new Change_Log();
 		$this->admin = self::factory()->user->create( [ 'role' => 'administrator' ] );
 	}
@@ -123,7 +123,7 @@ final class ChangeLogTest extends WP_UnitTestCase {
 
 	public function test_a_stored_change_of_an_action_the_code_does_not_know_reads_as_no_change(): void {
 		$this->log->record( $this->admin, Change_Log::ACTION_SAVE, 'page', $this->entry( 12, [] ) );
-		Change_Log::reset_request();
+		Harness::new_request();
 		$this->assertSame( 'save', $this->log->latest( $this->admin )['action'], 'Precondition: a stored change is read.' );
 		$stored           = get_transient( Change_Log::key( $this->admin ) );
 		$stored['action'] = 'archive';
@@ -168,7 +168,7 @@ final class ChangeLogTest extends WP_UnitTestCase {
 
 	public function test_a_new_request_or_action_starts_a_new_change(): void {
 		$first = $this->log->record( $this->admin, 'trash', 'page', $this->entry( 12, [] ) );
-		Change_Log::reset_request();
+		Harness::new_request();
 		$second = $this->log->record( $this->admin, 'trash', 'page', $this->entry( 20, [] ) );
 		$third  = $this->log->record( $this->admin, 'restore', 'page', $this->entry( 20, [] ) );
 
@@ -193,7 +193,7 @@ final class ChangeLogTest extends WP_UnitTestCase {
 
 	public function test_a_job_s_record_holds_its_root_for_its_change_and_nothing_else(): void {
 		$id = $this->log->record( $this->admin, 'trash', 'page', $this->entry( 12, [ 'moved' => 200 ], true ) );
-		Change_Log::reset_request();
+		Harness::new_request();
 		$writes = [
 			'change' => 0,
 			'record' => 0,
@@ -240,7 +240,7 @@ final class ChangeLogTest extends WP_UnitTestCase {
 	public function test_a_record_is_laid_over_only_its_own_change_s_root_with_a_job(): void {
 		$id = $this->log->record( $this->admin, 'trash', 'page', $this->entry( 12, [ 'moved' => 200 ], true ) );
 		$this->log->record( $this->admin, 'trash', 'page', $this->entry( 20, [ 'moved' => 3 ] ) );
-		Change_Log::reset_request();
+		Harness::new_request();
 
 		$this->log->update( $this->job_of( 'another-change', 12, [ 'moved' => 5 ], [] ), false );
 		$this->log->update( $this->job_of( $id, 20, [ 'moved' => 7 ], [] ), false );
@@ -293,7 +293,7 @@ final class ChangeLogTest extends WP_UnitTestCase {
 		$this->assertCount( 200, $change['roots'] );
 		$this->assertSame( 200, $change['counts']['moved'], 'Its counts are summed.' );
 
-		Change_Log::reset_request();
+		Harness::new_request();
 
 		$this->assertSame( 1, $writes, 'The request’s change is written once, when it ends.' );
 		$stored = get_transient( Change_Log::key( $this->admin ) );
@@ -332,7 +332,7 @@ final class ChangeLogTest extends WP_UnitTestCase {
 		$this->log->mark_shown( $this->admin, $id );
 		$this->log->update( $this->job_of( $id, 12, [ 'moved' => 2 ], [] ), false );
 
-		Change_Log::reset_request();
+		Harness::new_request();
 
 		$this->assertSame( 1, $writes );
 		$stored = $this->stored_change( $this->admin );
@@ -342,7 +342,7 @@ final class ChangeLogTest extends WP_UnitTestCase {
 
 	public function test_a_change_from_an_earlier_request_is_updated_at_once(): void {
 		$id = $this->log->record( $this->admin, 'trash', 'page', $this->entry( 12, [ 'moved' => 200 ], true ) );
-		Change_Log::reset_request();
+		Harness::new_request();
 
 		$this->log->update( $this->job_of( $id, 12, [ 'moved' => 400 ], [] ), true );
 		$this->assertSame( 400, $this->stored_change( $this->admin )['counts']['moved'], 'A background batch writes its progress as it goes.' );
@@ -380,7 +380,7 @@ final class ChangeLogTest extends WP_UnitTestCase {
 		$this->assertNull( $seen, 'The change is not written before the request ends.' );
 		$this->assertSame( 0, $writes );
 		$this->assertSame( 5, $this->log->latest( $this->admin )['roots'][12]['counts']['moved'], 'The request lays the run’s record over its own change too.' );
-		Change_Log::reset_request();
+		Harness::new_request();
 
 		$this->assertSame( 1, $writes, 'The request writes its change once, when it ends.' );
 		$stored = $this->stored_change( $this->admin );
@@ -396,7 +396,7 @@ final class ChangeLogTest extends WP_UnitTestCase {
 
 		// A background run finishes root 12's job before the request ends.
 		$this->in_another_process( fn() => $this->log->update( $this->job_of( $id, 12, [ 'moved' => 5 ], [] ), false ) );
-		Change_Log::reset_request();
+		Harness::new_request();
 
 		$stored = $this->stored_change( $this->admin );
 		$this->assertSame( $id, $stored['id'] );
@@ -425,7 +425,7 @@ final class ChangeLogTest extends WP_UnitTestCase {
 		unset( $change );
 
 		// A later request reads the stored change, as any transient, then its records.
-		Change_Log::reset_request();
+		Harness::new_request();
 		wp_cache_flush();
 		$this->assertIsArray( get_transient( Change_Log::key( $this->admin ) ) );
 		$queries = $wpdb->num_queries;
@@ -454,7 +454,7 @@ final class ChangeLogTest extends WP_UnitTestCase {
 			for ( $root = 1; $root <= 3; $root++ ) {
 				$id = $this->log->record( $this->admin, 'trash', 'page', $this->entry( $root, [], true ) );
 			}
-			Change_Log::reset_request();
+			Harness::new_request();
 			for ( $root = 1; $root <= 3; $root++ ) {
 				$this->log->update( $this->job_of( $id, $root, [ 'moved' => $root ], [] ), 3 === $root );
 			}
@@ -491,7 +491,7 @@ final class ChangeLogTest extends WP_UnitTestCase {
 		$this->assertSame( $main, $this->log->latest( $this->admin )['id'] );
 		$this->assertSame( 'company/about', $this->log->latest( $this->admin )['roots'][4]['path'], 'This site’s change keeps its own root.' );
 		// Writes both changes now, so neither is left for the next test to write.
-		Change_Log::reset_request();
+		Harness::new_request();
 	}
 
 	public function test_a_request_that_saves_on_two_sites_leaves_each_its_own_change(): void {
@@ -521,7 +521,7 @@ final class ChangeLogTest extends WP_UnitTestCase {
 		$beta = $this->page( 'beta' );
 		restore_current_blog();
 		$alpha = $this->page( 'alpha' );
-		Change_Log::reset_request();
+		Harness::new_request();
 
 		wp_update_post(
 			[
@@ -537,10 +537,10 @@ final class ChangeLogTest extends WP_UnitTestCase {
 			]
 		);
 		if ( $end_switched ) {
-			Change_Log::reset_request();
+			Harness::new_request();
 		}
 		restore_current_blog();
-		Change_Log::reset_request();
+		Harness::new_request();
 
 		$main = get_transient( Change_Log::key( $this->admin ) );
 		switch_to_blog( $site );

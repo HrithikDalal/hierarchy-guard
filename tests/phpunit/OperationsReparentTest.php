@@ -74,7 +74,7 @@ final class OperationsReparentTest extends WP_UnitTestCase {
 	}
 
 	public function test_moves_every_live_child_to_the_new_parent_and_marks_it(): void {
-		$job = $this->operations->run( $this->job() );
+		$job = Harness::run_job( $this->operations, $this->job() );
 
 		$this->assertTrue( $job['finished'] );
 		foreach ( [ 'team', 'history' ] as $slug ) {
@@ -89,7 +89,7 @@ final class OperationsReparentTest extends WP_UnitTestCase {
 	}
 
 	public function test_records_one_alias_on_the_new_parent_and_remembers_it_on_the_root(): void {
-		$this->operations->run( $this->job() );
+		Harness::run_job( $this->operations, $this->job() );
 
 		$this->assertSame( [ 'company/about' ], $this->ledger->paths_for( $this->ids['company'] ) );
 		$this->assertSame( [ 'company/about' ], $this->ledger->paths_for( $this->ids['about'] ), 'The page in the trash holds its own path.' );
@@ -107,7 +107,7 @@ final class OperationsReparentTest extends WP_UnitTestCase {
 	public function test_no_alias_is_recorded_when_nothing_moved(): void {
 		add_filter( 'map_meta_cap', static fn(): array => [ 'do_not_allow' ] );
 
-		$job = $this->operations->run( $this->job( self::factory()->user->create( [ 'role' => 'editor' ] ) ) );
+		$job = Harness::run_job( $this->operations, $this->job( self::factory()->user->create( [ 'role' => 'editor' ] ) ) );
 
 		$this->assertSame( 0, $job['counts']['moved'] );
 		$this->assertSame( [], $this->ledger->paths_for( $this->ids['company'] ) );
@@ -116,7 +116,7 @@ final class OperationsReparentTest extends WP_UnitTestCase {
 	public function test_a_renamed_child_keeps_its_old_url_on_record(): void {
 		$this->page( 'team', $this->ids['company'] );
 
-		$job = $this->operations->run( $this->job() );
+		$job = Harness::run_job( $this->operations, $this->job() );
 
 		$this->assertSame( 'team-2', get_post( $this->ids['team'] )->post_name );
 		$this->assertSame( 'team-2', Markers::decode_moved( get_post_meta( $this->ids['team'], Markers::moved_key( $this->ids['about'] ), true ) )['assigned'] );
@@ -136,7 +136,7 @@ final class OperationsReparentTest extends WP_UnitTestCase {
 			4
 		);
 
-		$job = $this->operations->run( $this->job( $editor ) );
+		$job = Harness::run_job( $this->operations, $this->job( $editor ) );
 
 		$this->assertSame( $this->ids['company'], (int) get_post( $this->ids['team'] )->post_parent );
 		$this->assertSame( $this->ids['about'], (int) get_post( $locked )->post_parent );
@@ -149,7 +149,7 @@ final class OperationsReparentTest extends WP_UnitTestCase {
 	public function test_system_contexts_skip_capability_checks(): void {
 		add_filter( 'map_meta_cap', static fn(): array => [ 'do_not_allow' ] );
 
-		$this->assertSame( 2, $this->operations->run( $this->job( 0 ) )['counts']['moved'] );
+		$this->assertSame( 2, Harness::run_job( $this->operations, $this->job( 0 ) )['counts']['moved'] );
 	}
 
 	public function test_a_budget_of_one_moves_one_child_per_step(): void {
@@ -181,7 +181,7 @@ final class OperationsReparentTest extends WP_UnitTestCase {
 	public function test_stops_once_the_parent_leaves_the_trash(): void {
 		$this->untrash_raw( $this->ids['about'] );
 
-		$job = $this->operations->run( $this->job() );
+		$job = Harness::run_job( $this->operations, $this->job() );
 
 		$this->assertTrue( $job['finished'] );
 		$this->assertSame( 0, $job['counts']['moved'] );
@@ -191,7 +191,7 @@ final class OperationsReparentTest extends WP_UnitTestCase {
 	public function test_a_target_that_went_to_the_trash_is_passed_for_the_next_live_ancestor(): void {
 		$this->trash_raw( $this->ids['company'] );
 
-		$job = $this->operations->run( $this->job() );
+		$job = Harness::run_job( $this->operations, $this->job() );
 
 		$this->assertSame( 0, $job['to'] );
 		$this->assertSame( 0, (int) get_post( $this->ids['team'] )->post_parent );
@@ -203,7 +203,7 @@ final class OperationsReparentTest extends WP_UnitTestCase {
 		$wpdb->delete( $wpdb->posts, [ 'ID' => $this->ids['company'] ] );
 		clean_post_cache( $this->ids['company'] );
 
-		$job = $this->operations->run( $this->job() );
+		$job = Harness::run_job( $this->operations, $this->job() );
 
 		$this->assertSame( 0, $job['to'] );
 		$this->assertSame( 0, (int) get_post( $this->ids['team'] )->post_parent, 'Moved to the top level, not under a page that is gone.' );
@@ -212,7 +212,7 @@ final class OperationsReparentTest extends WP_UnitTestCase {
 	public function test_children_core_is_about_to_trash_are_left_to_core(): void {
 		$this->start_core_bulk( 'trash', [ $this->ids['about'], $this->ids['team'] ] );
 
-		$job = $this->operations->run( $this->job() );
+		$job = Harness::run_job( $this->operations, $this->job() );
 
 		$this->assertSame( $this->ids['about'], (int) get_post( $this->ids['team'] )->post_parent, 'Core trashes it next in its bulk loop.' );
 		$this->assertSame( $this->ids['company'], (int) get_post( $this->ids['history'] )->post_parent );
@@ -224,7 +224,7 @@ final class OperationsReparentTest extends WP_UnitTestCase {
 		update_post_meta( $this->ids['team'], '_edit_lock', time() . ':' . self::factory()->user->create( [ 'role' => 'editor' ] ) );
 		$this->start_core_bulk( 'trash', [ $this->ids['about'], $this->ids['team'] ] );
 
-		$job = $this->operations->run( $this->job() );
+		$job = Harness::run_job( $this->operations, $this->job() );
 
 		$this->assertSame( $this->ids['company'], (int) get_post( $this->ids['team'] )->post_parent, 'Core passes over a page someone is editing, so it is not left under the trashed page.' );
 		$this->assertSame( 2, $job['counts']['moved'] );
@@ -233,7 +233,7 @@ final class OperationsReparentTest extends WP_UnitTestCase {
 	public function test_a_selected_subpage_after_an_id_core_stops_at_moves_up_with_the_others(): void {
 		$this->start_core_bulk( 'trash', [ $this->ids['about'], -$this->ids['team'], $this->ids['team'] ] );
 
-		$job = $this->operations->run( $this->job() );
+		$job = Harness::run_job( $this->operations, $this->job() );
 
 		$this->assertSame( $this->ids['company'], (int) get_post( $this->ids['team'] )->post_parent, 'Core stops at the negative ID and never reaches it.' );
 		$this->assertSame( 2, $job['counts']['moved'] );
@@ -250,7 +250,7 @@ final class OperationsReparentTest extends WP_UnitTestCase {
 			3
 		);
 
-		$this->operations->run( $this->job() );
+		Harness::run_job( $this->operations, $this->job() );
 
 		$this->assertSame( [ [ [ $this->ids['team'], $this->ids['history'] ], $this->ids['about'], $this->ids['company'] ] ], $seen );
 	}

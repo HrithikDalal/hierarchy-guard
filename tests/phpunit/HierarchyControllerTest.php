@@ -43,7 +43,7 @@ final class HierarchyControllerTest extends WP_UnitTestCase {
 		delete_option( Settings::OPTION );
 		delete_option( Root_List::OPTION );
 		Post_Types::reset();
-		Change_Log::reset_request();
+		Harness::new_request();
 		$this->set_permalink_structure( '/%postname%/' );
 		$this->admin = self::factory()->user->create( [ 'role' => 'administrator' ] );
 		wp_set_current_user( $this->admin );
@@ -160,7 +160,7 @@ final class HierarchyControllerTest extends WP_UnitTestCase {
 		$this->assertNull( $this->get( '/posts/' . $this->ids['about'] . '/hierarchy' )->get_data()['latest_change'], 'Another user’s change is not this user’s.' );
 		wp_set_current_user( $this->admin );
 
-		Change_Log::reset_request();
+		Harness::new_request();
 		wp_trash_post( $this->ids['team'] );
 		$this->assertNull( $this->get( '/posts/' . $this->ids['about'] . '/hierarchy' )->get_data()['latest_change'], 'A trash replaced the save.' );
 	}

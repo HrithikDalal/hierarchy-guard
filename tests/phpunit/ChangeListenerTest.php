@@ -42,7 +42,7 @@ final class ChangeListenerTest extends WP_UnitTestCase {
 		delete_option( Settings::OPTION );
 		delete_option( Root_List::OPTION );
 		Post_Types::reset();
-		Change_Log::reset_request();
+		Harness::new_request();
 		$this->set_permalink_structure( '/%postname%/' );
 		// These tests exercise core's own trash behaviour, which the keep policy leaves untouched.
 		add_filter( 'hierarchy_guard_trash_policy', static fn(): string => Settings::POLICY_KEEP );
@@ -259,7 +259,7 @@ final class ChangeListenerTest extends WP_UnitTestCase {
 		// Back at its old path without a save, as a raw move makes it: the entry stays.
 		$wpdb->update( $wpdb->posts, [ 'post_name' => 'about' ], [ 'ID' => $this->about ] );
 		clean_post_cache( $this->about );
-		Change_Log::reset_request();
+		Harness::new_request();
 
 		wp_update_post(
 			[
@@ -293,7 +293,7 @@ final class ChangeListenerTest extends WP_UnitTestCase {
 		$this->assertSame( [ $this->about, $this->team ], array_keys( $first['roots'] ) );
 		$this->assertSame( 'company/company-info/team', $first['roots'][ $this->team ]['path'] );
 
-		Change_Log::reset_request();
+		Harness::new_request();
 		wp_update_post(
 			[
 				'ID'          => $this->team,
@@ -304,7 +304,7 @@ final class ChangeListenerTest extends WP_UnitTestCase {
 		$this->assertNotSame( $first['id'], $second['id'] );
 		$this->assertSame( [ $this->team ], array_keys( $second['roots'] ) );
 
-		Change_Log::reset_request();
+		Harness::new_request();
 		remove_all_filters( 'hierarchy_guard_trash_policy' );
 		wp_trash_post( $this->company );
 		$this->assertSame( 'trash', $this->log->latest( $user )['action'], 'A trash replaces the save.' );
@@ -358,7 +358,7 @@ final class ChangeListenerTest extends WP_UnitTestCase {
 		);
 
 		$this->bulk_edit( $ids, $target );
-		Change_Log::reset_request();
+		Harness::new_request();
 
 		$this->assertCount( 20, $this->log->latest( $user )['roots'] );
 		$this->assertSame( 1, $writes, 'One write for the whole Bulk Edit, not one per page.' );
@@ -401,7 +401,7 @@ final class ChangeListenerTest extends WP_UnitTestCase {
 		$user = self::factory()->user->create( [ 'role' => 'administrator' ] );
 		wp_set_current_user( $user );
 		$made   = function ( callable $save ) use ( $user ): array {
-			Change_Log::reset_request();
+			Harness::new_request();
 			$save();
 			$change = $this->log->latest( $user );
 			return [ $change['origin'], $change['shown'] ];
