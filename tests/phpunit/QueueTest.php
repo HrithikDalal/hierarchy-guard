@@ -226,6 +226,37 @@ final class QueueTest extends WP_UnitTestCase {
 		$this->assertSame( 0, $this->queue->lock( 10 ) );
 	}
 
+	public function test_the_earliest_run_asked_for_wins(): void {
+		$this->queue->schedule( 300 );
+		$this->assertGreaterThanOrEqual( time() + 299, wp_next_scheduled( Queue::HOOK ), 'Precondition: due when a lock expires.' );
+
+		$this->queue->schedule();
+
+		$this->assertLessThanOrEqual( time(), wp_next_scheduled( Queue::HOOK ), 'A run asked for now is due now.' );
+		$this->assertCount( 1, array_filter( _get_cron_array(), static fn( array $hooks ): bool => isset( $hooks[ Queue::HOOK ] ) ), 'One run, not two.' );
+		$this->queue->schedule( 300 );
+		$this->assertLessThanOrEqual( time(), wp_next_scheduled( Queue::HOOK ), 'A later one doesn’t push it back.' );
+	}
+
+	/**
+	 * @runInSeparateProcess
+	 * @preserveGlobalState disabled
+	 */
+	public function test_the_earliest_run_asked_for_wins_in_action_scheduler(): void {
+		require_once __DIR__ . '/stubs/action-scheduler.php';
+		Action_Scheduler_Stub::$on = true;
+		$queue                     = new Queue();
+		$queue->schedule( 300 );
+		$this->assertSame( [ Queue::HOOK ], Action_Scheduler_Stub::$queued, 'Precondition.' );
+
+		$queue->schedule();
+
+		$this->assertSame( [ Queue::HOOK ], array_values( Action_Scheduler_Stub::$queued ), 'One run, not two.' );
+		$this->assertLessThanOrEqual( time(), max( Action_Scheduler_Stub::$due ), 'Due now.' );
+		$queue->schedule( 300 );
+		$this->assertLessThanOrEqual( time(), max( Action_Scheduler_Stub::$due ), 'A later one doesn’t push it back.' );
+	}
+
 	public function test_schedule_uses_wp_cron_without_action_scheduler(): void {
 		$this->assertFalse( function_exists( 'as_enqueue_async_action' ), 'Precondition: Action Scheduler is not loaded in the test site.' );
 		$this->assertFalse( $this->queue->is_scheduled() );
