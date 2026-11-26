@@ -34,13 +34,24 @@ final class YoastCompatTest extends WP_UnitTestCase {
 	 */
 	private array $ids;
 
+	/**
+	 * The test that runs with Yoast SEO active but without its post watcher
+	 * class, as after Yoast moves it to another namespace.
+	 */
+	private const WITHOUT_WATCHER = 'test_a_yoast_without_its_post_watcher_class_is_reported_and_the_trash_finishes';
+
 	public function set_up(): void {
 		// Here rather than before the class, which also runs in the parent process.
-		require_once __DIR__ . '/stubs/yoast-watcher.php';
+		if ( self::WITHOUT_WATCHER !== $this->getName( false ) ) {
+			require_once __DIR__ . '/stubs/yoast-watcher.php';
+		}
 		require_once __DIR__ . '/stubs/yoast-main.php';
 		parent::set_up();
 		$this->set_permalink_structure( '/%postname%/' );
 		$this->ids = $this->make_tree();
+		if ( ! class_exists( Indexable_Post_Watcher::class ) ) {
+			return;
+		}
 
 		YoastSEO()->classes->unreachable = false;
 
@@ -139,6 +150,32 @@ final class YoastCompatTest extends WP_UnitTestCase {
 				[
 					'HierarchyGuard\\Compat\\Yoast::watcher(): Yoast SEO is active, but its post watcher could not be reached: The container is not ready.',
 					'HierarchyGuard\\Compat\\Yoast::watcher(): Yoast SEO is active, but its post watcher could not be reached: The container is not ready.',
+				],
+				$reports,
+				'Once for the step, once for the run.'
+			);
+		}
+	}
+
+	public function test_a_yoast_without_its_post_watcher_class_is_reported_and_the_trash_finishes(): void {
+		$this->assertFalse( class_exists( Indexable_Post_Watcher::class ), 'Precondition: Yoast SEO is active, its watcher class is not.' );
+
+		$reports = $this->reports(
+			function (): void {
+				wp_trash_post( $this->ids['about'] );
+				( new Yoast() )->rebuild_pending();
+			}
+		);
+
+		$this->assertSame( $this->ids['company'], (int) get_post( $this->ids['team'] )->post_parent, 'The trash moved them up.' );
+		$this->assertSame( $this->ids['company'], (int) get_post( $this->ids['history'] )->post_parent );
+		$this->assertSame( '', get_post_meta( $this->ids['team'], Yoast::PENDING, true ), 'No page waits for a watcher that is not there.' );
+		$this->assertFalse( wp_next_scheduled( Yoast::HOOK ) );
+		if ( null !== $reports ) {
+			$this->assertSame(
+				[
+					'HierarchyGuard\\Compat\\Yoast::watcher(): Yoast SEO is active, but its post watcher could not be reached.',
+					'HierarchyGuard\\Compat\\Yoast::watcher(): Yoast SEO is active, but its post watcher could not be reached.',
 				],
 				$reports,
 				'Once for the step, once for the run.'
