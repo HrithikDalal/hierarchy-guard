@@ -13,6 +13,7 @@ use HierarchyGuard\Batch\Queue;
 use HierarchyGuard\Export\Csv;
 use HierarchyGuard\Ledger;
 use HierarchyGuard\Overview;
+use HierarchyGuard\Paths;
 use HierarchyGuard\Post_Types;
 use HierarchyGuard\REST\Hierarchy_Controller;
 use HierarchyGuard\Redirects\Pairs;
@@ -233,7 +234,7 @@ final class Notices {
 			'sentence' => $served ? self::served_sentence( $n, $shown ) : self::unserved_sentence( $n, $shown, $provider ),
 			/* translators: %s: number of redirects, such as 12 or 1,000+. */
 			'view'     => $served ? '' : sprintf( __( 'View redirects (%s)', 'hierarchy-guard' ), $shown ),
-			'setup'    => self::setup_url( $type, $provider ),
+			'setup'    => self::setup_url( $provider ),
 		];
 	}
 
@@ -274,25 +275,25 @@ final class Notices {
 	}
 
 	/**
-	 * Where to set up redirects, by what stops the server
-	 * (Server::switch_refusal()): built-in redirects off, their checkbox;
-	 * plain permalinks, the Redirects tab, whose notice names them and links
-	 * to Permalink settings. With the switches on, the server serves the
+	 * Where to set up redirects, by the site's switches that stop the server
+	 * (Server::switch_refusal()), the same for every type: built-in
+	 * redirects off, their checkbox; plain permalinks, whether built-in
+	 * redirects are on or off, the Redirects tab, whose notices name each
+	 * and link to its setting. With the switches on, the server serves the
 	 * type, or the type isn't viewable, which no setting changes: nothing is
 	 * offered. Nor is it while a redirect plugin is detected, or to a user
-	 * who can't change the settings. Every notice and nudge that offers "Set
-	 * up redirects" reads it.
+	 * who can't change the settings. Every notice, nudge and modal that
+	 * offers "Set up redirects" reads it.
 	 *
-	 * @param string                   $type     Post type name.
 	 * @param array<string,mixed>|null $provider The redirect plugin detected, or null.
 	 * @return string URL, or ''.
 	 */
-	public static function setup_url( string $type, ?array $provider ): string {
-		if ( null !== $provider || ! current_user_can( 'manage_options' ) || Server::serves( $type ) ) {
+	public static function setup_url( ?array $provider ): string {
+		if ( null !== $provider || ! current_user_can( 'manage_options' ) ) {
 			return '';
 		}
 		return match ( Server::switch_refusal() ) {
-			Server::REFUSAL_OFF   => Settings_Page::redirects_url(),
+			Server::REFUSAL_OFF   => Paths::pretty() ? Settings_Page::redirects_url() : Settings_Page::url( Settings_Page::TAB_REDIRECTS ),
 			Server::REFUSAL_PLAIN => Settings_Page::url( Settings_Page::TAB_REDIRECTS ),
 			null                  => '',
 		};
@@ -415,8 +416,8 @@ final class Notices {
 				]
 			);
 		}
-		if ( $this->wants_nudge( $post_type ) ) {
-			$this->render_nudge( self::setup_url( $post_type, $this->providers->detect() ) );
+		if ( $this->wants_nudge() ) {
+			$this->render_nudge( self::setup_url( $this->providers->detect() ) );
 		}
 	}
 
@@ -615,15 +616,14 @@ final class Notices {
 	}
 
 	/**
-	 * Whether to nudge this user to set up redirects on a type's list: old
-	 * URLs were recorded, setting redirects up is offered (setup_url()),
-	 * and the user has not dismissed the nudge.
+	 * Whether to nudge this user to set up redirects: old URLs were
+	 * recorded, setting redirects up is offered (setup_url()), and the user
+	 * has not dismissed the nudge.
 	 *
-	 * @param string $type The list's post type.
 	 * @return bool
 	 */
-	public function wants_nudge( string $type ): bool {
-		if ( '' === self::setup_url( $type, $this->providers->detect() ) ) {
+	public function wants_nudge(): bool {
+		if ( '' === self::setup_url( $this->providers->detect() ) ) {
 			return false;
 		}
 		$dismissed = explode( ',', (string) get_user_meta( get_current_user_id(), 'dismissed_wp_pointers', true ) );

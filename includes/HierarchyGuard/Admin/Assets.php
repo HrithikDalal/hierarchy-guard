@@ -276,7 +276,7 @@ final class Assets {
 			Contract::CONFIG_SERVED      => Server::serves( self::screen_type() ),
 			Contract::CONFIG_URLS_CHANGE => Paths::pretty(),
 			Contract::CONFIG_PROVIDER    => Providers::described( $provider ),
-			Contract::CONFIG_SETUP_URL   => Notices::setup_url( self::screen_type(), $provider ),
+			Contract::CONFIG_SETUP_URL   => Notices::setup_url( $provider ),
 			Contract::CONFIG_POLICY_URL  => current_user_can( 'manage_options' ) ? Settings_Page::policy_url() : '',
 			Contract::CONFIG_POLICY      => Settings::trash_policy(),
 			Contract::CONFIG_POLICIES    => Settings::POLICIES,

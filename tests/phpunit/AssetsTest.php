@@ -172,7 +172,7 @@ final class AssetsTest extends WP_UnitTestCase {
 		$this->assertFalse( $config['served'] );
 		$this->assertFalse( $config['urlsChange'], 'This test site has plain permalinks.' );
 		$this->assertNull( $config['provider'] );
-		$this->assertSame( admin_url( 'options-general.php?page=hierarchy-guard#hierarchy-guard-redirects' ), $config['setupUrl'], 'Nothing serves a screen of no type, and no redirect plugin is active.' );
+		$this->assertSame( admin_url( 'options-general.php?page=hierarchy-guard&tab=redirects' ), $config['setupUrl'], 'This test site has plain permalinks and built-in redirects off: the Redirects tab names both.' );
 		$this->assertSame( admin_url( 'options-general.php?page=hierarchy-guard#hierarchy-guard-trash-policy' ), $config['policyUrl'] );
 		$this->assertSame( Settings::POLICY_REPARENT, $config['policy'] );
 		$this->assertSame( [ 'reparent', 'trash_children', 'keep' ], $config['policies'], 'The trash dialog’s options, in order.' );
