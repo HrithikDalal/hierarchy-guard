@@ -390,9 +390,9 @@ final class Trash_Handler {
 		}
 
 		if ( $queued ) {
-			$done    = (int) $counts['moved'] + (int) $counts['trashed'] + (int) $counts['restored'] + (int) $counts['kept'] + (int) $counts['left'];
-			$more    = (int) $job['total'] - $done;
-			$lines[] = $more > 0 && (int) $job['total'] < Subtree::count_cap()
+			$progress = Operations::progress( $job );
+			$more     = null === $progress['total'] ? 0 : $progress['total'] - $progress['done'];
+			$lines[]  = $more > 0
 				? sprintf( '%s more are queued. Run `wp hierarchy-guard process-jobs` to finish now.', number_format( $more ) )
 				: 'The rest are queued. Run `wp hierarchy-guard process-jobs` to finish now.';
 		}

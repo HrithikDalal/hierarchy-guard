@@ -152,6 +152,37 @@ final class OperationsTrashTest extends WP_UnitTestCase {
 		$this->assertSame( 'publish', get_post_status( $this->ids['team'] ) );
 	}
 
+	public function test_progress_counts_each_subpage_handled_once_and_tells_no_total_at_the_cap(): void {
+		$job           = Operations::new_job( Operations::TYPE_TRASH, $this->ids['about'], 'page', 0, [ 'total' => 40 ] );
+		$job['counts'] = array_merge(
+			$job['counts'],
+			[
+				'moved'    => 1,
+				'trashed'  => 2,
+				'restored' => 4,
+				'kept'     => 8,
+				'left'     => 16,
+				'denied'   => 8,
+				'renamed'  => 1,
+			]
+		);
+
+		$this->assertSame(
+			[
+				'done'  => 31,
+				'total' => 40,
+			],
+			Operations::progress( $job ),
+			'Denied subpages are among the kept, renamed ones among the moved.'
+		);
+		$job['total'] = 999;
+		$this->assertSame( 999, Operations::progress( $job )['total'] );
+		$job['total'] = 1000;
+		$this->assertNull( Operations::progress( $job )['total'], 'At the cap, the total is only where counting stopped.' );
+		$job['total'] = 0;
+		$this->assertNull( Operations::progress( $job )['total'] );
+	}
+
 	public function test_subpages_core_is_about_to_trash_are_left_to_core(): void {
 		$this->start_core_bulk( 'trash', [ $this->ids['about'], $this->ids['team'] ] );
 

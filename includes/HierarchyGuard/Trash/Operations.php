@@ -140,6 +140,26 @@ final class Operations {
 	}
 
 	/**
+	 * How far a job has got: the subpages it has handled, and how many there
+	 * are in all, or null when that isn't known, as for a total counted up
+	 * to the cap, which is only where counting stopped.
+	 *
+	 * @param array<string,mixed> $job Job.
+	 * @return array{done:int,total:int|null}
+	 */
+	public static function progress( array $job ): array {
+		$done = 0;
+		foreach ( array_diff( Change_Log::COUNT_KEYS, Change_Log::RECOUNT_KEYS ) as $key ) {
+			$done += (int) ( $job['counts'][ $key ] ?? 0 );
+		}
+		$total = (int) $job['total'];
+		return [
+			'done'  => $done,
+			'total' => $total > 0 && $total < Subtree::count_cap() ? $total : null,
+		];
+	}
+
+	/**
 	 * A fresh job.
 	 *
 	 * @param string              $type      One of the TYPE_ constants.

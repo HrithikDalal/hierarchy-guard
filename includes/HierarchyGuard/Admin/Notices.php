@@ -23,6 +23,7 @@ use HierarchyGuard\Redirects\Server;
 use HierarchyGuard\Settings;
 use HierarchyGuard\Subtree;
 use HierarchyGuard\Trash\Change_Log;
+use HierarchyGuard\Trash\Operations;
 use WP_Post;
 use WP_Screen;
 
@@ -120,7 +121,7 @@ final class Notices {
 		$this->log->mark_shown( get_current_user_id(), (string) $change['id'] );
 		$this->shown = $change;
 
-		$extra = array_map( 'esc_html', self::sentences( $change ) );
+		$extra = array_map( 'esc_html', $this->told( $change ) );
 		if ( [] === $extra ) {
 			return $messages;
 		}
@@ -537,18 +538,7 @@ final class Notices {
 		$first   = array_slice( $running, 0, self::MAX_PROGRESS );
 		_prime_post_caches( array_map( static fn( array $root ): int => (int) $root['root'], $first ), false, false );
 
-		$out = [];
-		foreach ( $first as $root ) {
-			$job = $this->queue->load( (int) $root['root'] );
-			if ( null === $job || $job['change'] !== $change['id'] ) {
-				continue;
-			}
-			$counts = (array) $job['counts'];
-			$done   = (int) $counts['moved'] + (int) $counts['trashed'] + (int) $counts['restored'] + (int) $counts['kept'] + (int) $counts['left'];
-			$total  = (int) $job['total'];
-			// A total at the cap is only where counting stopped, so it isn't told.
-			$out[] = self::progress_sentence( (string) $change['action'], (string) $root['policy'], Overview::title( (int) $root['root'] ), $done, $total < Subtree::count_cap() ? $total : 0 );
-		}
+		$out = array_values( array_filter( array_map( fn( array $root ): string => $this->root_progress( $change, $root ), $first ) ) );
 
 		$rest = count( $running ) - count( $first );
 		if ( $rest > 0 && [] !== $out ) {
@@ -556,6 +546,23 @@ final class Notices {
 			$out[] = sprintf( _n( 'The subpages of %s more page are still being processed in the background.', 'The subpages of %s more pages are still being processed in the background.', $rest, 'hierarchy-guard' ), number_format_i18n( $rest ) );
 		}
 		return $out;
+	}
+
+	/**
+	 * One root's progress sentence, '' when the change's job for it no
+	 * longer runs.
+	 *
+	 * @param array<string,mixed> $change The user's change.
+	 * @param array<string,mixed> $root   One of its roots.
+	 * @return string
+	 */
+	private function root_progress( array $change, array $root ): string {
+		$job = $this->queue->job_for( (int) $root['root'], (string) $change['id'] );
+		if ( null === $job ) {
+			return '';
+		}
+		$progress = Operations::progress( $job );
+		return self::progress_sentence( (string) $change['action'], (string) $root['policy'], Overview::title( (int) $root['root'] ), $progress['done'], $progress['total'] ?? 0 );
 	}
 
 	/**
@@ -620,6 +627,18 @@ final class Notices {
 	}
 
 	/**
+	 * What core's message adds for a change: what happened to the subpages,
+	 * then, while a job of the change still runs, that the rest are on
+	 * their way.
+	 *
+	 * @param array<string,mixed> $change A change from Change_Log.
+	 * @return string[]
+	 */
+	public function told( array $change ): array {
+		return array_merge( self::sentences( $change ), $this->rest_sentences( $change ) );
+	}
+
+	/**
 	 * What happened to the subpages, one translatable sentence each.
 	 *
 	 * @param array<string,mixed> $change A change from Change_Log.
@@ -629,26 +648,36 @@ final class Notices {
 		$roots  = array_values( (array) $change['roots'] );
 		$single = 1 === count( $roots ) ? $roots[0] : null;
 		$counts = array_map( 'intval', (array) $change['counts'] );
-		$out    = [];
 
 		// Only a trash or a restore is told in core's messages; a save here fails loudly.
-		$out = match ( $change['action'] ) {
+		return match ( $change['action'] ) {
 			Change_Log::ACTION_TRASH   => self::trash_sentences( $counts, $single, $roots ),
 			Change_Log::ACTION_RESTORE => self::restore_sentences( $counts, $single ),
 		};
+	}
 
-		foreach ( $roots as $root ) {
-			if ( ! empty( $root['job'] ) ) {
-				$out[] = Settings::POLICY_TRASH_CHILDREN === $root['policy']
+	/**
+	 * That the rest of the subpages are on their way, for the first root
+	 * whose job for this change still runs; nothing once every job finished
+	 * or a newer one replaced it.
+	 *
+	 * @param array<string,mixed> $change A change from Change_Log.
+	 * @return string[]
+	 */
+	private function rest_sentences( array $change ): array {
+		foreach ( (array) $change['roots'] as $root ) {
+			if ( empty( $root['job'] ) || null === $this->queue->job_for( (int) $root['root'], (string) $change['id'] ) ) {
+				continue;
+			}
+			return [
+				Settings::POLICY_TRASH_CHILDREN === $root['policy']
 					/* translators: "The rest" are the subpages not yet moved to the Trash. */
 					? __( 'The rest are still going to the Trash in the background.', 'hierarchy-guard' )
 					/* translators: "The rest" are the subpages not yet moved. */
-					: __( 'The rest are still moving in the background.', 'hierarchy-guard' );
-				break;
-			}
+					: __( 'The rest are still moving in the background.', 'hierarchy-guard' ),
+			];
 		}
-
-		return $out;
+		return [];
 	}
 
 	/**

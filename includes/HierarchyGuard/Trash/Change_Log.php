@@ -43,6 +43,13 @@ final class Change_Log {
 	public const COUNT_KEYS = [ 'moved', 'trashed', 'restored', 'kept', 'denied', 'left', 'renamed' ];
 
 	/**
+	 * The counts that count some subpages a second time: denied ones are
+	 * among the kept, renamed ones among the moved. Every other count takes
+	 * each subpage a job handled once.
+	 */
+	public const RECOUNT_KEYS = [ 'denied', 'renamed' ];
+
+	/**
 	 * What a change did. Each place that reads one matches every action,
 	 * with no default, so a new one fails until each place handles it. A
 	 * stored change of an action not on ACTIONS is read as no change.
