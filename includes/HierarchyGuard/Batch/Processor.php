@@ -112,10 +112,11 @@ final class Processor {
 	 * next run is scheduled before the first step, so a run that dies still
 	 * leaves one, and again when the run stops for time, in case a run beside
 	 * it cleared it. At the end the run is cleared, unless a root this run
-	 * could step is left, and the watchdog too once no root is left. A root
-	 * another process holds is passed over: that process schedules its own
-	 * next run. So is a root whose step failed, reported under WP_DEBUG: the
-	 * watchdog restarts it, and the roots behind it go on. A root whose step
+	 * could step is left. A root another process holds is passed over: that
+	 * process schedules its own next run, and in case it died, a run left
+	 * with only such roots is due when the first of their locks expires. So
+	 * is a root whose step failed, reported under WP_DEBUG: the watchdog
+	 * restarts it, and the roots behind it go on. A root whose step
 	 * killed the run, past what a catch can stop, is passed over for the
 	 * same reason, by the next run and by the runs after a time stop, until
 	 * a run ends or the watchdog retries it: the stepping note carries up to
@@ -143,6 +144,7 @@ final class Processor {
 		$carried = $this->queue->passed_over();
 		$passed  = $carried;
 		$skip    = $carried;
+		$busy    = [];
 		$this->queue->forget_queued();
 		$this->queue->schedule();
 		do {
@@ -161,8 +163,12 @@ final class Processor {
 				$passed[] = $root_id;
 				$this->queue->mark_stepping( $root_id, $carried );
 				try {
-					if ( in_array( $this->run( $root_id, max( 1, $left ) )['state'], [ 'busy', 'idle' ], true ) ) {
+					$state = $this->run( $root_id, max( 1, $left ) )['state'];
+					if ( in_array( $state, [ 'busy', 'idle' ], true ) ) {
 						$skip[] = $root_id;
+					}
+					if ( 'busy' === $state ) {
+						$busy[] = $root_id;
 					}
 				} catch ( Throwable $e ) {
 					$skip[] = $root_id;
@@ -179,11 +185,27 @@ final class Processor {
 			}
 		} while ( [] !== $roots );
 
+		$this->wind_up( $skip, $busy );
+	}
+
+	/**
+	 * Ends a run that went through every root it could: the next run is
+	 * cleared, unless a root it could step is left. When the roots left
+	 * include some another process holds, it is due when the first of their
+	 * locks expires, or now if they are free already: that process may have
+	 * died with them.
+	 *
+	 * @param int[] $skip Roots the run passed over.
+	 * @param int[] $busy Those of them another process held.
+	 */
+	private function wind_up( array $skip, array $busy ): void {
 		$this->queue->end_stepping();
 		$this->queue->unschedule();
 		$waiting = $this->queue->roots( self::ROOTS_PER_READ + count( $skip ) );
 		if ( [] !== array_diff( $waiting, $skip ) ) {
 			$this->queue->schedule();
+		} elseif ( [] !== array_intersect( $waiting, $busy ) ) {
+			$this->queue->schedule( max( 0, $this->queue->lock_expiry( $busy ) - time() ) );
 		}
 	}
 

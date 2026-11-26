@@ -360,6 +360,25 @@ final class Queue {
 	}
 
 	/**
+	 * When the first of these roots' locks expires: a lock's value is its
+	 * expiry, as lock() and extend() set it.
+	 *
+	 * @param int[] $roots Root pages.
+	 * @return int A Unix time, or 0 when none of them is locked.
+	 */
+	public function lock_expiry( array $roots ): int {
+		global $wpdb;
+
+		$names = array_map( [ self::class, 'lock_option' ], array_values( array_unique( array_map( 'intval', $roots ) ) ) );
+		if ( [] === $names ) {
+			return 0;
+		}
+		$placeholders = implode( ',', array_fill( 0, count( $names ), '%s' ) );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- $placeholders holds only %s, one per lock; a lock is read fresh, as lock() reads it.
+		return (int) $wpdb->get_var( $wpdb->prepare( "SELECT MIN( CAST( option_value AS UNSIGNED ) ) FROM {$wpdb->options} WHERE option_name IN ( {$placeholders} )", $names ) );
+	}
+
+	/**
 	 * Releases a root's lock, unless another process has taken it over since.
 	 *
 	 * @param int $root_id Root page.
