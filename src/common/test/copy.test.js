@@ -305,6 +305,40 @@ describe( 'the trash dialog', () => {
 		expect( () => previewError( 'delete' ) ).toThrow();
 	} );
 
+	it( 'says what restoring brings back in the words the server prints', () => {
+		try {
+			config.policyCopy = {
+				...printedCopy( true ),
+				trash_children: {
+					label: 'Trash subpages too',
+					description: 'Printed restore words.',
+				},
+			};
+			expect(
+				initialSentence( 'Team', 2, false, 'trash_children', true )
+			).toBe(
+				'“Team” has 2 subpages. The subpages go to the Trash too. Printed restore words.'
+			);
+			expect(
+				bulkSentence(
+					{
+						pages: [ team ],
+						total: { count: 3, capped: false },
+						more: 0,
+					},
+					'trash_children',
+					1,
+					1000,
+					true
+				)
+			).toBe(
+				'1 of the selected pages has subpages, 3 in all. The subpages go to the Trash too. Printed restore words.'
+			);
+		} finally {
+			config.policyCopy = printedCopy( true );
+		}
+	} );
+
 	it( 'reads the label and description of a policy for several pages from the server', () => {
 		try {
 			config.policyCopy = {
