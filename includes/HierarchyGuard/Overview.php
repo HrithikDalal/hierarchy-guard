@@ -71,8 +71,7 @@ final class Overview {
 		$subpages = $this->subpages( $post, $children_page, $per_page );
 
 		$descendants = $subpages['children_total'] > 0 ? Subtree::count_live_descendants( $id, $type, $cap ) : 0;
-		$policy      = Trash_Handler::policy_for( $post );
-		$fallback    = Settings::POLICY_TRASH_CHILDREN === $policy && $descendants > $cap;
+		$applied     = Trash_Handler::effective_policy( Trash_Handler::policy_for( $post ), $descendants );
 		$to          = Subtree::nearest_live_ancestor( $post );
 		$provider    = $this->providers->detect();
 
@@ -93,8 +92,8 @@ final class Overview {
 				'served'   => Server::serves( $type ),
 				'provider' => Providers::described( $provider ),
 			],
-			'trash_policy'   => $fallback ? Settings::POLICY_REPARENT : $policy,
-			'trash_fallback' => $fallback,
+			'trash_policy'   => $applied['policy'],
+			'trash_fallback' => $applied['fallback'],
 			'trash_to'       => $to > 0 ? self::ref( $to ) : null,
 			'list_url'       => List_Table::filter_url( $type, $id ),
 		];

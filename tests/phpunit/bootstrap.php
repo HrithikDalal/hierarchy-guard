@@ -27,6 +27,11 @@ tests_add_filter(
 	}
 );
 
+// A test class that runs with the Trash turned off sets this for its own processes, before WordPress defines the constant.
+if ( '0' === getenv( 'HIERARCHY_GUARD_TESTS_EMPTY_TRASH_DAYS' ) ) {
+	define( 'EMPTY_TRASH_DAYS', 0 );
+}
+
 require $hierarchy_guard_tests_dir . '/includes/bootstrap.php';
 
 // A test run in a separate process loads this file again: its tables are installed already.
