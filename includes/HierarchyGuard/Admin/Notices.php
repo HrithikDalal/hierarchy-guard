@@ -671,20 +671,7 @@ final class Notices {
 	 * @return string[]
 	 */
 	private static function trash_sentences( array $counts, ?array $single, array $roots ): array {
-		$out = [];
-
-		if ( $counts['moved'] > 0 ) {
-			if ( null !== $single && (int) $single['to'] > 0 ) {
-				/* translators: 1: number of subpages, 2: title of the page they now sit under. */
-				$out[] = sprintf( _n( '%1$s subpage moved up under “%2$s”.', '%1$s subpages moved up under “%2$s”.', $counts['moved'], 'hierarchy-guard' ), number_format_i18n( $counts['moved'] ), Overview::title( (int) $single['to'] ) );
-			} elseif ( null !== $single ) {
-				/* translators: %s: number of subpages. */
-				$out[] = sprintf( _n( '%s subpage is now a top-level page.', '%s subpages are now top-level pages.', $counts['moved'], 'hierarchy-guard' ), number_format_i18n( $counts['moved'] ) );
-			} else {
-				/* translators: %s: number of subpages. */
-				$out[] = sprintf( _n( '%s subpage moved up one level.', '%s subpages moved up one level.', $counts['moved'], 'hierarchy-guard' ), number_format_i18n( $counts['moved'] ) );
-			}
-		}
+		$out = $counts['moved'] > 0 ? [ self::moved_sentence( $counts['moved'], $single ) ] : [];
 
 		if ( $counts['trashed'] > 0 ) {
 			/* translators: %s: number of subpages. */
@@ -707,16 +694,34 @@ final class Notices {
 			$out[] = sprintf( _n( '%s subpage you don’t have permission to change stayed where it is.', '%s subpages you don’t have permission to change stayed where they are.', $counts['denied'], 'hierarchy-guard' ), number_format_i18n( $counts['denied'] ) );
 		}
 
-		foreach ( $roots as $root ) {
-			if ( ! empty( $root['fallback'] ) ) {
-				$cap = Subtree::count_cap();
-				/* translators: %s: the most subpages the plugin trashes together with a page, such as 1,000. */
-				$out[] = sprintf( _n( 'There was more than %s subpage, so they moved up instead of going to the Trash.', 'There were more than %s subpages, so they moved up instead of going to the Trash.', $cap, 'hierarchy-guard' ), number_format_i18n( $cap ) );
-				break;
-			}
+		if ( [] !== array_filter( array_column( $roots, 'fallback' ) ) ) {
+			$cap = Subtree::count_cap();
+			/* translators: %s: the most subpages the plugin trashes together with a page, such as 1,000. */
+			$out[] = sprintf( _n( 'There was more than %s subpage, so they moved up instead of going to the Trash.', 'There were more than %s subpages, so they moved up instead of going to the Trash.', $cap, 'hierarchy-guard' ), number_format_i18n( $cap ) );
 		}
 
 		return $out;
+	}
+
+	/**
+	 * Where a trash moved the subpages: under the page's parent or to the top
+	 * level for one page, up one level for several.
+	 *
+	 * @param int                      $moved  Subpages moved.
+	 * @param array<string,mixed>|null $single The only root, or null for several.
+	 * @return string
+	 */
+	private static function moved_sentence( int $moved, ?array $single ): string {
+		if ( null === $single ) {
+			/* translators: %s: number of subpages. */
+			return sprintf( _n( '%s subpage moved up one level.', '%s subpages moved up one level.', $moved, 'hierarchy-guard' ), number_format_i18n( $moved ) );
+		}
+		if ( (int) $single['to'] > 0 ) {
+			/* translators: 1: number of subpages, 2: title of the page they now sit under. */
+			return sprintf( _n( '%1$s subpage moved up under “%2$s”.', '%1$s subpages moved up under “%2$s”.', $moved, 'hierarchy-guard' ), number_format_i18n( $moved ), Overview::title( (int) $single['to'] ) );
+		}
+		/* translators: %s: number of subpages. */
+		return sprintf( _n( '%s subpage is now a top-level page.', '%s subpages are now top-level pages.', $moved, 'hierarchy-guard' ), number_format_i18n( $moved ) );
 	}
 
 	/**
