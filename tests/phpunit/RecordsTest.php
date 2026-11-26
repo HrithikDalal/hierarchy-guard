@@ -1415,6 +1415,30 @@ final class RecordsTest extends WP_UnitTestCase {
 		);
 	}
 
+	public function test_under_plain_permalinks_a_custom_type_s_depth_still_counts_its_rewrite_slug(): void {
+		update_option( Settings::OPTION, [ 'serve_redirects' => true ] );
+		$this->register_docs();
+		$guide = self::factory()->post->create(
+			[
+				'post_type' => 'hg_docs',
+				'post_name' => 'guide',
+			]
+		);
+		$this->ledger->record( $guide, 'a/b' );
+		$this->ledger->record( $guide, 'a/b/c' );
+		add_filter( 'hierarchy_guard_max_segments', static fn(): int => 3 );
+		$this->set_permalink_structure( '' );
+
+		$this->assertSame(
+			[
+				'/docs/a/b/'   => Records::STATUS_PLAIN,
+				'/docs/a/b/c/' => Records::STATUS_TOO_DEEP,
+			],
+			$this->statuses_by_old(),
+			'docs/a/b/c is four segments, one past the cap, as it would be with pretty permalinks.'
+		);
+	}
+
 	public function test_a_top_level_entry_at_the_segment_cap_never_reads_active(): void {
 		update_option( Settings::OPTION, [ 'serve_redirects' => true ] );
 		$this->page( 'solo' );
