@@ -15,6 +15,7 @@ use HierarchyGuard\Batch\Queue;
 use HierarchyGuard\Ledger;
 use HierarchyGuard\Post_Types;
 use HierarchyGuard\Redirects\Pairs;
+use HierarchyGuard\Redirects\Providers;
 use HierarchyGuard\Redirects\Resolver;
 use HierarchyGuard\Root_List;
 use HierarchyGuard\Settings;
@@ -87,6 +88,13 @@ final class TrashHandlerTest extends WP_UnitTestCase {
 			}
 		}
 		$this->fail( 'No Trash_Handler registered on trashed_post.' );
+	}
+
+	/**
+	 * Notices like the plugin's.
+	 */
+	private function notices(): Notices {
+		return new Notices( $this->log, $this->queue, new Pairs(), new Providers() );
 	}
 
 	/**
@@ -656,7 +664,7 @@ final class TrashHandlerTest extends WP_UnitTestCase {
 		$this->assertFalse( $about['job'] );
 		$this->assertSame( 5, $about['counts']['moved'] );
 		$this->assertSame( 1, $change['roots'][ $services ]['counts']['kept'] );
-		$this->assertSame( [ '5 subpages moved up one level.', '1 subpage stayed where it is.' ], Notices::sentences( $change ), 'Nothing says pages are still moving.' );
+		$this->assertSame( [ '5 subpages moved up one level.', '1 subpage stayed where it is.' ], $this->notices()->told( $change ), 'Nothing says pages are still moving.' );
 		$this->assertNull( $this->queue->load( $this->ids['about'] ), 'No job is left that could correct it later.' );
 		$this->assertSame( 6, $this->stored_pair_count() );
 	}
@@ -693,7 +701,7 @@ final class TrashHandlerTest extends WP_UnitTestCase {
 		$this->assertSame( 5, $change['roots'][ $about ]['counts']['moved'] );
 		$this->assertFalse( $change['roots'][ $careers ]['job'] );
 		$this->assertSame( 4, $change['roots'][ $careers ]['counts']['moved'] );
-		$this->assertSame( [ '9 subpages moved up one level.' ], Notices::sentences( $change ) );
+		$this->assertSame( [ '9 subpages moved up one level.' ], $this->notices()->told( $change ) );
 		$this->assertSame( 10, $this->stored_pair_count() );
 	}
 
@@ -720,7 +728,7 @@ final class TrashHandlerTest extends WP_UnitTestCase {
 		$this->assertSame( 4, $change['roots'][ $careers ]['counts']['moved'] );
 		$this->assertArrayHasKey( $services, $change['roots'], 'The cron process’s second run does not drop the root the request wrote.' );
 		$this->assertSame( 1, $change['roots'][ $services ]['counts']['kept'] );
-		$this->assertSame( [ '9 subpages moved up one level.', '1 subpage stayed where it is.' ], Notices::sentences( $change ) );
+		$this->assertSame( [ '9 subpages moved up one level.', '1 subpage stayed where it is.' ], $this->notices()->told( $change ) );
 	}
 
 	public function test_a_bulk_trash_of_999_parents_past_the_budget_writes_its_change_once(): void {

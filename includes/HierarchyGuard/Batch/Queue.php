@@ -145,6 +145,28 @@ final class Queue {
 	}
 
 	/**
+	 * The job a change started for a root, in the root's slot or waiting as
+	 * its offer; null once it finished or a newer one replaced it. The one
+	 * answer to whether a change's work on a root still runs.
+	 *
+	 * @param int    $root_id   Root page.
+	 * @param string $change_id Change ID.
+	 * @return array<string,mixed>|null
+	 */
+	public function job_for( int $root_id, string $change_id ): ?array {
+		if ( '' === $change_id ) {
+			return null;
+		}
+		foreach ( [ 'load', 'offered' ] as $read ) {
+			$job = $this->$read( $root_id );
+			if ( null !== $job && (string) ( $job['change'] ?? '' ) === $change_id ) {
+				return $job;
+			}
+		}
+		return null;
+	}
+
+	/**
 	 * Takes the offer waiting for a root. If a newer offer replaces it in
 	 * between, nothing is taken and the next look finds the newer one.
 	 *

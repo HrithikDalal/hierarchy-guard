@@ -480,7 +480,7 @@ final class NoticesTest extends WP_UnitTestCase {
 		);
 		Change_Log::reset_request();
 		$this->assertSame(
-			[ '1 subpage moved up under “Company”.', '1 subpage you don’t have permission to change stayed where it is.', 'The rest are still moving in the background.' ],
+			[ '1 subpage moved up under “Company”.', '1 subpage you don’t have permission to change stayed where it is.' ],
 			Notices::sentences(
 				$this->change(
 					'trash',
@@ -629,8 +629,52 @@ final class NoticesTest extends WP_UnitTestCase {
 				),
 			]
 		);
+		$queue  = new Queue();
+		$queue->save( $this->waiting_job( $change['id'], 0, [ 'trashed' => 25 ] ) );
 
-		$this->assertSame( [ '25 subpages moved to the Trash too.', 'The rest are still going to the Trash in the background.' ], Notices::sentences( $change ) );
+		$this->assertSame( [ '25 subpages moved to the Trash too.', 'The rest are still going to the Trash in the background.' ], $this->notice->told( $change ) );
+		$this->assertSame( [ '25 subpages moved to the Trash too.' ], Notices::sentences( $change ), 'What happened, without what still runs.' );
+		$queue->delete( $this->ids['about'] );
+	}
+
+	public function test_a_job_a_newer_offer_replaced_says_nothing_of_the_rest(): void {
+		$change = $this->change(
+			'restore',
+			[
+				$this->about(
+					[
+						'counts' => [ 'moved' => 2 ] ,
+						'job'    => true,
+					]
+				),
+			]
+		);
+		$queue  = new Queue();
+		$queue->offer( $this->waiting_job( 'a-later-change', 40, [] ) );
+
+		$this->assertSame( [ '2 subpages moved back under “About”.' ], $this->notice->told( $change ), 'The replaced restore never runs.' );
+		$this->assertSame( [], $this->notice->progress_sentences( 'page' ) );
+
+		$queue->offer( $this->waiting_job( $change['id'], 40, [] ) );
+		$this->assertSame( [ '2 subpages moved back under “About”.', 'The rest are still moving in the background.' ], $this->notice->told( $change ), 'Its own offer still waits.' );
+		$queue->discard_offer( $this->ids['about'] );
+	}
+
+	/**
+	 * A queued job of about's for a change.
+	 *
+	 * @param string            $change_id Change ID.
+	 * @param int               $total     Subpages in all.
+	 * @param array<string,int> $counts    Counts so far.
+	 * @return array<string,mixed>
+	 */
+	private function waiting_job( string $change_id, int $total, array $counts ): array {
+		return [
+			'root'   => $this->ids['about'],
+			'change' => $change_id,
+			'total'  => $total,
+			'counts' => array_merge( Change_Log::empty_counts(), $counts ),
+		];
 	}
 
 	public function test_core_s_notice_keeps_what_happened_and_leaves_the_urls_to_their_own_notice(): void {
@@ -954,6 +998,15 @@ final class NoticesTest extends WP_UnitTestCase {
 		);
 		$this->assertSame( [ 'Still restoring the subpages of “About” in the background: 3 of 9 done.' ], $this->notice->progress_sentences( 'page' ) );
 		$queue->delete( $this->ids['about'] );
+	}
+
+	public function test_a_job_still_waiting_as_an_offer_shows_its_progress(): void {
+		$id    = $this->change( 'trash', [ $this->about( [ 'job' => true ] ) ] )['id'];
+		$queue = new Queue();
+		$queue->offer( $this->waiting_job( $id, 40, [] ) );
+
+		$this->assertSame( [ 'Still moving the subpages of “About” in the background: 0 of 40 done.' ], $this->notice->progress_sentences( 'page' ) );
+		$queue->discard_offer( $this->ids['about'] );
 	}
 
 	public function test_a_finished_or_replaced_job_shows_no_progress(): void {
