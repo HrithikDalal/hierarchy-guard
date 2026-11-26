@@ -362,7 +362,7 @@ final class PluginTest extends WP_UnitTestCase {
 				// Core's key for a plugin's Settings link.
 				"Settings_Page::action_links 'settings'"   => 1,
 				"Subtree::NOT_LIVE 'trash'"                => 1,
-				"Trash_Choice::chosen 'trash'"             => 2,
+				"Trash_Choice::trashes 'trash'"            => 1,
 				"Trash_Handler::on_transition 'trash'"     => 2,
 				// The Tree view's query value, Tree_View::VIEW.
 				"Tree_View::VIEW 'tree'"                   => 1,

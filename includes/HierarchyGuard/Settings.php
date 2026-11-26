@@ -229,12 +229,13 @@ final class Settings {
 	}
 
 	/**
-	 * A trash policy as sent, read as the key it spells.
+	 * A trash policy as sent, read as the key it spells: by the Settings tab's
+	 * save and by the trash dialog's choice.
 	 *
-	 * @param mixed $policy What arrives.
+	 * @param mixed $policy What arrives, unslashed.
 	 * @return string|null One of Settings::POLICIES, or null when it is none.
 	 */
-	private static function read_policy( $policy ): ?string {
+	public static function read_policy( $policy ): ?string {
 		$policy = is_string( $policy ) ? sanitize_key( $policy ) : '';
 		return in_array( $policy, self::POLICIES, true ) ? $policy : null;
 	}
