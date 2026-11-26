@@ -442,44 +442,67 @@ final class Queue {
 
 	/**
 	 * Schedules the site's run through Action Scheduler when a site has it,
-	 * else WP-Cron, unless one is scheduled already. A run already in
-	 * progress does not count: it may be the one about to finish. With a
-	 * delay the run is due that many seconds ahead rather than now.
+	 * else WP-Cron. One run due by then counts, and a run already in
+	 * progress does not: it may be the one about to finish. A run due later,
+	 * as for a lock's expiry, gives way to this one, so the earliest run
+	 * asked for wins. With a delay the run is due that many seconds ahead
+	 * rather than now.
 	 *
 	 * @param int $delay Seconds until the run is due, 0 for now.
 	 * @return bool Whether a run is scheduled.
 	 */
 	public function schedule( int $delay = 0 ): bool {
-		if ( function_exists( 'as_enqueue_async_action' ) ) {
-			if ( $this->queued_in_as ) {
-				return true;
-			}
-			$pending = function_exists( 'as_get_scheduled_actions' )
-				? as_get_scheduled_actions(
-					[
-						'hook'     => self::HOOK,
-						'args'     => [],
-						'group'    => self::GROUP,
-						'status'   => 'pending',
-						'per_page' => 1,
-					],
-					'ids'
-				)
-				: [];
-			$queued  = [] !== $pending || ( $delay > 0
-				? as_schedule_single_action( time() + $delay, self::HOOK, [], self::GROUP )
-				: as_enqueue_async_action( self::HOOK, [], self::GROUP ) );
-			if ( $queued ) {
-				$this->queued_in_as = true;
-				return true;
-			}
-			// Action Scheduler returns 0 before it has initialized; WP-Cron takes over.
-		}
-
-		if ( false !== wp_next_scheduled( self::HOOK ) ) {
+		$due = time() + max( 0, $delay );
+		if ( function_exists( 'as_enqueue_async_action' ) && $this->schedule_in_as( $delay, $due ) ) {
 			return true;
 		}
-		return true === wp_schedule_single_event( time() + max( 0, $delay ), self::HOOK );
+		// Action Scheduler returns 0 before it has initialized; WP-Cron takes over.
+
+		$next = wp_next_scheduled( self::HOOK );
+		if ( false !== $next && $next <= $due ) {
+			return true;
+		}
+		if ( false !== $next ) {
+			wp_unschedule_event( $next, self::HOOK );
+		}
+		return true === wp_schedule_single_event( $due, self::HOOK );
+	}
+
+	/**
+	 * Schedules the site's run in Action Scheduler, unless a pending one is
+	 * due by then; one due later gives way. A request asks Action Scheduler
+	 * once while a run due now is queued.
+	 *
+	 * @param int $delay Seconds until the run is due, 0 for now.
+	 * @param int $due   When it is due.
+	 * @return bool Whether a run is queued.
+	 */
+	private function schedule_in_as( int $delay, int $due ): bool {
+		if ( $this->queued_in_as ) {
+			return true;
+		}
+		$query = [
+			'hook'         => self::HOOK,
+			'args'         => [],
+			'group'        => self::GROUP,
+			'status'       => 'pending',
+			'date'         => $due,
+			'date_compare' => '<=',
+			'per_page'     => 1,
+		];
+		if ( function_exists( 'as_get_scheduled_actions' ) && [] !== as_get_scheduled_actions( $query, 'ids' ) ) {
+			$this->queued_in_as = 0 === $delay;
+			return true;
+		}
+		if ( function_exists( 'as_unschedule_action' ) ) {
+			as_unschedule_action( self::HOOK, [], self::GROUP );
+		}
+		$queued = $delay > 0 ? as_schedule_single_action( $due, self::HOOK, [], self::GROUP ) : as_enqueue_async_action( self::HOOK, [], self::GROUP );
+		if ( ! $queued ) {
+			return false;
+		}
+		$this->queued_in_as = 0 === $delay;
+		return true;
 	}
 
 	/**

@@ -44,16 +44,32 @@ if ( ! function_exists( 'as_enqueue_async_action' ) ) {
 	}
 
 	/**
-	 * Pending action IDs.
+	 * Pending action IDs, those due by a time when the query names one.
 	 *
+	 * @param array<string,mixed> $args Query: date and date_compare as Action Scheduler reads them.
 	 * @return int[]
 	 */
-	function as_get_scheduled_actions(): array {
+	function as_get_scheduled_actions( $args = [] ): array {
 		if ( ! Action_Scheduler_Stub::$on ) {
 			return [];
 		}
 		++Action_Scheduler_Stub::$asked;
-		return array_keys( Action_Scheduler_Stub::$queued );
+		$ids = array_keys( Action_Scheduler_Stub::$queued );
+		if ( isset( $args['date'] ) && '<=' === ( $args['date_compare'] ?? '' ) ) {
+			$ids = array_values( array_filter( $ids, static fn( int $id ): bool => ( Action_Scheduler_Stub::$due[ $id ] ?? 0 ) <= (int) $args['date'] ) );
+		}
+		return $ids;
+	}
+
+	/**
+	 * Drops the pending action due first.
+	 */
+	function as_unschedule_action(): void {
+		if ( ! Action_Scheduler_Stub::$on || [] === Action_Scheduler_Stub::$due ) {
+			return;
+		}
+		$first = array_search( min( Action_Scheduler_Stub::$due ), Action_Scheduler_Stub::$due, true );
+		unset( Action_Scheduler_Stub::$queued[ $first ], Action_Scheduler_Stub::$due[ $first ] );
 	}
 
 	/**
