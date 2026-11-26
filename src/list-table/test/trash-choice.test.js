@@ -7,6 +7,7 @@ import config from '../../common/config';
 import {
 	choiceField,
 	dialogSentence,
+	exampleOf,
 	linkWithChoice,
 	openingPolicy,
 	optionView,
@@ -121,6 +122,27 @@ describe( 'what the dialog reads from a row', () => {
 		).toBe(
 			'“Studio” has 2 subpages. The subpages stay where they are, and their URLs will contain “__trashed” until you move them.'
 		);
+	} );
+} );
+
+describe( 'the example URLs under an option', () => {
+	const shown = {
+		example: {
+			from: '/studio/team/',
+			to: '/team/',
+			kept: '/studio__trashed/team/',
+		},
+	};
+
+	it( 'are where moving up takes a subpage, or where it stays under the trashed page, as the server builds them', () => {
+		expect( exampleOf( 'reparent', shown ) ).toEqual( {
+			from: '/studio/team/',
+			to: '/team/',
+		} );
+		expect( exampleOf( 'keep', shown ) ).toEqual( {
+			from: '/studio/team/',
+			to: '/studio__trashed/team/',
+		} );
 	} );
 } );
 

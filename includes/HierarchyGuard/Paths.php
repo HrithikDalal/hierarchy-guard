@@ -121,6 +121,23 @@ final class Paths {
 	}
 
 	/**
+	 * The slug core gives a live post when it trashes it, as
+	 * wp_add_trashed_suffix_to_post_name_for_post() and wp_insert_post() do:
+	 * cut to 191 bytes, then `__trashed`, unless it ends so already, then
+	 * made unique among its siblings in the Trash.
+	 *
+	 * @param WP_Post $post Live post.
+	 * @return string
+	 */
+	public static function trashed_slug( WP_Post $post ): string {
+		$slug = (string) $post->post_name;
+		if ( ! str_ends_with( $slug, '__trashed' ) ) {
+			$slug = _truncate_post_slug( $slug, 191 ) . '__trashed';
+		}
+		return wp_unique_post_slug( $slug, (int) $post->ID, 'trash', (string) $post->post_type, (int) $post->post_parent );
+	}
+
+	/**
 	 * Whether the site has pretty permalinks: under Plain ones a page's URL
 	 * is ?page_id=, which no move changes, so nothing is recorded and
 	 * nothing is served.

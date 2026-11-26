@@ -1324,6 +1324,7 @@ final class HierarchyControllerTest extends WP_UnitTestCase {
 			[
 				'from' => '/company/about/team/',
 				'to'   => '/company/team/',
+				'kept' => '/company/about__trashed/team/',
 			],
 			$about['example']
 		);
@@ -1337,6 +1338,24 @@ final class HierarchyControllerTest extends WP_UnitTestCase {
 			$data['total']
 		);
 		$this->assertSame( Settings::POLICY_REPARENT, $data['policy'] );
+	}
+
+	public function test_the_kept_example_follows_core_s_trashed_slug(): void {
+		$long = $this->page( str_repeat( 'b', 200 ), $this->ids['company'] );
+		$this->page( 'kid', $long );
+
+		$data = $this->preview( [ 'ids' => [ $long ] ] )->get_data();
+
+		$this->assertSame( '/company/' . str_repeat( 'b', 191 ) . '__trashed/kid/', $data['pages'][0]['example']['kept'], 'Core cuts the slug to 191 bytes before the suffix.' );
+	}
+
+	public function test_under_plain_permalinks_the_preview_shows_no_url(): void {
+		$this->set_permalink_structure( '' );
+
+		$about = $this->preview( [ 'ids' => [ $this->ids['about'] ] ] )->get_data()['pages'][0];
+
+		$this->assertSame( '', $about['path'] );
+		$this->assertNull( $about['example'], 'No URL changes, so the dialog shows none.' );
 	}
 
 	public function test_the_trash_preview_says_when_some_subpages_cannot_be_moved(): void {

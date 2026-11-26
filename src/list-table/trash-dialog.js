@@ -13,16 +13,11 @@ import { __ } from '@wordpress/i18n';
 import { chevronDown, chevronUp } from '@wordpress/icons';
 import { trashPreview } from '../common/api';
 import config from '../common/config';
-import contract from '../common/contract.json';
-import {
-	deniedSentence,
-	dialogTitle,
-	keptUrl,
-	previewError,
-} from '../common/copy';
+import { deniedSentence, dialogTitle, previewError } from '../common/copy';
 import Url from '../common/url';
 import {
 	dialogSentence,
+	exampleOf,
 	openingPolicy,
 	optionView,
 	policyOptions,
@@ -43,11 +38,10 @@ function Description( { text, policy, page } ) {
 	if ( ! page || ! page.example || ! text.includes( '<from />' ) ) {
 		return text;
 	}
-	const to =
-		contract.POLICY_KEEP === policy ? keptUrl( page ) : page.example.to;
+	const urls = exampleOf( policy, page );
 	return createInterpolateElement( text, {
-		from: <Url value={ page.example.from } />,
-		to: <Url value={ to } />,
+		from: <Url value={ urls.from } />,
+		to: <Url value={ urls.to } />,
 	} );
 }
 

@@ -16,7 +16,6 @@ import {
 	formatCount,
 	importNotes,
 	initialSentence,
-	keptUrl,
 	optionDescription,
 	optionLabel,
 	pairsText,
@@ -43,7 +42,11 @@ const team = {
 	descendants: { count: 3, capped: false },
 	fallback: false,
 	to: { id: 7, title: 'Studio' },
-	example: { from: '/studio/team/ada/', to: '/studio/ada/' },
+	example: {
+		from: '/studio/team/ada/',
+		to: '/studio/ada/',
+		kept: '/studio/team__trashed/ada/',
+	},
 	denied: false,
 	denied_trash: false,
 };
@@ -204,17 +207,6 @@ describe( 'the trash dialog', () => {
 	} );
 
 	it( 'shows the URL a kept subpage gets', () => {
-		expect( keptUrl( team ) ).toBe( '/studio/team__trashed/ada/' );
-		expect(
-			keptUrl( {
-				...team,
-				path: '/studio/team',
-				example: { from: '/studio/team/ada', to: '/studio/ada' },
-			} )
-		).toBe( '/studio/team__trashed/ada' );
-		expect(
-			keptUrl( { ...team, example: { from: '/elsewhere/ada/' } } )
-		).toBe( '' );
 		expect( optionDescription( 'keep', team, 1000 ) ).toBe(
 			'Their URLs change until you move them, for example <from /> becomes <to />.'
 		);

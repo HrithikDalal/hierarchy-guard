@@ -201,6 +201,40 @@ final class PathsTest extends WP_UnitTestCase {
 		$this->assertFalse( Paths::has_trashed_segment( 'company/about/team' ) );
 	}
 
+	public function test_the_slug_a_page_will_have_in_the_trash_is_core_s(): void {
+		$parent = self::factory()->post->create( [ 'post_type' => 'page' ] );
+		$long   = str_repeat( 'a', 200 );
+		$pages  = [
+			'about'         => 'about__trashed',
+			$long           => str_repeat( 'a', 191 ) . '__trashed',
+			'kept__trashed' => 'kept__trashed',
+			'held'          => 'held__trashed-2',
+		];
+		$holder = self::factory()->post->create(
+			[
+				'post_type'   => 'page',
+				'post_parent' => $parent,
+				'post_name'   => 'held__trashed',
+				'post_status' => 'trash',
+			]
+		);
+		$this->assertSame( 'held__trashed', get_post( $holder )->post_name, 'Precondition: a page in the Trash holds the slug.' );
+
+		foreach ( $pages as $slug => $trashed ) {
+			$id = self::factory()->post->create(
+				[
+					'post_type'   => 'page',
+					'post_parent' => $parent,
+					'post_name'   => $slug,
+				]
+			);
+			$this->assertSame( $trashed, Paths::trashed_slug( get_post( $id ) ), $slug );
+
+			wp_trash_post( $id );
+			$this->assertSame( $trashed, get_post( $id )->post_name, $slug . ': core agrees.' );
+		}
+	}
+
 	public function test_is_recordable_requires_pretty_permalinks(): void {
 		$page = get_post(
 			self::factory()->post->create(
