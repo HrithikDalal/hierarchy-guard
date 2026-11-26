@@ -16,6 +16,7 @@ use HierarchyGuard\Redirects\Providers;
 use HierarchyGuard\Redirects\Records;
 use HierarchyGuard\Settings;
 use HierarchyGuard\Subtree;
+use HierarchyGuard\Trash\Trash_Handler;
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -463,7 +464,7 @@ final class Settings_Page {
 		}
 
 		$help = __( 'Applies whenever there’s no chance to ask, for example in the editor, the REST API or WP-CLI.', 'hierarchy-guard' ) . ' ' . __( 'With JavaScript on, the Pages list asks each time.', 'hierarchy-guard' );
-		if ( ! EMPTY_TRASH_DAYS ) {
+		if ( Trash_Handler::trash_is_off() ) {
 			$help .= ' ' . __( 'The Trash is turned off on this site, so deleted pages skip it and their subpages always move up one level.', 'hierarchy-guard' );
 		}
 		echo '<p class="description">' . esc_html( $help . self::overridden( Settings::KEY_TRASH_POLICY ) ) . '</p>';
