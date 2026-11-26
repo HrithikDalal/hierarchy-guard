@@ -22,30 +22,104 @@ if ( ! defined( 'ABSPATH' ) ) {
 final class Request {
 
 	/**
-	 * Post IDs that core's bulk trash or untrash in edit.php will process in this request.
+	 * Core's bulk trash or untrash last read, with the request it was read from.
+	 *
+	 * @var array{raw:array<int,mixed>,action:string,ids:int[]}|null
+	 */
+	private static ?array $core = null;
+
+	/**
+	 * Post IDs that core's bulk trash or untrash in edit.php will process in
+	 * this request, read as its loop reads them: the IDs before the first
+	 * one core stops at with wp_die(), as for an ID it can't find or the
+	 * user may not trash or restore, and for a trash without the pages
+	 * someone else is editing, which core passes over.
 	 *
 	 * @return int[]
 	 */
 	public static function core_ids(): array {
-		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- Read only; core verified the bulk-posts nonce before it calls wp_trash_post() or wp_untrash_post().
-		if ( 'edit.php' !== ( $GLOBALS['pagenow'] ?? '' ) || ! empty( $_REQUEST['filter_action'] ) ) {
-			return [];
-		}
-		$action = isset( $_REQUEST['action'] ) ? sanitize_key( wp_unslash( $_REQUEST['action'] ) ) : '';
-		if ( ! in_array( $action, [ 'trash', 'untrash' ], true ) ) {
-			return [];
-		}
+		return self::core_bulk()['ids'];
+	}
 
-		if ( isset( $_REQUEST['ids'] ) ) {
-			$raw = explode( ',', sanitize_text_field( wp_unslash( $_REQUEST['ids'] ) ) );
-		} elseif ( isset( $_REQUEST['post'] ) ) {
-			$raw = array_map( 'sanitize_text_field', (array) wp_unslash( $_REQUEST['post'] ) );
-		} else {
-			$raw = [];
-		}
-		// phpcs:enable WordPress.Security.NonceVerification.Recommended
+	/**
+	 * The IDs core's bulk untrash in edit.php restores in this request;
+	 * empty for any other request.
+	 *
+	 * @return int[]
+	 */
+	public static function restored_ids(): array {
+		$bulk = self::core_bulk();
+		return 'untrash' === $bulk['action'] ? $bulk['ids'] : [];
+	}
 
-		return array_values( array_unique( array_filter( array_map( 'absint', $raw ) ) ) );
+	/**
+	 * Core's bulk trash or untrash in edit.php, read once per request: every
+	 * page it trashes or restores asks for it, and it can hold 999 IDs. It is
+	 * read again only when the request or its user changes, as in tests.
+	 *
+	 * @return array{raw:array<int,mixed>,action:string,ids:int[]} The action, '' outside a bulk trash or untrash, and its IDs.
+	 */
+	private static function core_bulk(): array {
+		// phpcs:disable WordPress.Security.NonceVerification.Recommended,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized,WordPress.Security.ValidatedSanitizedInput.MissingUnslash -- Read only, to compare with the request read last; core verified the bulk-posts nonce before it calls wp_trash_post() or wp_untrash_post().
+		$raw = [
+			$GLOBALS['pagenow'] ?? '',
+			$_REQUEST['filter_action'] ?? '',
+			$_REQUEST['action'] ?? '',
+			$_REQUEST['ids'] ?? null,
+			$_REQUEST['post'] ?? null,
+			get_current_user_id(),
+		];
+		// phpcs:enable WordPress.Security.NonceVerification.Recommended,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized,WordPress.Security.ValidatedSanitizedInput.MissingUnslash
+		if ( null === self::$core || $raw !== self::$core['raw'] ) {
+			$action     = 'edit.php' === $raw[0] && empty( $raw[1] ) && in_array( $raw[2], [ 'trash', 'untrash' ], true ) ? $raw[2] : '';
+			self::$core = [
+				'raw'    => $raw,
+				'action' => $action,
+				'ids'    => '' === $action ? [] : self::loop( $action, self::selection( $raw[3], $raw[4] ) ),
+			];
+		}
+		return self::$core;
+	}
+
+	/**
+	 * The selection as core's edit.php reads it: the ids list Undo sends,
+	 * split as it is, or the checked rows, each through intval(). Core
+	 * fails on a list or a string where it expects the other, and acts on
+	 * nothing then.
+	 *
+	 * @param mixed $ids  The ids field.
+	 * @param mixed $post The post field.
+	 * @return array<int,int|string>
+	 */
+	private static function selection( $ids, $post ): array {
+		if ( null !== $ids ) {
+			return is_string( $ids ) ? explode( ',', wp_unslash( $ids ) ) : [];
+		}
+		return is_array( $post ) && [] !== $post ? array_map( 'intval', $post ) : [];
+	}
+
+	/**
+	 * The IDs core's loop acts on: it stops at the first ID the user may not
+	 * trash or restore, as for one that names no post, and a trash passes
+	 * over a page someone else is editing.
+	 *
+	 * @param string                $action trash or untrash.
+	 * @param array<int,int|string> $values The selection, as core reads it.
+	 * @return int[]
+	 */
+	private static function loop( string $action, array $values ): array {
+		_prime_post_caches( array_filter( array_map( 'intval', $values ), static fn( int $id ): bool => $id > 0 ), false, 'trash' === $action );
+		$ids = [];
+		foreach ( $values as $value ) {
+			if ( (int) $value <= 0 || ! current_user_can( 'delete_post', $value ) ) {
+				break;
+			}
+			if ( 'trash' === $action && false !== wp_check_post_lock( $value ) ) {
+				continue;
+			}
+			$ids[] = (int) $value;
+		}
+		return array_values( array_unique( $ids ) );
 	}
 
 	/**

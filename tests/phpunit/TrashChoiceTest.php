@@ -112,7 +112,24 @@ final class TrashChoiceTest extends WP_UnitTestCase {
 		];
 
 		$this->assertNull( Trash_Choice::chosen( $this->ids['about'] ), 'A list inside the selection does not name about: core reads it as post 1.' );
+		$this->assertNull( Trash_Choice::chosen( $this->ids['history'] ), 'There is no post 1, so core stops there and never trashes history.' );
+
+		$_REQUEST['post'] = [ (string) $this->ids['about'], (string) $this->ids['history'] ];
 		$this->assertSame( Settings::POLICY_KEEP, Trash_Choice::chosen( $this->ids['history'] ) );
+	}
+
+	public function test_a_bulk_selection_leaves_out_a_page_someone_else_is_editing(): void {
+		$GLOBALS['pagenow'] = 'edit.php';
+		$_REQUEST           = [
+			'action'            => 'trash',
+			'post'              => [ (string) $this->ids['about'], (string) $this->ids['history'] ],
+			'_wpnonce'          => wp_create_nonce( 'bulk-posts' ),
+			Trash_Choice::PARAM => Settings::POLICY_KEEP,
+		];
+		update_post_meta( $this->ids['history'], '_edit_lock', time() . ':' . self::factory()->user->create( [ 'role' => 'editor' ] ) );
+
+		$this->assertSame( Settings::POLICY_KEEP, Trash_Choice::chosen( $this->ids['about'] ) );
+		$this->assertNull( Trash_Choice::chosen( $this->ids['history'] ), 'Core passes over it, so this request never trashes it.' );
 	}
 
 	public function test_outside_the_two_screens_the_choice_is_ignored(): void {

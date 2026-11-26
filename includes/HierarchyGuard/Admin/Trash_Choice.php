@@ -10,6 +10,7 @@ declare( strict_types=1 );
 namespace HierarchyGuard\Admin;
 
 use HierarchyGuard\Settings;
+use HierarchyGuard\Trash\Request;
 use WP_Post;
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -76,7 +77,7 @@ final class Trash_Choice {
 		}
 		return match ( (string) ( $GLOBALS['pagenow'] ?? '' ) ) {
 			'post.php' => self::row_target() === $post_id && false !== wp_verify_nonce( $nonce, 'trash-post_' . $post_id ),
-			'edit.php' => in_array( $post_id, self::bulk_targets(), true ) && false !== wp_verify_nonce( $nonce, 'bulk-posts' ),
+			'edit.php' => in_array( $post_id, Request::core_ids(), true ) && false !== wp_verify_nonce( $nonce, 'bulk-posts' ),
 			default    => false,
 		};
 	}
@@ -104,16 +105,5 @@ final class Trash_Choice {
 	private static function row_target(): int {
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- trashes() verifies core's own nonce.
 		return isset( $_REQUEST['post'] ) ? absint( wp_unslash( $_REQUEST['post'] ) ) : 0;
-	}
-
-	/**
-	 * The pages the list's bulk action names, each read as core's edit.php
-	 * reads it.
-	 *
-	 * @return int[]
-	 */
-	private static function bulk_targets(): array {
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- trashes() verifies core's own nonce.
-		return isset( $_REQUEST['post'] ) ? array_map( 'absint', (array) wp_unslash( $_REQUEST['post'] ) ) : [];
 	}
 }
