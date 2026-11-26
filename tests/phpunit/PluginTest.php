@@ -356,6 +356,7 @@ final class PluginTest extends WP_UnitTestCase {
 				"Records::page_reason 'trash'"             => 1,
 				"Records::reachable 'trash'"               => 1,
 				"Request::core_bulk 'trash'"               => 1,
+				"Request::loop 'trash'"                    => 1,
 				// The route kinds none and other.
 				"Rules::is_404 'none'"                     => 1,
 				"Rules::kind 'other'"                      => 1,

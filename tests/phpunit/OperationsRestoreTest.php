@@ -236,8 +236,9 @@ final class OperationsRestoreTest extends WP_UnitTestCase {
 
 	public function test_subpages_core_is_about_to_restore_are_left_to_core(): void {
 		$this->trash_out();
-		$this->untrash_raw( $this->ids['about'] );
+		// Read when the list loads, before core's loop restores about.
 		$this->start_core_bulk( 'untrash', [ $this->ids['about'], $this->ids['team'] ] );
+		$this->untrash_raw( $this->ids['about'] );
 
 		$this->restore();
 

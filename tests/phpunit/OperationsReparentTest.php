@@ -210,7 +210,7 @@ final class OperationsReparentTest extends WP_UnitTestCase {
 	}
 
 	public function test_children_core_is_about_to_trash_are_left_to_core(): void {
-		$this->start_core_bulk( 'trash', [ $this->ids['about'], $this->ids['team'] ] );
+		$this->start_core_bulk_trash_of_trashed( [ $this->ids['about'], $this->ids['team'] ] );
 
 		$job = Harness::run_job( $this->operations, $this->job() );
 
@@ -222,7 +222,7 @@ final class OperationsReparentTest extends WP_UnitTestCase {
 
 	public function test_a_selected_subpage_someone_else_is_editing_moves_up_with_the_others(): void {
 		update_post_meta( $this->ids['team'], '_edit_lock', time() . ':' . self::factory()->user->create( [ 'role' => 'editor' ] ) );
-		$this->start_core_bulk( 'trash', [ $this->ids['about'], $this->ids['team'] ] );
+		$this->start_core_bulk_trash_of_trashed( [ $this->ids['about'], $this->ids['team'] ] );
 
 		$job = Harness::run_job( $this->operations, $this->job() );
 
@@ -231,7 +231,7 @@ final class OperationsReparentTest extends WP_UnitTestCase {
 	}
 
 	public function test_a_selected_subpage_after_an_id_core_stops_at_moves_up_with_the_others(): void {
-		$this->start_core_bulk( 'trash', [ $this->ids['about'], -$this->ids['team'], $this->ids['team'] ] );
+		$this->start_core_bulk_trash_of_trashed( [ $this->ids['about'], -$this->ids['team'], $this->ids['team'] ] );
 
 		$job = Harness::run_job( $this->operations, $this->job() );
 

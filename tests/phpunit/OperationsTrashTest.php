@@ -207,7 +207,7 @@ final class OperationsTrashTest extends WP_UnitTestCase {
 	}
 
 	public function test_subpages_core_is_about_to_trash_are_left_to_core(): void {
-		$this->start_core_bulk( 'trash', [ $this->ids['about'], $this->ids['team'] ] );
+		$this->start_core_bulk_trash_of_trashed( [ $this->ids['about'], $this->ids['team'] ] );
 
 		$job = Harness::run_job( $this->operations, $this->job() );
 

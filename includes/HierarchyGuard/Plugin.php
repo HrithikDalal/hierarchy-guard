@@ -175,6 +175,7 @@ final class Plugin {
 		$processor  = $this->keep( new Batch\Processor( $queue, $operations, $log ) );
 		$processor->register();
 		$this->keep( new Trash\Trash_Handler( $ledger, $operations, $queue, $log ) )->register();
+		Trash\Request::register();
 		$this->keep( new Compat\Yoast() )->register();
 
 		$pairs    = $this->keep( new Redirects\Pairs() );
