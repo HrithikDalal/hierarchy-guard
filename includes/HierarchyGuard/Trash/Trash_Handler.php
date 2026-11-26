@@ -268,7 +268,7 @@ final class Trash_Handler {
 					'urls'   => $snapshot['urls'],
 				]
 			);
-			$this->cli( [ sprintf( 'Left %s of page %d where %s.', CLI_Command::subpages( $kept ), $id, 1 === $kept ? 'it is' : 'they are' ) ] );
+			$this->cli( [ self::left_line( $kept, $id ) ] );
 			return;
 		}
 
@@ -368,42 +368,67 @@ final class Trash_Handler {
 	}
 
 	/**
-	 * WP-CLI lines about a trash or restore; none for a cleanup.
+	 * WP-CLI lines about a trash or restore, with what is left for the queue
+	 * when work is; none for a cleanup.
 	 *
 	 * @param array<string,mixed> $job    Job after its inline step.
 	 * @param bool                $queued Whether work is left for the queue.
 	 * @return string[]
 	 */
 	public static function cli_lines( array $job, bool $queued ): array {
-		$counts = (array) $job['counts'];
-		$lines  = match ( Operations::action_for( (string) $job['type'] ) ) {
-			Change_Log::ACTION_TRASH   => self::trash_lines( $job ),
-			Change_Log::ACTION_RESTORE => self::restore_lines( $job ),
-			// A cleanup after a page deleted for good says nothing.
-			null                       => null,
-		};
-		if ( null === $lines ) {
+		// A cleanup after a page deleted for good says nothing.
+		if ( null === Operations::action_for( (string) $job['type'] ) ) {
 			return [];
 		}
-		if ( (int) $counts['denied'] > 0 ) {
-			$lines[] = sprintf( 'Skipped %s the user cannot change.', CLI_Command::subpages( (int) $counts['denied'] ) );
-		}
-
+		$lines = self::outcome_lines( $job );
 		if ( $queued ) {
-			$progress = Operations::progress( $job );
-			$more     = null === $progress['total'] ? 0 : $progress['total'] - $progress['done'];
-			$lines[]  = $more > 0
-				? sprintf( '%s more are queued. Run `wp hierarchy-guard process-jobs` to finish now.', number_format( $more ) )
-				: 'The rest are queued. Run `wp hierarchy-guard process-jobs` to finish now.';
+			$lines[] = self::queued_line( $job );
 		}
-
 		return $lines;
 	}
 
 	/**
-	 * WP-CLI lines about the subpages a trash moved up or trashed.
+	 * WP-CLI lines about what a trash or restore did to the subpages: the
+	 * one table an inline trash or restore and the process-jobs command
+	 * both print; none for a cleanup.
+	 *
+	 * @param array<string,mixed> $job Job.
+	 * @return string[]
+	 */
+	public static function outcome_lines( array $job ): array {
+		$lines = match ( Operations::action_for( (string) $job['type'] ) ) {
+			Change_Log::ACTION_TRASH   => self::trash_lines( $job ),
+			Change_Log::ACTION_RESTORE => self::restore_lines( $job ),
+			null                       => [],
+		};
+		if ( (int) $job['counts']['denied'] > 0 ) {
+			$lines[] = sprintf( 'Skipped %s the user cannot change.', CLI_Command::subpages( (int) $job['counts']['denied'] ) );
+		}
+		return $lines;
+	}
+
+	/**
+	 * The WP-CLI line about the work left for the queue: how much, when the
+	 * total is known.
 	 *
 	 * @param array<string,mixed> $job Job after its inline step.
+	 * @return string
+	 */
+	private static function queued_line( array $job ): string {
+		$progress = Operations::progress( $job );
+		$more     = null === $progress['total'] ? 0 : $progress['total'] - $progress['done'];
+		if ( $more < 1 ) {
+			return 'The rest are queued. Run `wp hierarchy-guard process-jobs` to finish now.';
+		}
+		return 1 === $more
+			? '1 more is queued. Run `wp hierarchy-guard process-jobs` to finish now.'
+			: sprintf( '%s more are queued. Run `wp hierarchy-guard process-jobs` to finish now.', number_format( $more ) );
+	}
+
+	/**
+	 * WP-CLI lines about the subpages a trash moved up, trashed or left.
+	 *
+	 * @param array<string,mixed> $job Job.
 	 * @return string[]
 	 */
 	private static function trash_lines( array $job ): array {
@@ -418,13 +443,28 @@ final class Trash_Handler {
 		if ( (int) $counts['trashed'] > 0 ) {
 			$lines[] = sprintf( 'Trashed %s of page %d with it.', CLI_Command::subpages( (int) $counts['trashed'] ), $root );
 		}
+		$stayed = (int) $counts['kept'] - (int) $counts['denied'];
+		if ( $stayed > 0 ) {
+			$lines[] = self::left_line( $stayed, $root );
+		}
 		return $lines;
 	}
 
 	/**
-	 * WP-CLI lines about the subpages a restore moved back or restored.
+	 * The WP-CLI line about subpages of a trashed page left where they are.
 	 *
-	 * @param array<string,mixed> $job Job after its inline step.
+	 * @param int $count Subpages.
+	 * @param int $root  Trashed page.
+	 * @return string
+	 */
+	private static function left_line( int $count, int $root ): string {
+		return sprintf( 'Left %s of page %d where %s.', CLI_Command::subpages( $count ), $root, 1 === $count ? 'it is' : 'they are' );
+	}
+
+	/**
+	 * WP-CLI lines about the subpages a restore moved back, restored or left.
+	 *
+	 * @param array<string,mixed> $job Job.
 	 * @return string[]
 	 */
 	private static function restore_lines( array $job ): array {
@@ -436,6 +476,9 @@ final class Trash_Handler {
 		}
 		if ( (int) $counts['restored'] > 0 ) {
 			$lines[] = sprintf( 'Restored %s of page %d from the trash.', CLI_Command::subpages( (int) $counts['restored'] ), $root );
+		}
+		if ( (int) $counts['left'] > 0 ) {
+			$lines[] = sprintf( 'Left %s where %s instead of under page %d.', CLI_Command::subpages( (int) $counts['left'] ), 1 === (int) $counts['left'] ? 'it is' : 'they are', $root );
 		}
 		return $lines;
 	}
