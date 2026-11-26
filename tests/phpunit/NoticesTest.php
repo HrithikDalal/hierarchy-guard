@@ -711,7 +711,7 @@ final class NoticesTest extends WP_UnitTestCase {
 			$this->notice->change_notice( $change )
 		);
 		$this->assertSame( 'warning', Notices::notice_model( 3, '3', 'hg_hidden', null )['status'], 'A type the server doesn\'t serve, though built-in redirects are on.' );
-		$this->assertSame( $setup, Notices::notice_model( 3, '3', 'hg_hidden', null )['setup'] );
+		$this->assertSame( '', Notices::notice_model( 3, '3', 'hg_hidden', null )['setup'], 'No setting changes that, so nothing is offered.' );
 
 		$this->with_provider();
 		$this->assertSame(
@@ -739,18 +739,42 @@ final class NoticesTest extends WP_UnitTestCase {
 		unregister_post_type( 'hg_hidden' );
 	}
 
-	public function test_redirects_are_offered_to_set_up_where_nothing_serves_the_type_to_a_user_who_can(): void {
-		$setup = admin_url( 'options-general.php?page=hierarchy-guard#hierarchy-guard-redirects' );
+	public function test_setting_redirects_up_leads_to_what_stops_the_server_for_a_user_who_can(): void {
+		register_post_type(
+			'hg_hidden',
+			[
+				'public'             => true,
+				'hierarchical'       => true,
+				'publicly_queryable' => false,
+			]
+		);
+		$switch = admin_url( 'options-general.php?page=hierarchy-guard#hierarchy-guard-redirects' );
+		$tab    = admin_url( 'options-general.php?page=hierarchy-guard&tab=redirects' );
 		$this->set_permalink_structure( '/%postname%/' );
 
-		$this->assertSame( $setup, Notices::setup_url( 'page', null ) );
+		$this->assertSame( $switch, Notices::setup_url( 'page', null ), 'Built-in redirects off: their checkbox.' );
+		$this->assertSame( $switch, Notices::setup_url( 'hg_hidden', null ), 'Off is the first reason, whatever the type.' );
 		$this->assertSame( '', Notices::setup_url( 'page', [ 'name' => 'Redirection' ] ), 'A redirect plugin handles them.' );
+
 		update_option( Settings::OPTION, [ 'serve_redirects' => true ] );
 		$this->assertSame( '', Notices::setup_url( 'page', null ), 'Built-in redirects serve them.' );
+		$this->assertSame( '', Notices::setup_url( 'hg_hidden', null ), 'A type that isn\'t viewable: no setting changes that.' );
+
 		$this->set_permalink_structure( '' );
-		$this->assertSame( $setup, Notices::setup_url( 'page', null ), 'Under plain permalinks nothing is served; the Redirects tab says why.' );
+		$this->assertSame( $tab, Notices::setup_url( 'page', null ), 'Plain permalinks: the Redirects tab, whose notice names them and links to Permalink settings.' );
+		$this->assertSame( '', Notices::setup_url( 'page', [ 'name' => 'Redirection' ] ) );
+
 		wp_set_current_user( self::factory()->user->create( [ 'role' => 'editor' ] ) );
 		$this->assertSame( '', Notices::setup_url( 'page', null ), 'Only a user who can open the settings.' );
+		unregister_post_type( 'hg_hidden' );
+	}
+
+	public function test_under_plain_permalinks_the_nudge_leads_to_the_redirects_tab(): void {
+		$this->record_an_old_url();
+		update_option( Settings::OPTION, [ 'serve_redirects' => true ] );
+		$this->set_permalink_structure( '' );
+
+		$this->assertStringContainsString( '<a href="' . admin_url( 'options-general.php?page=hierarchy-guard&amp;tab=redirects' ) . '">Set up redirects</a>', $this->rendered() );
 	}
 
 	public function test_an_editor_is_not_offered_the_settings(): void {
