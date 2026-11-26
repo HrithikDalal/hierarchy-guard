@@ -33,10 +33,8 @@ final class Mover {
 	 * @return array{moved:bool,old_path:string,old_slug:string,slug:string,renamed:bool,recordable:bool}
 	 */
 	public function move( int $post_id, int $new_parent_id, string $preferred_slug = '', string $reserved_slug = '' ): array {
-		global $wpdb;
-
-		$post = get_post( $post_id );
-		if ( ! $post instanceof WP_Post ) {
+		$plan = $this->plan( $post_id, $new_parent_id, $preferred_slug, $reserved_slug );
+		if ( null === $plan ) {
 			return [
 				'moved'      => false,
 				'old_path'   => '',
@@ -46,11 +44,27 @@ final class Mover {
 				'recordable' => false,
 			];
 		}
+		return array_merge( [ 'moved' => $this->apply( $post_id, $new_parent_id, $plan['slug'] ) ], $plan );
+	}
 
-		$old_path   = Paths::untrashed_uri( $post );
-		$recordable = Paths::is_recordable( $post );
-		$old_slug   = (string) $post->post_name;
-		$slug       = '' !== $preferred_slug ? $preferred_slug : $old_slug;
+	/**
+	 * What moving a post would do, before anything is written: its old path
+	 * and slug, and the slug it takes, unique under the new parent.
+	 *
+	 * @param int    $post_id        Post to move.
+	 * @param int    $new_parent_id  New parent, 0 for top level.
+	 * @param string $preferred_slug Slug to try instead of the current one.
+	 * @param string $reserved_slug  A slug the move must not take under the new parent.
+	 * @return array{old_path:string,old_slug:string,slug:string,renamed:bool,recordable:bool}|null Null when there is no such post.
+	 */
+	public function plan( int $post_id, int $new_parent_id, string $preferred_slug = '', string $reserved_slug = '' ): ?array {
+		$post = get_post( $post_id );
+		if ( ! $post instanceof WP_Post ) {
+			return null;
+		}
+
+		$old_slug = (string) $post->post_name;
+		$slug     = '' !== $preferred_slug ? $preferred_slug : $old_slug;
 		if ( '' !== $slug ) {
 			// Core skips the uniqueness check for drafts and pending posts. A duplicate
 			// path would let an older draft hide a published page from visitors.
@@ -66,6 +80,26 @@ final class Mover {
 			}
 		}
 
+		return [
+			'old_path'   => Paths::untrashed_uri( $post ),
+			'old_slug'   => $old_slug,
+			'slug'       => $slug,
+			'renamed'    => $slug !== $old_slug,
+			'recordable' => Paths::is_recordable( $post ),
+		];
+	}
+
+	/**
+	 * Moves a post with the slug plan() gave it.
+	 *
+	 * @param int    $post_id       Post to move.
+	 * @param int    $new_parent_id New parent, 0 for top level.
+	 * @param string $slug          Its slug under the new parent.
+	 * @return bool Whether the update ran.
+	 */
+	public function apply( int $post_id, int $new_parent_id, string $slug ): bool {
+		global $wpdb;
+
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery -- Mirrors wp_delete_post()'s re-parent; the post cache is cleared next.
 		$updated = $wpdb->update(
 			$wpdb->posts,
@@ -80,14 +114,7 @@ final class Mover {
 		}
 		clean_post_cache( $post_id );
 
-		return [
-			'moved'      => false !== $updated,
-			'old_path'   => $old_path,
-			'old_slug'   => $old_slug,
-			'slug'       => $slug,
-			'renamed'    => $slug !== $old_slug,
-			'recordable' => $recordable,
-		];
+		return false !== $updated;
 	}
 
 	/**

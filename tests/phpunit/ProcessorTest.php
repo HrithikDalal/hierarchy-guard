@@ -848,6 +848,40 @@ final class ProcessorTest extends WP_UnitTestCase {
 		$this->assertSame( 'busy', $result['state'] );
 		$this->assertSame( 0, $this->queue->load( $root )['counts']['moved'], 'The slot keeps what the new holder will read.' );
 		$this->assertFalse( $this->queue->is_scheduled() );
+
+		// The new holder runs the job from the slot.
+		remove_all_actions( 'hierarchy_guard_children_reparented' );
+		delete_option( Queue::lock_option( $root ) );
+		$this->assertSame( 5, $this->processor->run( $root )['job']['counts']['moved'], 'It counts the two moves the run that lost the lock made.' );
+	}
+
+	public function test_a_step_that_dies_after_a_move_is_counted_and_told_by_the_next_run(): void {
+		$children = Subtree::live_children( $this->ids['about'], 'page', 10 );
+		$second   = $children[1];
+		$thrown   = false;
+		$die      = static function ( $post_id ) use ( $second, &$thrown ): void {
+			if ( $second === (int) $post_id && ! $thrown ) {
+				$thrown = true;
+				throw new \RuntimeException( 'The request died.' );
+			}
+		};
+		$told     = [];
+		add_action(
+			'hierarchy_guard_children_reparented',
+			static function ( array $ids ) use ( &$told ): void {
+				$told = array_merge( $told, $ids );
+			}
+		);
+		add_action( 'clean_post_cache', $die );
+
+		$this->reports( fn() => $this->processor->handle() );
+		remove_action( 'clean_post_cache', $die );
+		$result = $this->processor->run( $this->ids['about'] );
+
+		$this->assertSame( 'done', $result['state'] );
+		$this->assertSame( 5, $result['job']['counts']['moved'] );
+		sort( $told );
+		$this->assertSame( $children, $told, 'Each moved page is told once.' );
 	}
 
 	public function test_the_watchdog_leaves_a_job_whose_run_holds_the_lock(): void {

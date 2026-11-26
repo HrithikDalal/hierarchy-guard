@@ -84,9 +84,11 @@ final class OperationsTrashTest extends WP_UnitTestCase {
 			$this->assertSame( 'publish', get_post_status( $history ), 'Precondition: marked, not trashed.' );
 		}
 
-		Harness::run_job( $this->operations, $this->job() );
+		$job = Harness::run_job( $this->operations, $this->job() );
 
 		$this->assertSame( 'trash', get_post_status( $history ) );
+		$this->assertSame( 4, $job['counts']['trashed'], 'The retry counts the subpage the failed step trashed too.' );
+		$this->assertSame( 'trash', get_post_status( $this->ids['leadership'] ), 'Under team, which the failed step trashed before it reached history, the retry still walks.' );
 		$this->assertSame( [ $history ], array_values( array_filter( $this->marked_ids( Markers::trashed_key( $this->ids['about'] ) ), static fn( int $id ): bool => $history === $id ) ), 'One row, however often its trash was tried.' );
 	}
 

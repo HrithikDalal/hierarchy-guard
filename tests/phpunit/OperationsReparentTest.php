@@ -239,6 +239,68 @@ final class OperationsReparentTest extends WP_UnitTestCase {
 		$this->assertSame( 2, $job['counts']['moved'] );
 	}
 
+	public function test_a_step_that_dies_after_a_move_keeps_its_mark_its_signal_and_its_count(): void {
+		$history = $this->ids['history'];
+		$thrown  = false;
+		$die     = static function ( $post_id ) use ( $history, &$thrown ): void {
+			if ( $history === (int) $post_id && ! $thrown ) {
+				$thrown = true;
+				throw new \RuntimeException( 'The request died.' );
+			}
+		};
+		$seen    = [];
+		add_action(
+			'hierarchy_guard_children_reparented',
+			static function ( array $ids, int $from, int $to ) use ( &$seen ): void {
+				$seen[] = [ $ids, $from, $to ];
+			},
+			10,
+			3
+		);
+		add_action( 'clean_post_cache', $die );
+		try {
+			Harness::run_job( $this->operations, $this->job() );
+			$this->fail( 'The step dies right after moving history.' );
+		} catch ( \RuntimeException $e ) {
+			remove_action( 'clean_post_cache', $die );
+		}
+
+		$this->assertSame( $this->ids['company'], (int) get_post( $history )->post_parent, 'Precondition: moved before the step died.' );
+		$this->assertSame( [ [ [ $this->ids['team'], $history ], $this->ids['about'], $this->ids['company'] ] ], $seen, 'Listeners hear of both, the step’s last move too.' );
+		$this->assertSame( [ $this->ids['team'], $history ], $this->marked_ids( Markers::moved_key( $this->ids['about'] ) ), 'Marked before the move, so a restore brings it back.' );
+
+		$job = Harness::run_job( $this->operations, $this->job() );
+
+		$this->assertSame( 2, $job['counts']['moved'], 'The retry counts the moves the step that died made.' );
+	}
+
+	public function test_a_move_the_database_refuses_leaves_no_mark_and_counts_the_child_as_kept(): void {
+		global $wpdb;
+		$history = $this->ids['history'];
+		$break   = static function ( string $query ) use ( $wpdb, $history ): string {
+			return str_starts_with( $query, "UPDATE `{$wpdb->posts}`" ) && str_ends_with( $query, "`ID` = {$history}" ) ? "UPDATE `{$wpdb->posts}` SET no_such_column = 1 WHERE `ID` = {$history}" : $query;
+		};
+		add_filter( 'query', $break );
+		$suppressed = $wpdb->suppress_errors();
+		$told       = [];
+		add_action(
+			'hierarchy_guard_children_reparented',
+			static function ( array $ids ) use ( &$told ): void {
+				$told = array_merge( $told, $ids );
+			}
+		);
+
+		$job = Harness::run_job( $this->operations, $this->job() );
+
+		$wpdb->suppress_errors( $suppressed );
+		remove_filter( 'query', $break );
+		$this->assertSame( $this->ids['about'], (int) get_post( $history )->post_parent );
+		$this->assertSame( [ $this->ids['team'] ], $told, 'Listeners hear only of the page that moved.' );
+		$this->assertSame( [ $this->ids['team'] ], $this->marked_ids( Markers::moved_key( $this->ids['about'] ) ), 'Its mark, written first, is taken off again.' );
+		$this->assertSame( 1, $job['counts']['moved'] );
+		$this->assertSame( 1, $job['counts']['kept'] );
+	}
+
 	public function test_reports_the_moved_children(): void {
 		$seen = [];
 		add_action(
