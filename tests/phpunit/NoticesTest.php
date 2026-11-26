@@ -1074,6 +1074,23 @@ final class NoticesTest extends WP_UnitTestCase {
 		$queue->delete( $this->ids['about'] );
 	}
 
+	public function test_the_stopped_notice_shows_the_command_as_code(): void {
+		$queue = new Queue();
+		$id    = $this->change( 'trash', [ $this->about( [ 'job' => true ] ) ] )['id'];
+		$job   = array_merge(
+			$this->waiting_job( $id, 40, [ 'moved' => 25 ] ),
+			[
+				'user'     => $this->admin,
+				'kept_ids' => [],
+			]
+		);
+		$queue->save( $job );
+		$this->log->update( $job, true, true );
+
+		$this->assertStringContainsString( 'Moving the subpages of “About” stopped because of an error: run <code>wp hierarchy-guard process-jobs</code> to try again, or restore the page.', $this->rendered() );
+		$queue->delete( $this->ids['about'] );
+	}
+
 	public function test_a_job_still_waiting_as_an_offer_shows_its_progress(): void {
 		$id    = $this->change( 'trash', [ $this->about( [ 'job' => true ] ) ] )['id'];
 		$queue = new Queue();
