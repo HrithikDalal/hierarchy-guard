@@ -167,6 +167,33 @@ final class QueueTest extends WP_UnitTestCase {
 		$this->assertSame( 14, $this->queue->noted()['root'], 'With no note left, a run writes its own again.' );
 	}
 
+	public function test_a_retry_reads_the_note_once_before_it_writes(): void {
+		global $wpdb;
+		$run = new Queue();
+		$run->passed_over();
+		$run->mark_stepping( 0, [ 10, 11, 12 ] );
+		$reads = 0;
+		$count = static function ( string $query ) use ( &$reads, $wpdb ): string {
+			if ( str_starts_with( $query, "SELECT option_value FROM {$wpdb->options}" ) && str_contains( $query, Queue::STEPPING ) ) {
+				++$reads;
+			}
+			return $query;
+		};
+		add_filter( 'query', $count );
+
+		$this->queue->retry( [ 11 ] );
+
+		remove_filter( 'query', $count );
+		$this->assertSame( 1, $reads );
+		$this->assertSame(
+			[
+				'root'   => 0,
+				'passed' => [ 10, 12 ],
+			],
+			$this->queue->noted()
+		);
+	}
+
 	public function test_the_roots_passed_over_are_capped_and_keep_the_newest(): void {
 		$dead = new Queue();
 		$dead->passed_over();

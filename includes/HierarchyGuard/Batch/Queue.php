@@ -331,7 +331,7 @@ final class Queue {
 		if ( null === $raw || null === $note ) {
 			return;
 		}
-		$was            = $this->noted();
+		$was            = self::normalize( $note );
 		$note['passed'] = array_values( array_diff( $was['passed'], $roots ) );
 		$note['root']   = in_array( $was['root'], $roots, true ) ? 0 : $was['root'];
 		if ( $note['passed'] === $was['passed'] && $note['root'] === $was['root'] ) {
@@ -348,7 +348,16 @@ final class Queue {
 	 * @return array{root:int,passed:int[]}
 	 */
 	public function noted(): array {
-		$note = $this->decode( $this->read( self::STEPPING ) );
+		return self::normalize( $this->decode( $this->read( self::STEPPING ) ) );
+	}
+
+	/**
+	 * A stepping note as read, with its root and passed-over roots typed.
+	 *
+	 * @param array<string,mixed>|null $note The note, or null for none.
+	 * @return array{root:int,passed:int[]}
+	 */
+	private static function normalize( ?array $note ): array {
 		return [
 			'root'   => (int) ( $note['root'] ?? 0 ),
 			'passed' => array_values( array_filter( array_map( 'intval', (array) ( $note['passed'] ?? [] ) ), static fn( int $id ): bool => $id > 0 ) ),
