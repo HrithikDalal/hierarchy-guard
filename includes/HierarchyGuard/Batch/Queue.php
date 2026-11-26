@@ -90,13 +90,16 @@ final class Queue {
 	}
 
 	/**
-	 * Stores a job in its root's slot, replacing whatever was there.
+	 * Stores a job in its root's slot, replacing whatever was there. A
+	 * stored job always has the watchdog, so a request that dies right after
+	 * leaves it something to restart it.
 	 *
 	 * @param array<string,mixed> $job Job.
 	 */
 	public function save( array $job ): void {
 		$job['touched'] = time();
 		$this->write( self::job_option( (int) $job['root'] ), $job );
+		Processor::schedule_watchdog();
 	}
 
 	/**
@@ -116,16 +119,19 @@ final class Queue {
 	 */
 	public function delete( int $root_id ): void {
 		$this->erase( self::job_option( $root_id ) );
+		$this->settle();
 	}
 
 	/**
-	 * Leaves a job for whoever holds the root's lock.
+	 * Leaves a job for whoever holds the root's lock, with the watchdog, as
+	 * save() does.
 	 *
 	 * @param array<string,mixed> $job Job.
 	 */
 	public function offer( array $job ): void {
 		$job['touched'] = time();
 		$this->write( self::offer_option( (int) $job['root'] ), $job );
+		Processor::schedule_watchdog();
 	}
 
 	/**
@@ -167,6 +173,7 @@ final class Queue {
 	 */
 	public function discard_offer( int $root_id ): void {
 		$this->erase( self::offer_option( $root_id ) );
+		$this->settle();
 	}
 
 	/**
@@ -209,6 +216,7 @@ final class Queue {
 				$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = %s", $name, $raw ) );
 			}
 		}
+		$this->settle();
 	}
 
 	/**
@@ -384,17 +392,14 @@ final class Queue {
 
 	/**
 	 * Schedules the site's run through Action Scheduler when a site has it,
-	 * else WP-Cron, unless one is scheduled already, and the watchdog with
-	 * it. A run already in progress does not count: it may be the one about
-	 * to finish. With a delay the run is due that many seconds ahead rather
-	 * than now.
+	 * else WP-Cron, unless one is scheduled already. A run already in
+	 * progress does not count: it may be the one about to finish. With a
+	 * delay the run is due that many seconds ahead rather than now.
 	 *
 	 * @param int $delay Seconds until the run is due, 0 for now.
 	 * @return bool Whether a run is scheduled.
 	 */
 	public function schedule( int $delay = 0 ): bool {
-		Processor::schedule_watchdog();
-
 		if ( function_exists( 'as_enqueue_async_action' ) ) {
 			if ( $this->queued_in_as ) {
 				return true;
@@ -428,6 +433,18 @@ final class Queue {
 	}
 
 	/**
+	 * Jobs wait: brings back the watchdog, and a run with it, when the cron
+	 * option lost the watchdog. The watchdog is read from the cron array in
+	 * memory, so Action Scheduler is asked only when it is missing.
+	 */
+	public function keep_going(): void {
+		if ( false === wp_next_scheduled( self::WATCHDOG ) ) {
+			Processor::schedule_watchdog();
+			$this->schedule();
+		}
+	}
+
+	/**
 	 * Whether the site's run is scheduled.
 	 *
 	 * @return bool
@@ -457,6 +474,16 @@ final class Queue {
 		wp_clear_scheduled_hook( self::HOOK );
 		if ( function_exists( 'as_unschedule_all_actions' ) ) {
 			as_unschedule_all_actions( self::HOOK, [], self::GROUP );
+		}
+	}
+
+	/**
+	 * Clears the watchdog once no job or offer is left: it exists only while
+	 * jobs wait.
+	 */
+	private function settle(): void {
+		if ( [] === $this->roots( 1 ) ) {
+			wp_clear_scheduled_hook( self::WATCHDOG );
 		}
 	}
 

@@ -210,12 +210,37 @@ final class QueueTest extends WP_UnitTestCase {
 		$this->assertCount( 1, array_filter( _get_cron_array(), static fn( array $hooks ): bool => isset( $hooks[ Queue::HOOK ] ) ) );
 	}
 
-	public function test_a_scheduled_run_brings_the_watchdog_with_it(): void {
+	public function test_a_stored_job_or_offer_always_has_a_watchdog_and_the_last_delete_clears_it(): void {
 		$this->assertFalse( wp_next_scheduled( Queue::WATCHDOG ) );
 
+		$this->queue->save( Operations::new_job( Operations::TYPE_REPARENT, 10, 'page', 0 ) );
+		$this->assertNotFalse( wp_next_scheduled( Queue::WATCHDOG ), 'A saved job.' );
+
+		wp_unschedule_hook( Queue::WATCHDOG );
+		$this->queue->offer( Operations::new_job( Operations::TYPE_RESTORE, 11, 'page', 0 ) );
+		$this->assertNotFalse( wp_next_scheduled( Queue::WATCHDOG ), 'An offer.' );
+
+		$this->queue->delete( 10 );
+		$this->assertNotFalse( wp_next_scheduled( Queue::WATCHDOG ), 'The offer still waits.' );
+		$this->queue->discard_offer( 11 );
+		$this->assertFalse( wp_next_scheduled( Queue::WATCHDOG ), 'Nothing waits.' );
+	}
+
+	public function test_dropping_the_last_row_that_does_not_decode_clears_the_watchdog(): void {
+		global $wpdb;
+		$this->queue->save( Operations::new_job( Operations::TYPE_REPARENT, 10, 'page', 0 ) );
+		$wpdb->update( $wpdb->options, [ 'option_value' => 'a:1:{s:4:"root";' ], [ 'option_name' => Queue::job_option( 10 ) ] );
+
+		$this->queue->drop_unreadable( 10 );
+
+		$this->assertSame( [], $this->queue->roots() );
+		$this->assertFalse( wp_next_scheduled( Queue::WATCHDOG ) );
+	}
+
+	public function test_a_run_scheduled_on_its_own_leaves_the_watchdog_to_the_jobs(): void {
 		$this->queue->schedule();
 
-		$this->assertNotFalse( wp_next_scheduled( Queue::WATCHDOG ) );
+		$this->assertFalse( wp_next_scheduled( Queue::WATCHDOG ), 'Only a stored job or offer needs one.' );
 	}
 
 	public function test_extend_renews_only_the_owner_s_lock(): void {

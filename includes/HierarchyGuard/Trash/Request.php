@@ -108,13 +108,14 @@ final class Request {
 	 * @return int[]
 	 */
 	private static function loop( string $action, array $values ): array {
-		_prime_post_caches( array_filter( array_map( 'intval', $values ), static fn( int $id ): bool => $id > 0 ), false, 'trash' === $action );
+		$trash = 'untrash' !== $action;
+		_prime_post_caches( array_filter( array_map( 'intval', $values ), static fn( int $id ): bool => $id > 0 ), false, $trash );
 		$ids = [];
 		foreach ( $values as $value ) {
 			if ( (int) $value <= 0 || ! current_user_can( 'delete_post', $value ) ) {
 				break;
 			}
-			if ( 'trash' === $action && false !== wp_check_post_lock( $value ) ) {
+			if ( $trash && false !== wp_check_post_lock( $value ) ) {
 				continue;
 			}
 			$ids[] = (int) $value;
