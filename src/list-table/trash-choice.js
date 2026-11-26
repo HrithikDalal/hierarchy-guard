@@ -196,6 +196,7 @@ export function dialogSentence( {
 			children,
 			capped,
 			policy,
+			config.cap,
 			config.urlsChange
 		);
 	}
