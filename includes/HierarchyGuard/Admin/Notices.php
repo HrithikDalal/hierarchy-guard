@@ -18,6 +18,7 @@ use HierarchyGuard\REST\Hierarchy_Controller;
 use HierarchyGuard\Redirects\Pairs;
 use HierarchyGuard\Redirects\Pairs_Blocks;
 use HierarchyGuard\Redirects\Providers;
+use HierarchyGuard\Redirects\Server;
 use HierarchyGuard\Settings;
 use HierarchyGuard\Subtree;
 use HierarchyGuard\Trash\Change_Log;
@@ -109,52 +110,73 @@ final class Notices {
 	 * @return mixed
 	 */
 	public function append( $messages, $counts ) {
-		if ( ! is_array( $messages ) || ! is_array( $counts ) || ( empty( $counts['trashed'] ) && empty( $counts['untrashed'] ) ) ) {
+		$found = $this->told_change( $messages, $counts );
+		if ( null === $found ) {
 			return $messages;
 		}
-		$type = (string) ( $GLOBALS['typenow'] ?? '' );
-		if ( '' === $type || ! Post_Types::is_supported( $type ) ) {
-			return $messages;
-		}
+		[ $change, $slot, $key ] = $found;
 
-		$user   = get_current_user_id();
-		$change = $this->log->latest( $user );
-		if ( null === $change || ! empty( $change['shown'] ) || $type !== $change['post_type'] ) {
-			return $messages;
-		}
-		$slot = self::core_slot( (string) $change['action'] );
-		if ( null === $slot || empty( $counts[ $slot ] ) || ! $this->matches( $change ) ) {
-			return $messages;
-		}
-		$key = isset( $messages[ $type ][ $slot ] ) ? $type : 'post';
-		if ( ! isset( $messages[ $key ][ $slot ] ) ) {
-			return $messages;
-		}
-
-		$this->log->mark_shown( $user, (string) $change['id'] );
+		$this->log->mark_shown( get_current_user_id(), (string) $change['id'] );
 		$this->shown = $change;
 
 		$extra = array_map( 'esc_html', self::sentences( $change ) );
 		if ( [] === $extra ) {
 			return $messages;
 		}
-
-		$roots = array_values( (array) $change['roots'] );
-		$first = (string) $messages[ $key ][ $slot ];
-		if ( 1 === (int) $counts[ $slot ] && 1 === count( $roots ) ) {
-			$title = esc_html( Overview::title( (int) $roots[0]['root'] ) );
-			$first = 'trashed' === $slot
-				/* translators: %s: page title. */
-				? sprintf( __( '“%s” moved to the Trash.', 'hierarchy-guard' ), $title )
-				/* translators: %s: page title. */
-				: sprintf( __( '“%s” restored from the Trash.', 'hierarchy-guard' ), $title );
-			// Core runs the message through sprintf() with the count.
-			$first = str_replace( '%', '%%', $first );
-		}
-
-		$messages[ $key ][ $slot ] = $first . ' ' . str_replace( '%', '%%', implode( ' ', $extra ) );
+		$messages[ $key ][ $slot ] = self::first_sentence( $change, $slot, (int) $counts[ $slot ], (string) $messages[ $key ][ $slot ] ) . ' ' . str_replace( '%', '%%', implode( ' ', $extra ) );
 
 		return $messages;
+	}
+
+	/**
+	 * The change core's trashed or untrashed message tells of on this
+	 * screen: the user's latest, unshown, of the screen's supported type,
+	 * matching the IDs core passes, with a message of core's to add to.
+	 *
+	 * @param mixed $messages Messages by post type, then by action.
+	 * @param mixed $counts   Counts by action.
+	 * @return array{0:array<string,mixed>,1:string,2:string}|null The change, core's slot and the messages' key, or null.
+	 */
+	private function told_change( $messages, $counts ): ?array {
+		if ( ! is_array( $messages ) || ! is_array( $counts ) || ( empty( $counts['trashed'] ) && empty( $counts['untrashed'] ) ) ) {
+			return null;
+		}
+		$type   = (string) ( $GLOBALS['typenow'] ?? '' );
+		$change = Post_Types::is_supported( $type ) ? $this->log->latest( get_current_user_id() ) : null;
+		if ( null === $change || ! empty( $change['shown'] ) || $type !== $change['post_type'] ) {
+			return null;
+		}
+		$slot = self::core_slot( (string) $change['action'] );
+		if ( null === $slot || empty( $counts[ $slot ] ) || ! $this->matches( $change ) ) {
+			return null;
+		}
+		$key = isset( $messages[ $type ][ $slot ] ) ? $type : 'post';
+		return isset( $messages[ $key ][ $slot ] ) ? [ $change, $slot, $key ] : null;
+	}
+
+	/**
+	 * Core's first sentence, or for one page trashed or restored, the same
+	 * sentence with its title, ready for core's sprintf() with the count.
+	 *
+	 * @param array<string,mixed> $change The change.
+	 * @param string              $slot   Core's slot: trashed or untrashed.
+	 * @param int                 $count  Core's count for the slot.
+	 * @param string              $first  Core's message.
+	 * @return string
+	 */
+	private static function first_sentence( array $change, string $slot, int $count, string $first ): string {
+		$roots = array_values( (array) $change['roots'] );
+		if ( 1 !== $count || 1 !== count( $roots ) ) {
+			return $first;
+		}
+		$title = esc_html( Overview::title( (int) $roots[0]['root'] ) );
+		$first = 'trashed' === $slot
+			/* translators: %s: page title. */
+			? sprintf( __( '“%s” moved to the Trash.', 'hierarchy-guard' ), $title )
+			/* translators: %s: page title. */
+			: sprintf( __( '“%s” restored from the Trash.', 'hierarchy-guard' ), $title );
+		// Core runs the message through sprintf() with the count.
+		return str_replace( '%', '%%', $first );
 	}
 
 	/**
@@ -173,70 +195,150 @@ final class Notices {
 	}
 
 	/**
-	 * The notice about the URLs a trash or a save changed: its type and its HTML.
+	 * What the notice about the URLs a trash or a save changed says, for the
+	 * list screen and the classic editor to print and the scripts to show:
+	 * its status, its sentence, the label of its "View redirects" link (none
+	 * while the server serves them) and where to set redirects up (none
+	 * when that isn't offered).
+	 *
+	 * @param array<string,mixed> $change A change from Change_Log.
+	 * @return array{status:string,sentence:string,view:string,setup:string}|null Null when no URL changed.
+	 */
+	public function change_notice( array $change ): ?array {
+		if ( ! Pairs_Blocks::lists_pairs( (string) $change['action'] ) ) {
+			return null;
+		}
+		$count = $this->pairs->count( $this->pairs->collect_change( $change ) );
+		if ( 0 === $count['count'] ) {
+			return null;
+		}
+		return self::notice_model( $count['count'], Subtree::format_count( $count['count'], $count['capped'] ), (string) $change['post_type'], $this->providers->detect() );
+	}
+
+	/**
+	 * The notice for a number of changed URLs of a type, by what handles
+	 * their redirects: the server, whenever it serves the type
+	 * (Server::serves()); else the redirect plugin detected; else nothing.
+	 *
+	 * @param int                      $n        Old URLs.
+	 * @param string                   $shown    The number as shown, such as 12 or 1,000+.
+	 * @param string                   $type     Post type name.
+	 * @param array<string,mixed>|null $provider The redirect plugin detected, or null.
+	 * @return array{status:string,sentence:string,view:string,setup:string}
+	 */
+	public static function notice_model( int $n, string $shown, string $type, ?array $provider ): array {
+		$served = Server::serves( $type );
+		return [
+			'status'   => $served ? 'success' : ( null !== $provider ? 'info' : 'warning' ),
+			'sentence' => $served ? self::served_sentence( $n, $shown ) : self::unserved_sentence( $n, $shown, $provider ),
+			/* translators: %s: number of redirects, such as 12 or 1,000+. */
+			'view'     => $served ? '' : sprintf( __( 'View redirects (%s)', 'hierarchy-guard' ), $shown ),
+			'setup'    => self::setup_url( $type, $provider ),
+		];
+	}
+
+	/**
+	 * The sentence while the server serves the old URLs.
+	 *
+	 * @param int    $n     Old URLs.
+	 * @param string $shown The number as shown.
+	 * @return string
+	 */
+	private static function served_sentence( int $n, string $shown ): string {
+		/* translators: %s: number of old URLs, such as 12 or 1,000+. */
+		return sprintf( _n( '%s old URL now redirects to its new page.', '%s old URLs now redirect to their new pages.', $n, 'hierarchy-guard' ), $shown );
+	}
+
+	/**
+	 * The sentence while the server doesn't serve the old URLs: where to add
+	 * their redirects, or that they may show "Page not found".
+	 *
+	 * @param int                      $n        Old URLs.
+	 * @param string                   $shown    The number as shown.
+	 * @param array<string,mixed>|null $provider The redirect plugin detected, or null.
+	 * @return string
+	 */
+	private static function unserved_sentence( int $n, string $shown, ?array $provider ): string {
+		if ( null === $provider ) {
+			/* translators: %s: number of old URLs, such as 12 or 1,000+. */
+			return sprintf( _n( '%s old URL may now show “Page not found”.', '%s old URLs may now show “Page not found”.', $n, 'hierarchy-guard' ), $shown );
+		}
+		$name = (string) $provider['name'];
+		/* translators: %s: number of URLs, such as 12 or 1,000+. */
+		$text = sprintf( _n( '%s URL changed.', '%s URLs changed.', $n, 'hierarchy-guard' ), $shown ) . ' ';
+		return $text . ( '' !== $name
+			/* translators: %s: name of the redirect plugin; "its" and "their" are the changed URLs'. */
+			? sprintf( _n( 'Add its redirect in %s.', 'Add their redirects in %s.', $n, 'hierarchy-guard' ), $name )
+			/* translators: "its" and "their" are the changed URLs'. */
+			: _n( 'Add its redirect in your redirect plugin.', 'Add their redirects in your redirect plugin.', $n, 'hierarchy-guard' ) );
+	}
+
+	/**
+	 * Where to set up redirects for a type's old URLs: the Redirects field
+	 * of the settings, while the server doesn't serve the type, no redirect
+	 * plugin is detected and the user can change the settings; otherwise
+	 * none. Every notice and nudge that offers "Set up redirects" reads it.
+	 *
+	 * @param string                   $type     Post type name.
+	 * @param array<string,mixed>|null $provider The redirect plugin detected, or null.
+	 * @return string URL, or ''.
+	 */
+	public static function setup_url( string $type, ?array $provider ): string {
+		if ( Server::serves( $type ) || null !== $provider || ! current_user_can( 'manage_options' ) ) {
+			return '';
+		}
+		return Settings_Page::redirects_url();
+	}
+
+	/**
+	 * The notice about the URLs a trash or a save changed, as the list
+	 * screen and the classic editor print it: change_notice()'s sentence,
+	 * its "View redirects" as a CSV download the list script turns into the
+	 * modal's button, and "Set up redirects".
 	 *
 	 * @param array<string,mixed> $change A trash or save change.
 	 * @return array{type:string,message:string}|null Null when no URL changed.
 	 */
 	public function urls_notice( array $change ): ?array {
-		if ( ! Pairs_Blocks::lists_pairs( (string) $change['action'] ) ) {
+		$notice = $this->change_notice( $change );
+		if ( null === $notice ) {
 			return null;
 		}
-		$count = $this->pairs->count( $this->pairs->collect_change( $change ) );
-		$n     = $count['count'];
-		if ( 0 === $n ) {
-			return null;
+		$message = esc_html( $notice['sentence'] );
+		if ( '' !== $notice['view'] ) {
+			$message .= ' ' . $this->download_link( (string) $change['id'], $notice['view'] );
 		}
-		$shown = Subtree::format_count( $n, $count['capped'] );
-
-		if ( Settings::serve_redirects() ) {
-			return [
-				'type'    => 'success',
-				/* translators: %s: number of old URLs, such as 12 or 1,000+. */
-				'message' => esc_html( sprintf( _n( '%s old URL now redirects to its new page.', '%s old URLs now redirect to their new pages.', $n, 'hierarchy-guard' ), $shown ) ),
-			];
+		if ( '' !== $notice['setup'] ) {
+			$message .= sprintf( '<span aria-hidden="true"> ·</span> <a href="%1$s">%2$s</a>', esc_url( $notice['setup'] ), esc_html__( 'Set up redirects', 'hierarchy-guard' ) );
 		}
+		return [
+			'type'    => $notice['status'],
+			'message' => $message,
+		];
+	}
 
+	/**
+	 * The link that downloads a change's CSV, in the detected redirect
+	 * plugin's layout, carrying the change and the modal button's label.
+	 *
+	 * @param string $change_id Change ID.
+	 * @param string $label     "View redirects (12)".
+	 * @return string HTML.
+	 */
+	private function download_link( string $change_id, string $label ): string {
 		$provider = $this->providers->detect();
-		$layout   = null !== $provider ? $provider['csv'] : Csv::GENERIC;
-		$view     = sprintf(
+		return sprintf(
 			'<a href="%1$s" class="%2$s"%3$s download>%4$s</a>',
-			esc_url( self::change_csv_url( (string) $change['id'], $layout ) ),
+			esc_url( self::change_csv_url( $change_id, null !== $provider ? $provider['csv'] : Csv::GENERIC ) ),
 			esc_attr( Contract::CLASS_VIEW_REDIRECTS ),
 			Contract::attributes(
 				[
-					Contract::DATA_CHANGE => (string) $change['id'],
-					/* translators: %s: number of redirects, such as 12 or 1,000+. */
-					Contract::DATA_LABEL  => sprintf( __( 'View redirects (%s)', 'hierarchy-guard' ), $shown ),
+					Contract::DATA_CHANGE => $change_id,
+					Contract::DATA_LABEL  => $label,
 				]
 			),
 			esc_html__( 'Download redirects (CSV)', 'hierarchy-guard' )
 		);
-
-		if ( null !== $provider ) {
-			$name = $provider['name'];
-			/* translators: %s: number of URLs, such as 12 or 1,000+. */
-			$text  = sprintf( _n( '%s URL changed.', '%s URLs changed.', $n, 'hierarchy-guard' ), $shown ) . ' ';
-			$text .= '' !== $name
-				/* translators: %s: name of the redirect plugin; "its" and "their" are the changed URLs'. */
-				? sprintf( _n( 'Add its redirect in %s.', 'Add their redirects in %s.', $n, 'hierarchy-guard' ), $name )
-				/* translators: "its" and "their" are the changed URLs'. */
-				: _n( 'Add its redirect in your redirect plugin.', 'Add their redirects in your redirect plugin.', $n, 'hierarchy-guard' );
-			return [
-				'type'    => 'info',
-				'message' => esc_html( $text ) . ' ' . $view,
-			];
-		}
-
-		/* translators: %s: number of old URLs, such as 12 or 1,000+. */
-		$message = esc_html( sprintf( _n( '%s old URL may now show “Page not found”.', '%s old URLs may now show “Page not found”.', $n, 'hierarchy-guard' ), $shown ) ) . ' ' . $view;
-		if ( current_user_can( 'manage_options' ) ) {
-			$message .= sprintf( '<span aria-hidden="true"> ·</span> <a href="%1$s">%2$s</a>', esc_url( Settings_Page::redirects_url() ), esc_html__( 'Set up redirects', 'hierarchy-guard' ) );
-		}
-		return [
-			'type'    => 'warning',
-			'message' => $message,
-		];
 	}
 
 	/**
@@ -305,7 +407,7 @@ final class Notices {
 				]
 			);
 		}
-		if ( $this->wants_nudge() ) {
+		if ( $this->wants_nudge( $post_type ) ) {
 			$this->render_nudge();
 		}
 	}
@@ -503,14 +605,15 @@ final class Notices {
 	}
 
 	/**
-	 * Whether to nudge this user to turn on redirects: old URLs were recorded,
-	 * nothing on the site serves them, the user can change that, and has not
-	 * dismissed the nudge.
+	 * Whether to nudge this user to set up redirects on a type's list: old
+	 * URLs were recorded, setting redirects up is offered (setup_url()),
+	 * and the user has not dismissed the nudge.
 	 *
+	 * @param string $type The list's post type.
 	 * @return bool
 	 */
-	public function wants_nudge(): bool {
-		if ( Settings::serve_redirects() || ! current_user_can( 'manage_options' ) || null !== $this->providers->detect() ) {
+	public function wants_nudge( string $type ): bool {
+		if ( '' === self::setup_url( $type, $this->providers->detect() ) ) {
 			return false;
 		}
 		$dismissed = explode( ',', (string) get_user_meta( get_current_user_id(), 'dismissed_wp_pointers', true ) );

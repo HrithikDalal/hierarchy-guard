@@ -5,13 +5,13 @@
 import { speak } from '@wordpress/a11y';
 import { __ } from '@wordpress/i18n';
 import { fetchHierarchy, fetchPairs } from '../common/api';
-import { changeNotice, newChange } from '../common/change-notice';
+import { newChange } from '../common/change-notice';
 import config from '../common/config';
 import contract from '../common/contract.json';
 import { open } from '../common/mount';
 import RedirectsModal from '../common/redirects-modal';
 import { speakAfterSave, warningText } from './quick-edit-words';
-import { retireUrlsNotices } from './urls-notices';
+import { retireUrlsNotices, urlsNotice } from './urls-notices';
 
 /**
  * Rows whose Quick Edit is open, with what they had when it opened and the
@@ -49,52 +49,31 @@ function siteRedirects() {
  * Prints and speaks a notice under the heading. The change it is about
  * replaced the one any earlier URLs notice offers, so those lose their links.
  *
- * @param {{status: string, sentence: string, view: string, setup: boolean}} notice    What to say, the button's label (none when empty) and whether to offer setting up redirects.
- * @param {Object|null}                                                      source    The change the button opens, or null.
- * @param {Object}                                                           redirects The page's redirects, for the modal.
- * @param {number}                                                           postId    The row Quick Edit saved.
+ * @param {{status: string, sentence: string, view: string, setup: string}} notice    The server's notice, or the failure notice.
+ * @param {Object|null}                                                     source    The change the button opens, or null.
+ * @param {Object}                                                          redirects The page's redirects, for the modal.
+ * @param {number}                                                          postId    The row Quick Edit saved.
  */
 function printNotice( notice, source, redirects, postId ) {
 	const end = window.document.querySelector( '.wp-header-end' );
 	if ( ! end ) {
 		return;
 	}
-	const box = window.document.createElement( 'div' );
-	box.className = `notice notice-${ notice.status } is-dismissible ${ contract.CLASS_URLS }`;
-	const text = window.document.createElement( 'p' );
-	text.textContent = notice.sentence + ' ';
-	if ( source && notice.view ) {
-		const button = window.document.createElement( 'button' );
-		button.type = 'button';
-		button.className = `button-link ${ contract.CLASS_VIEW_REDIRECTS }`;
-		button.setAttribute( 'aria-haspopup', 'dialog' );
-		button.textContent = notice.view;
-		button.addEventListener( 'click', () => {
-			open( ( close ) => (
-				<RedirectsModal
-					source={ source }
-					redirects={ redirects }
-					onClose={ close }
-				/>
-			) );
-		} );
-		text.appendChild( button );
-		if ( notice.setup ) {
-			// Set apart the way the server notice sets its link apart.
-			const divider = window.document.createElement( 'span' );
-			divider.setAttribute( 'aria-hidden', 'true' );
-			divider.textContent = ' ·';
-			const setup = window.document.createElement( 'a' );
-			setup.href = config.settingsUrl;
-			setup.textContent = __( 'Set up redirects', 'hierarchy-guard' );
-			text.appendChild( divider );
-			text.appendChild( window.document.createTextNode( ' ' ) );
-			text.appendChild( setup );
-		}
-	}
-	box.appendChild( text );
+	const view = source
+		? () =>
+				open( ( close ) => (
+					<RedirectsModal
+						source={ source }
+						redirects={ redirects }
+						onClose={ close }
+					/>
+				) )
+		: null;
 	retireUrlsNotices( window.document );
-	end.parentNode.insertBefore( box, end.nextSibling );
+	end.parentNode.insertBefore(
+		urlsNotice( window.document, notice, view ),
+		end.nextSibling
+	);
 	makeDismissible();
 	speakAfterSave( postId, notice.sentence );
 }
@@ -104,7 +83,7 @@ function printNotice( notice, source, redirects, postId ) {
  *
  * @param {number}      postId    The row Quick Edit saved.
  * @param {Object|null} source    The change, or null when it is not known.
- * @param {Object}      redirects The page's redirects, or the site's when the page's failed to load.
+ * @param {Object}      redirects The page's redirects, or the type's when the page's failed to load.
  */
 function printFailure( postId, source, redirects = siteRedirects() ) {
 	printNotice(
@@ -115,11 +94,7 @@ function printFailure( postId, source, redirects = siteRedirects() ) {
 				'hierarchy-guard'
 			),
 			view: __( 'View redirects', 'hierarchy-guard' ),
-			// Never offered while redirects are on for the site.
-			setup:
-				! config.served &&
-				! redirects.provider &&
-				!! config.settingsUrl,
+			setup: config.setupUrl,
 		},
 		source,
 		redirects,
@@ -128,8 +103,8 @@ function printFailure( postId, source, redirects = siteRedirects() ) {
 }
 
 /**
- * Prints and speaks a notice under the heading with the redirects of the
- * change a save recorded.
+ * Prints and speaks the server's notice for the change a save recorded,
+ * which comes with the first page of its pairs.
  *
  * @param {number} postId    The row Quick Edit saved.
  * @param {string} change    The change.
@@ -139,9 +114,8 @@ function announce( postId, change, redirects ) {
 	const source = { change };
 	fetchPairs( source, 1, 1 )
 		.then( ( pairs ) => {
-			const notice = changeNotice( pairs, redirects );
-			if ( notice ) {
-				printNotice( notice, source, redirects, postId );
+			if ( pairs.notice ) {
+				printNotice( pairs.notice, source, redirects, postId );
 			}
 		} )
 		.catch( () => printFailure( postId, source, redirects ) );

@@ -625,23 +625,25 @@ export function previewError( policy ) {
 /**
  * The editor's warning before a save changes the URLs of a page with subpages.
  *
- * @param {number}  count   Subpages at every level.
- * @param {boolean} capped  Whether more exist.
- * @param {boolean} serving Whether built-in redirects are on.
+ * @param {number}  count  Subpages at every level.
+ * @param {boolean} capped Whether more exist.
+ * @param {boolean} served Whether the server serves the page's type.
  * @return {string} Sentence.
  */
-export function saveWarning( count, capped, serving ) {
-	return quickEditWarning( count, capped ) + ' ' + afterSave( serving );
+export function saveWarning( count, capped, served ) {
+	return (
+		quickEditWarning( count, capped ) + ' ' + afterSaveSentence( served )
+	);
 }
 
 /**
  * What happens to the old URLs once a save that changes them is made.
  *
- * @param {boolean} serving Whether built-in redirects are on.
+ * @param {boolean} served Whether the server serves the page's type.
  * @return {string} Sentence.
  */
-export function afterSave( serving ) {
-	return serving
+export function afterSaveSentence( served ) {
+	return served
 		? __( 'The old URLs will redirect to the new ones.', 'hierarchy-guard' )
 		: __(
 				'After you save, you’ll see the redirects to add.',
@@ -652,14 +654,14 @@ export function afterSave( serving ) {
 /**
  * The classic editor's confirmation before a save changes subpage URLs.
  *
- * @param {number}  count   Subpages at every level.
- * @param {boolean} capped  Whether more exist.
- * @param {boolean} serving Whether built-in redirects are on.
+ * @param {number}  count  Subpages at every level.
+ * @param {boolean} capped Whether more exist.
+ * @param {boolean} served Whether the server serves the page's type.
  * @return {string} Sentence ending in a question.
  */
-export function classicConfirm( count, capped, serving ) {
+export function classicConfirm( count, capped, served ) {
 	return (
-		saveWarning( count, capped, serving ) +
+		saveWarning( count, capped, served ) +
 		' ' +
 		__( 'Continue?', 'hierarchy-guard' )
 	);
@@ -689,11 +691,11 @@ export function quickEditWarning( count, capped ) {
  * The Bulk Edit warning, when a new parent is chosen for selected pages of
  * which some have subpages.
  *
- * @param {number}  pages   Number of the published pages it moves that have subpages.
- * @param {boolean} serving Whether built-in redirects are on.
+ * @param {number}  pages  Number of the published pages it moves that have subpages.
+ * @param {boolean} served Whether the server serves the list's type.
  * @return {string} Two sentences.
  */
-export function bulkEditWarning( pages, serving ) {
+export function bulkEditWarning( pages, served ) {
 	const change = sprintf(
 		/* translators: %s: number of the pages it moves that have subpages. */
 		_n(
@@ -704,110 +706,7 @@ export function bulkEditWarning( pages, serving ) {
 		),
 		formatCount( pages )
 	);
-	return change + ' ' + afterSave( serving );
-}
-
-/**
- * The notice status for URLs a change moved, by what handles redirects.
- *
- * @param {boolean}     serving  Whether built-in redirects are on.
- * @param {Object|null} provider Detected redirect plugin.
- * @return {string} success, info or warning.
- */
-export function changedStatus( serving, provider ) {
-	if ( serving ) {
-		return 'success';
-	}
-	return provider ? 'info' : 'warning';
-}
-
-/**
- * The sentence after a save changed URLs, by what handles redirects.
- *
- * @param {number}      count    Old URLs that now lead somewhere new.
- * @param {boolean}     capped   Whether more exist.
- * @param {boolean}     serving  Whether built-in redirects are on.
- * @param {Object|null} provider Detected redirect plugin.
- * @return {string} Sentence.
- */
-export function changedSentence( count, capped, serving, provider ) {
-	const shown = formatCount( count, capped );
-	if ( serving ) {
-		return sprintf(
-			/* translators: %s: number of old URLs, such as 12 or 1,000+. */
-			_n(
-				'%s old URL now redirects to its new page.',
-				'%s old URLs now redirect to their new pages.',
-				count,
-				'hierarchy-guard'
-			),
-			shown
-		);
-	}
-	if ( provider ) {
-		const changed = sprintf(
-			/* translators: %s: number of URLs, such as 12 or 1,000+. */
-			_n(
-				'%s URL changed.',
-				'%s URLs changed.',
-				count,
-				'hierarchy-guard'
-			),
-			shown
-		);
-		// Passed as an argument, as in trashSentence(), for the translator comments.
-		const parts = [ changed ];
-		if ( provider.name ) {
-			parts.push(
-				sprintf(
-					/* translators: %s: name of the redirect plugin; "its" and "their" are the changed URLs'. */
-					_n(
-						'Add its redirect in %s.',
-						'Add their redirects in %s.',
-						count,
-						'hierarchy-guard'
-					),
-					provider.name
-				)
-			);
-		} else {
-			parts.push(
-				/* translators: "its" and "their" are the changed URLs'. */
-				_n(
-					'Add its redirect in your redirect plugin.',
-					'Add their redirects in your redirect plugin.',
-					count,
-					'hierarchy-guard'
-				)
-			);
-		}
-		return parts.join( ' ' );
-	}
-	return sprintf(
-		/* translators: %s: number of old URLs, such as 12 or 1,000+. */
-		_n(
-			'%s old URL may now show “Page not found”.',
-			'%s old URLs may now show “Page not found”.',
-			count,
-			'hierarchy-guard'
-		),
-		shown
-	);
-}
-
-/**
- * "View redirects (12)".
- *
- * @param {number}  count  Pairs.
- * @param {boolean} capped Whether more exist.
- * @return {string} Label.
- */
-export function viewRedirectsLabel( count, capped ) {
-	return sprintf(
-		/* translators: %s: number of redirects, such as 12 or 1,000+. */
-		__( 'View redirects (%s)', 'hierarchy-guard' ),
-		formatCount( count, capped )
-	);
+	return change + ' ' + afterSaveSentence( served );
 }
 
 /**
@@ -867,20 +766,6 @@ export function importNotes( provider ) {
  */
 export function shownImportNotes( data, provider ) {
 	return data.total > 0 ? importNotes( provider ) : [];
-}
-
-/**
- * What handles the redirects of a page's pairs: whether the server serves
- * the type, and the redirect plugin detected.
- *
- * @param {{served: boolean, provider: (Object|null)}} redirects The page's redirects from the REST route, or the type's.
- * @return {{serving: boolean, provider: (Object|null)}} Redirects for the pairs.
- */
-export function pairsRedirects( redirects ) {
-	return {
-		serving: Boolean( redirects.served ),
-		provider: redirects.provider || null,
-	};
 }
 
 /**

@@ -7,8 +7,6 @@ import {
 	bulkEditWarning,
 	bulkSentence,
 	classicConfirm,
-	changedSentence,
-	changedStatus,
 	copiedSentence,
 	countsLine,
 	csvLabel,
@@ -21,7 +19,6 @@ import {
 	keptUrl,
 	optionDescription,
 	optionLabel,
-	pairsRedirects,
 	pairsText,
 	previewError,
 	quickEditWarning,
@@ -36,7 +33,6 @@ import {
 	treeToggleLabel,
 	unresolvedSentence,
 	viewAllLabel,
-	viewRedirectsLabel,
 	viewSubpagesLabel,
 } from '../copy';
 
@@ -386,29 +382,6 @@ describe( 'warnings and outcomes', () => {
 		);
 	} );
 
-	it( 'says what handles the changed URLs, with a status to match', () => {
-		expect( changedSentence( 12, false, true, null ) ).toBe(
-			'12 old URLs now redirect to their new pages.'
-		);
-		expect(
-			changedSentence( 12, false, false, { name: 'Redirection' } )
-		).toBe( '12 URLs changed. Add their redirects in Redirection.' );
-		expect( changedSentence( 2, false, false, { name: '' } ) ).toBe(
-			'2 URLs changed. Add their redirects in your redirect plugin.'
-		);
-		expect( changedSentence( 1, false, false, null ) ).toBe(
-			'1 old URL may now show “Page not found”.'
-		);
-		expect( changedStatus( true, null ) ).toBe( 'success' );
-		expect( changedStatus( false, { name: 'Redirection' } ) ).toBe(
-			'info'
-		);
-		expect( changedStatus( false, null ) ).toBe( 'warning' );
-		expect( viewRedirectsLabel( 1000, true ) ).toBe(
-			'View redirects (1,000+)'
-		);
-	} );
-
 	it( 'says what trashing the page would do, by policy', () => {
 		const data = {
 			children_total: 4,
@@ -533,36 +506,6 @@ describe( 'the CSV download', () => {
 		] );
 		config.served = served;
 		expect( shownImportNotes( { total: 0 }, provider ) ).toEqual( [] );
-	} );
-} );
-
-describe( 'what redirects the pairs', () => {
-	it( 'reads whether the type is served', () => {
-		const redirects = pairsRedirects( {
-			served: true,
-			provider: null,
-		} );
-		expect( redirects.serving ).toBe( true );
-		expect( changedStatus( redirects.serving, redirects.provider ) ).toBe(
-			'success'
-		);
-		expect(
-			changedSentence( 3, false, redirects.serving, redirects.provider )
-		).toBe( '3 old URLs now redirect to their new pages.' );
-	} );
-
-	it( 'keeps the provider', () => {
-		const provider = { name: 'Redirection', csv: 'redirection' };
-		expect(
-			pairsRedirects( {
-				served: false,
-				provider,
-			} )
-		).toEqual( { serving: false, provider } );
-		expect( pairsRedirects( { served: true, provider: null } ) ).toEqual( {
-			serving: true,
-			provider: null,
-		} );
 	} );
 } );
 

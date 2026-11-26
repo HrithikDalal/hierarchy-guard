@@ -1,8 +1,9 @@
 /**
  * The URLs notices on the list screen once a later change replaces theirs.
  */
-import { describe, expect, it } from 'vitest';
-import { retireUrlsNotices } from '../urls-notices';
+// @vitest-environment happy-dom
+import { describe, expect, it, vi } from 'vitest';
+import { retireUrlsNotices, urlsNotice } from '../urls-notices';
 
 /**
  * A stand-in node that can be removed from its parent's children.
@@ -70,5 +71,82 @@ describe( 'the URLs notices a later change replaced', () => {
 
 		expect( csv.map( ( item ) => item.name ) ).toEqual( [ 'a' ] );
 		expect( alone ).toEqual( [] );
+	} );
+} );
+
+describe( 'a URLs notice built from the server’s model', () => {
+	const setup =
+		'/wp-admin/options-general.php?page=hierarchy-guard#hierarchy-guard-redirects';
+
+	it( 'says the server’s sentence and offers what it offers, in its order', () => {
+		const onView = vi.fn();
+		const box = urlsNotice(
+			window.document,
+			{
+				status: 'warning',
+				sentence: '3 old URLs may now show “Page not found”.',
+				view: 'View redirects (3)',
+				setup,
+			},
+			onView
+		);
+
+		expect( box.className ).toBe(
+			'notice notice-warning is-dismissible hierarchy-guard-urls'
+		);
+		expect( box.innerHTML ).toBe(
+			'<p>3 old URLs may now show “Page not found”. <button type="button" class="button-link hierarchy-guard-view-redirects" aria-haspopup="dialog">View redirects (3)</button><span aria-hidden="true"> ·</span> <a href="' +
+				setup +
+				'">Set up redirects</a></p>'
+		);
+		box.querySelector( 'button' ).click();
+		expect( onView ).toHaveBeenCalledTimes( 1 );
+	} );
+
+	it( 'offers nothing the server leaves out', () => {
+		const served = urlsNotice(
+			window.document,
+			{
+				status: 'success',
+				sentence: '3 old URLs now redirect to their new pages.',
+				view: '',
+				setup: '',
+			},
+			vi.fn()
+		);
+		expect( served.innerHTML ).toBe(
+			'<p>3 old URLs now redirect to their new pages. </p>'
+		);
+
+		const plugin = urlsNotice(
+			window.document,
+			{
+				status: 'info',
+				sentence: '3 URLs changed. Add their redirects in Redirection.',
+				view: 'View redirects (3)',
+				setup: '',
+			},
+			vi.fn()
+		);
+		expect( plugin.querySelector( 'a' ) ).toBe( null );
+		expect( plugin.querySelector( 'button' ).textContent ).toBe(
+			'View redirects (3)'
+		);
+	} );
+
+	it( 'has no button when the change isn’t known', () => {
+		const box = urlsNotice(
+			window.document,
+			{
+				status: 'warning',
+				sentence:
+					'This save changed URLs, but their redirects couldn’t be loaded.',
+				view: 'View redirects',
+				setup,
+			},
+			null
+		);
+		expect( box.querySelector( 'button' ) ).toBe( null );
+		expect( box.querySelector( 'a' ) ).toBe( null );
 	} );
 } );

@@ -272,19 +272,19 @@ final class Assets {
 	public function config(): array {
 		$provider = $this->providers->detect();
 		return [
-			Contract::CONFIG_NAMESPACE    => Hierarchy_Controller::NAMESPACE,
-			Contract::CONFIG_SERVED       => Server::serves( self::screen_type() ),
-			Contract::CONFIG_URLS_CHANGE  => Paths::pretty(),
-			Contract::CONFIG_PROVIDER     => Providers::described( $provider ),
-			Contract::CONFIG_SETTINGS_URL => current_user_can( 'manage_options' ) ? Settings_Page::redirects_url() : '',
-			Contract::CONFIG_POLICY_URL   => current_user_can( 'manage_options' ) ? Settings_Page::policy_url() : '',
-			Contract::CONFIG_POLICY       => Settings::trash_policy(),
-			Contract::CONFIG_POLICIES     => Settings::POLICIES,
-			Contract::CONFIG_POST_TYPES   => Post_Types::supported(),
-			Contract::CONFIG_CAP          => Subtree::count_cap(),
-			Contract::CONFIG_LOCALE       => str_replace( '_', '-', get_user_locale() ),
-			Contract::CONFIG_REST_NONCE   => wp_create_nonce( 'wp_rest' ),
-			Contract::CONFIG_REST_URL     => esc_url_raw( rest_url() ),
+			Contract::CONFIG_NAMESPACE   => Hierarchy_Controller::NAMESPACE,
+			Contract::CONFIG_SERVED      => Server::serves( self::screen_type() ),
+			Contract::CONFIG_URLS_CHANGE => Paths::pretty(),
+			Contract::CONFIG_PROVIDER    => Providers::described( $provider ),
+			Contract::CONFIG_SETUP_URL   => Notices::setup_url( self::screen_type(), $provider ),
+			Contract::CONFIG_POLICY_URL  => current_user_can( 'manage_options' ) ? Settings_Page::policy_url() : '',
+			Contract::CONFIG_POLICY      => Settings::trash_policy(),
+			Contract::CONFIG_POLICIES    => Settings::POLICIES,
+			Contract::CONFIG_POST_TYPES  => Post_Types::supported(),
+			Contract::CONFIG_CAP         => Subtree::count_cap(),
+			Contract::CONFIG_LOCALE      => str_replace( '_', '-', get_user_locale() ),
+			Contract::CONFIG_REST_NONCE  => wp_create_nonce( 'wp_rest' ),
+			Contract::CONFIG_REST_URL    => esc_url_raw( rest_url() ),
 		];
 	}
 }

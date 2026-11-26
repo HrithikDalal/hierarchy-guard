@@ -729,7 +729,7 @@ figcaption{font-size:14px;color:var(--muted);margin-top:10px;max-width:72ch}
   <h3>What the editor sees, by situation</h3>
   <div class="scroll">
   <table class="t">
-    <thead><tr><th>Redirect plugin detected</th><th>Built-in serving</th><th>Message after a trash or a save that changed URLs, where it was made</th></tr></thead>
+    <thead><tr><th>Redirect plugin detected</th><th>Built-in serving of the page's type</th><th>Message after a trash or a save that changed URLs, where it was made</th></tr></thead>
     <tbody>
       <tr><td>Yes</td><td>Off (default)</td><td>Info notice: "12 URLs changed. Add their redirects in Redirection." with View redirects (12). The modal offers Open Redirection and Download CSV for Redirection, and what to know before importing; on the classic editor's screen the link downloads that CSV. Its rows say 302 or 301, as the server sends them, through the status filter.</td></tr>
       <tr><td>Yes</td><td>On</td><td>Success notice: "12 old URLs now redirect to their new pages."</td></tr>
@@ -738,7 +738,7 @@ figcaption{font-size:14px;color:var(--muted);margin-top:10px;max-width:72ch}
     </tbody>
   </table>
   </div>
-  <div class="prose"><p style="margin-top:14px">The message appears in five places: the Pages list after a trash, the Pages list after a Bulk Edit, Quick Edit, the block editor, and the classic editor's screen right after a save there. Detected providers in 1.0: Redirection, Safe Redirect Manager, Yoast SEO Premium, Rank Math with its redirections module, All in One SEO Pro, SEOPress Pro, and Simple 301 Redirects. Each is a presence check, the URL of its redirects screen, a CSV layout (its own where documented, else the plain one), and optionally a sentence on importing it. The list is filterable.</p></div>
+  <div class="prose"><p style="margin-top:14px">The message appears in five places: the Pages list after a trash, the Pages list after a Bulk Edit, Quick Edit, the block editor, and the classic editor's screen right after a save there. It is one model, <code>Notices::change_notice()</code>: its status, its sentence, its "View redirects" label (none while the server serves them) and where to set redirects up (none when that isn't offered). The list screen and the classic editor print it, and the pairs route returns it beside the pairs for Quick Edit and the block editor to show, so all five say the same. "Built-in serving" is <code>Server::serves()</code> for the change's type: built-in redirects on, pretty permalinks and a viewable type; a type that isn't viewable gets the "nothing handles redirects" row whatever the switch says. "Set up redirects" (<code>Notices::setup_url()</code>, printed to the scripts as <code>setupUrl</code>) is offered to a user who can manage options while the server doesn't serve the type and no redirect plugin is detected; the notices, the modal and the nudge read it, so under plain permalinks the nudge shows too, and the Redirects tab says why nothing is served. Detected providers in 1.0: Redirection, Safe Redirect Manager, Yoast SEO Premium, Rank Math with its redirections module, All in One SEO Pro, SEOPress Pro, and Simple 301 Redirects. Each is a presence check, the URL of its redirects screen, a CSV layout (its own where documented, else the plain one), and optionally a sentence on importing it. The list is filterable.</p></div>
 </section>
 
 <section id="data">
@@ -793,7 +793,7 @@ figcaption{font-size:14px;color:var(--muted);margin-top:10px;max-width:72ch}
 
 GET /wp-json/hierarchy-guard/v1/posts/42/hierarchy?children_page=2&amp;children_per_page=50&amp;tree=1 → the Tree view's next 50 subpages: id, child_of, children, children_total, children_capped, has_more
 POST /wp-json/hierarchy-guard/v1/trash-preview  { ids: [42, 51] }  → what the trash dialog says, for at most 50 pages, and how many more were sent; a POST only, though it changes nothing, as a screen of IDs is too long for a URL; only for a user who may trash some supported type
-GET /wp-json/hierarchy-guard/v1/changes/{change_id}/pairs?page=1      → paged old/new pairs of the user's latest change (a trash, a restore or a URL-changing save)
+GET /wp-json/hierarchy-guard/v1/changes/{change_id}/pairs?page=1      → paged old/new pairs of the user's latest change (a trash, a restore or a URL-changing save), with the change's notice: { status, sentence, view, setup }; when the change is gone, a 404 saying why, which for a user who can manage options ends "Find them on the Redirects tab." unless a page it belongs to was deleted for good
 GET /wp-json/hierarchy-guard/v1/changes/{change_id}/csv?format=redirection → streamed download</code></pre>
 </section>
 
