@@ -24,9 +24,9 @@ if ( ! defined( 'ABSPATH' ) ) {
  * holds the root's lock and steps its job until the job is done or the run's
  * time or memory runs low, then schedules the next run. A watchdog, scheduled
  * only while jobs wait, restarts a job whose run died each hour, and gives up
- * on one after a week, recording that it stopped. A run writes its job's record in the user's change log
- * only while it holds the lock: after each step, and when an offer replaces
- * the job.
+ * on one after a week. A run writes its job's record in the user's change
+ * log only while it holds the lock: after each step, and when an offer
+ * replaces the job.
  */
 final class Processor {
 
@@ -50,8 +50,7 @@ final class Processor {
 	 * What the watchdog does with a root, from verdict().
 	 */
 	private const UNREADABLE = 'unreadable';
-	private const GONE       = 'gone';
-	private const EXPIRED    = 'expired';
+	private const DROP       = 'drop';
 	private const STALE      = 'stale';
 	private const WAITING    = 'waiting';
 
@@ -393,8 +392,7 @@ final class Processor {
 	 * Restarts jobs whose run died, retrying a root runs passed over once its
 	 * job has waited past STALE_AFTER, drops jobs that can no longer finish
 	 * and rows that do not decode, then checks again in an hour while any job
-	 * waits. A job given up on after GIVE_UP_AFTER is recorded as stopped
-	 * first.
+	 * waits.
 	 */
 	public function watchdog(): void {
 		$now   = time();
@@ -404,8 +402,7 @@ final class Processor {
 			$offer = $this->queue->offered( $root_id );
 			match ( self::verdict( $root_id, $job, $offer, $now ) ) {
 				self::UNREADABLE => $this->queue->drop_unreadable( $root_id ),
-				self::GONE       => $this->drop( $root_id, false ),
-				self::EXPIRED    => $this->drop( $root_id, true ),
+				self::DROP       => $this->drop( $root_id ),
 				self::STALE      => $stale[] = $root_id,
 				self::WAITING    => null,
 			};
@@ -450,10 +447,10 @@ final class Processor {
 			return self::UNREADABLE;
 		}
 		if ( Operations::TYPE_CLEANUP !== ( $any['type'] ?? '' ) && '' === Subtree::status( $root_id ) ) {
-			return self::GONE;
+			return self::DROP;
 		}
 		if ( (int) ( $any['created'] ?? 0 ) < $now - self::GIVE_UP_AFTER ) {
-			return self::EXPIRED;
+			return self::DROP;
 		}
 		return self::touched( $job, $offer ) < $now - self::STALE_AFTER ? self::STALE : self::WAITING;
 	}
@@ -470,22 +467,17 @@ final class Processor {
 	}
 
 	/**
-	 * Drops a root's job and offer under its lock. A job given up on is
-	 * recorded as stopped first, so its change says so. A run holding the
-	 * lock means the job is alive: the next check sees it again.
+	 * Drops a root's job and offer under its lock. A run holding the lock
+	 * means the job is alive: the next check sees it again. Nothing is
+	 * recorded: by then the change the job was part of has expired, so no
+	 * screen could show it.
 	 *
-	 * @param int  $root_id Root page.
-	 * @param bool $failed  Whether the job is given up on, rather than gone with its page.
+	 * @param int $root_id Root page.
 	 */
-	private function drop( int $root_id, bool $failed ): void {
+	private function drop( int $root_id ): void {
 		$token = $this->queue->lock( $root_id );
 		if ( 0 === $token ) {
 			return;
-		}
-		foreach ( $failed ? [ $this->queue->load( $root_id ), $this->queue->offered( $root_id ) ] : [] as $job ) {
-			if ( null !== $job ) {
-				$this->log->update( $job, false, true );
-			}
 		}
 		$this->queue->delete( $root_id );
 		$this->queue->discard_offer( $root_id );
