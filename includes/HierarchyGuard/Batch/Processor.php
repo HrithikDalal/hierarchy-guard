@@ -132,7 +132,6 @@ final class Processor {
 			if ( [] === $this->queue->roots( 1 ) ) {
 				// No job waits: end as a run that found no root does.
 				$this->queue->unschedule();
-				wp_clear_scheduled_hook( Queue::WATCHDOG );
 				return;
 			}
 			// The request's box is spent before the run starts. Its successor is due a few seconds
@@ -183,9 +182,7 @@ final class Processor {
 		$this->queue->end_stepping();
 		$this->queue->unschedule();
 		$waiting = $this->queue->roots( self::ROOTS_PER_READ + count( $skip ) );
-		if ( [] === $waiting ) {
-			wp_clear_scheduled_hook( Queue::WATCHDOG );
-		} elseif ( [] !== array_diff( $waiting, $skip ) ) {
+		if ( [] !== array_diff( $waiting, $skip ) ) {
 			$this->queue->schedule();
 		}
 	}

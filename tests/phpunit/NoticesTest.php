@@ -840,13 +840,15 @@ final class NoticesTest extends WP_UnitTestCase {
 		wp_unschedule_hook( Queue::HOOK );
 		wp_unschedule_hook( Queue::WATCHDOG );
 
-		$this->notice->progress_sentences( 'page' );
+		$this->assertCount( 1, $this->notice->progress_sentences( 'page' ), 'Precondition: the job is shown.' );
+		$this->assertFalse( wp_next_scheduled( Queue::WATCHDOG ), 'Building the sentences schedules nothing.' );
+		$this->rendered();
 
 		$this->assertTrue( $queue->is_scheduled() );
 		$this->assertNotFalse( wp_next_scheduled( Queue::WATCHDOG ) );
 
 		wp_unschedule_hook( Queue::HOOK );
-		$this->notice->progress_sentences( 'page' );
+		$this->rendered();
 		$this->assertFalse( $queue->is_scheduled(), 'With the watchdog still scheduled, the job is not lost: nothing more is scheduled.' );
 
 		$queue->delete( $this->ids['about'] );
@@ -873,15 +875,22 @@ final class NoticesTest extends WP_UnitTestCase {
 				]
 			);
 		}
-		$notices = fn(): Notices => new Notices( $this->log, new Queue(), new Pairs(), new Providers() );
+		wp_unschedule_hook( Queue::WATCHDOG );
+		$render = function (): void {
+			set_current_screen( 'edit-page' );
+			ob_start();
+			( new Notices( $this->log, new Queue(), new Pairs(), new Providers() ) )->render();
+			ob_end_clean();
+		};
 
-		$this->assertCount( 2, $notices()->progress_sentences( 'page' ), 'Precondition: both jobs are shown.' );
-		$this->assertSame( 1, Action_Scheduler_Stub::$checked, 'Once for both jobs.' );
+		$this->assertCount( 2, $this->notice->progress_sentences( 'page' ), 'Precondition: both jobs are shown.' );
+		$render();
+		$this->assertSame( 1, Action_Scheduler_Stub::$asked, 'Once for both jobs.' );
 		$this->assertSame( [ Queue::HOOK ], Action_Scheduler_Stub::$queued );
 
-		Action_Scheduler_Stub::$checked = 0;
-		$notices()->progress_sentences( 'page' );
-		$this->assertSame( 0, Action_Scheduler_Stub::$checked, 'With the watchdog scheduled, Action Scheduler is not asked.' );
+		Action_Scheduler_Stub::$asked = 0;
+		$render();
+		$this->assertSame( 0, Action_Scheduler_Stub::$asked, 'With the watchdog scheduled, Action Scheduler is not asked.' );
 
 		foreach ( [ $this->ids['about'], $this->ids['team'] ] as $root ) {
 			$queue->delete( $root );

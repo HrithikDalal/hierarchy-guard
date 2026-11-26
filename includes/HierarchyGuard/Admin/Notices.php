@@ -407,7 +407,12 @@ final class Notices {
 		if ( $this->render_list_save( $post_type ) ) {
 			return;
 		}
-		foreach ( $this->progress_sentences( $post_type ) as $sentence ) {
+		$progress = $this->progress_sentences( $post_type );
+		if ( [] !== $progress ) {
+			// A job of this user's waits: if the cron option lost its watchdog, it is brought back.
+			$this->queue->keep_going();
+		}
+		foreach ( $progress as $sentence ) {
 			wp_admin_notice(
 				esc_html( $sentence ),
 				[
@@ -545,10 +550,6 @@ final class Notices {
 			$out[] = self::progress_sentence( (string) $change['action'], (string) $root['policy'], Overview::title( (int) $root['root'] ), $done, $total < Subtree::count_cap() ? $total : 0 );
 		}
 
-		if ( [] !== $out ) {
-			$this->keep_going();
-		}
-
 		$rest = count( $running ) - count( $first );
 		if ( $rest > 0 && [] !== $out ) {
 			/* translators: %s: number of pages. */
@@ -601,18 +602,6 @@ final class Notices {
 			? sprintf( __( 'Still moving the subpages of “%1$s” in the background: %2$s of %3$s done.', 'hierarchy-guard' ), $title, number_format_i18n( $done ), number_format_i18n( $total ) )
 			/* translators: 1: page title, 2: subpages done. */
 			: sprintf( __( 'Still moving the subpages of “%1$s” in the background: %2$s done so far.', 'hierarchy-guard' ), $title, number_format_i18n( $done ) );
-	}
-
-	/**
-	 * Jobs are waiting: schedules the run when neither it nor the watchdog
-	 * is scheduled, as when the cron option lost both. The watchdog is read
-	 * first, from the cron array in memory, so Action Scheduler is asked only
-	 * when it is missing.
-	 */
-	private function keep_going(): void {
-		if ( false === wp_next_scheduled( Queue::WATCHDOG ) && ! $this->queue->is_scheduled() ) {
-			$this->queue->schedule();
-		}
 	}
 
 	/**

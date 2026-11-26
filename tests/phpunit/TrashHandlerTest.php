@@ -197,6 +197,26 @@ final class TrashHandlerTest extends WP_UnitTestCase {
 		$this->end_core_bulk();
 	}
 
+	public function test_an_inline_step_that_throws_leaves_its_job_with_a_watchdog(): void {
+		add_action(
+			'hierarchy_guard_children_reparented',
+			static function (): void {
+				throw new \RuntimeException( 'Another plugin failed.' );
+			}
+		);
+
+		try {
+			wp_trash_post( $this->ids['about'] );
+			$this->fail( 'The step throws.' );
+		} catch ( \RuntimeException $e ) {
+			$this->assertSame( 'Another plugin failed.', $e->getMessage() );
+		}
+
+		$this->assertSame( Operations::TYPE_REPARENT, $this->queue->load( $this->ids['about'] )['type'], 'Saved before the step.' );
+		$this->assertNotFalse( wp_next_scheduled( Queue::WATCHDOG ), 'The watchdog restarts it.' );
+		$this->assertGreaterThan( 0, $this->queue->lock( $this->ids['about'] ), 'The lock was released.' );
+	}
+
 	public function test_the_handler_is_registered_by_the_plugin(): void {
 		global $wp_filter;
 		$hooks = [

@@ -317,11 +317,10 @@ final class ProcessorTest extends WP_UnitTestCase {
 	 * @runInSeparateProcess
 	 * @preserveGlobalState disabled
 	 */
-	public function test_under_a_time_limit_a_run_that_finds_the_request_budget_spent_and_no_root_left_clears_the_run_and_the_watchdog(): void {
+	public function test_under_a_time_limit_a_run_that_finds_the_request_budget_spent_and_no_root_left_clears_the_run(): void {
 		require_once __DIR__ . '/stubs/action-scheduler.php';
 		Action_Scheduler_Stub::$on = true;
 		$this->queue->delete( $this->ids['about'] );
-		Processor::schedule_watchdog();
 		$stepped                       = 0;
 		$processor                     = $this->in_request( 40, $stepped, 1021.0 );
 		Action_Scheduler_Stub::$queued = [];
@@ -330,7 +329,7 @@ final class ProcessorTest extends WP_UnitTestCase {
 		$processor->handle();
 
 		$this->assertSame( [], Action_Scheduler_Stub::$queued, 'No job waits, so no run is queued.' );
-		$this->assertFalse( wp_next_scheduled( Queue::WATCHDOG ), 'Nor does the watchdog stay.' );
+		$this->assertFalse( wp_next_scheduled( Queue::WATCHDOG ), 'The last delete cleared the watchdog.' );
 	}
 
 	public function test_under_a_time_limit_a_run_that_finds_the_request_budget_spent_schedules_its_wp_cron_successor_seconds_ahead(): void {
