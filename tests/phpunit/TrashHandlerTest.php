@@ -259,6 +259,25 @@ final class TrashHandlerTest extends WP_UnitTestCase {
 		$this->assertSame( 1, $this->log->latest( $this->admin )['roots'][ $this->ids['about'] ]['counts']['moved'], 'History alone moved; team’s row is from the trash before.' );
 	}
 
+	public function test_a_trash_counts_a_subpage_whose_older_row_it_replaces(): void {
+		$this->restore_leaving_team_behind();
+		// The editor puts team back under about by hand; its row from the first trash stays.
+		wp_update_post(
+			[
+				'ID'          => $this->ids['team'],
+				'post_parent' => $this->ids['about'],
+			]
+		);
+		Harness::new_request();
+		Harness::fresh_budget( $this->handler() );
+
+		wp_trash_post( $this->ids['about'] );
+
+		$this->assertSame( $this->ids['company'], (int) get_post( $this->ids['team'] )->post_parent );
+		$this->assertSame( 2, $this->log->latest( $this->admin )['roots'][ $this->ids['about'] ]['counts']['moved'], 'Team and history both moved; team’s new row replaced its old one.' );
+		$this->assertCount( 1, get_post_meta( $this->ids['team'], Markers::moved_key( $this->ids['about'] ), false ) );
+	}
+
 	public function test_a_trash_offered_after_a_restore_that_left_a_subpage_counts_only_what_it_moves(): void {
 		$this->restore_leaving_team_behind();
 		$token = $this->queue->lock( $this->ids['about'] );

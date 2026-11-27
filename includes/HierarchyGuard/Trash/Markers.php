@@ -227,16 +227,32 @@ final class Markers {
 	}
 
 	/**
-	 * How many marker rows hold a key: one count on the meta_key index.
+	 * How many marker rows hold a key, past a meta ID: one count on the
+	 * meta_key index.
+	 *
+	 * @param string $key           Marker key.
+	 * @param int    $after_meta_id Only rows above this meta_id.
+	 * @return int
+	 */
+	public static function tally( string $key, int $after_meta_id = 0 ): int {
+		global $wpdb;
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- A count on the meta_key index; the rows change with every step.
+		return (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->postmeta} WHERE meta_key = %s AND meta_id > %d", $key, $after_meta_id ) );
+	}
+
+	/**
+	 * The highest meta ID of the rows holding a key, 0 for none: rows
+	 * written later have higher ones.
 	 *
 	 * @param string $key Marker key.
 	 * @return int
 	 */
-	public static function tally( string $key ): int {
+	public static function last_id( string $key ): int {
 		global $wpdb;
 
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- A count on the meta_key index; the rows change with every step.
-		return (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->postmeta} WHERE meta_key = %s", $key ) );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- A seek on the meta_key index, read under the root's lock.
+		return (int) $wpdb->get_var( $wpdb->prepare( "SELECT MAX(meta_id) FROM {$wpdb->postmeta} WHERE meta_key = %s", $key ) );
 	}
 
 	/**

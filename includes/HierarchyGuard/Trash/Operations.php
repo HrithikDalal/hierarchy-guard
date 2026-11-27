@@ -47,16 +47,16 @@ final class Operations {
 	 * A job's optional fields, unset: new_job() merges what it is given over them.
 	 */
 	private const ARGS = [
-		'to'       => 0,
-		'policy'   => '',
-		'fallback' => false,
-		'paths'    => [],
-		'urls'     => [
+		'to'          => 0,
+		'policy'      => '',
+		'fallback'    => false,
+		'paths'       => [],
+		'urls'        => [
 			'count'  => 0,
 			'capped' => false,
 		],
-		'total'    => 0,
-		'marked'   => 0,
+		'total'       => 0,
+		'marks_after' => 0,
 	];
 
 	public const DEFAULT_THRESHOLD      = 200;
@@ -157,17 +157,19 @@ final class Operations {
 	}
 
 	/**
-	 * The job with the marks its kind already finds on the root's subpages,
-	 * left by a restore of an earlier trash, so it counts only its own.
-	 * Read under the root's lock, just before the job is first stored, so
-	 * no step of another job on the root lands in between.
+	 * The job with the last mark of its kind already on the root's
+	 * subpages, as a restore of an earlier trash leaves them: the job counts
+	 * only the marks written after it, its own, so one that replaces an
+	 * older mark still counts and the older ones never do. Read under the
+	 * root's lock, just before the job is first stored, so no step of
+	 * another job on the root lands in between.
 	 *
 	 * @param array<string,mixed> $job A new job, or an offer being adopted.
 	 * @return array<string,mixed>
 	 */
 	public static function with_baseline( array $job ): array {
-		$key           = self::marker_key( (string) $job['type'], (int) $job['root'] );
-		$job['marked'] = null === $key ? 0 : Markers::tally( $key );
+		$key                = self::marker_key( (string) $job['type'], (int) $job['root'] );
+		$job['marks_after'] = null === $key ? 0 : Markers::last_id( $key );
 		return $job;
 	}
 
@@ -213,7 +215,7 @@ final class Operations {
 	 * @param int                 $root_id   The page being trashed, restored or deleted.
 	 * @param string              $post_type Post type of the subtree.
 	 * @param int                 $user_id   User whose capabilities apply, 0 for system contexts.
-	 * @param array<string,mixed> $args      Optional: to, policy, fallback, paths, urls, total, marked.
+	 * @param array<string,mixed> $args      Optional: to, policy, fallback, paths, urls, total, marks_after.
 	 * @return array<string,mixed>
 	 */
 	public static function new_job( string $type, int $root_id, string $post_type, int $user_id, array $args = [] ): array {
@@ -221,36 +223,36 @@ final class Operations {
 		$urls = array_merge( self::ARGS['urls'], (array) $args['urls'] );
 
 		return [
-			'id'        => wp_generate_uuid4(),
-			'type'      => $type,
-			'root'      => $root_id,
-			'post_type' => $post_type,
-			'user'      => $user_id,
-			'change'    => '',
-			'to'        => (int) $args['to'],
-			'policy'    => (string) $args['policy'],
-			'fallback'  => (bool) $args['fallback'],
-			'paths'     => array_values( array_map( 'strval', (array) $args['paths'] ) ),
-			'aliased'   => false,
-			'urls'      => [
+			'id'          => wp_generate_uuid4(),
+			'type'        => $type,
+			'root'        => $root_id,
+			'post_type'   => $post_type,
+			'user'        => $user_id,
+			'change'      => '',
+			'to'          => (int) $args['to'],
+			'policy'      => (string) $args['policy'],
+			'fallback'    => (bool) $args['fallback'],
+			'paths'       => array_values( array_map( 'strval', (array) $args['paths'] ) ),
+			'aliased'     => false,
+			'urls'        => [
 				'count'  => (int) $urls['count'],
 				'capped' => (bool) $urls['capped'],
 			],
-			'total'     => (int) $args['total'],
-			// The root's marks already there when the job began, which an earlier restore left: not this job's.
-			'marked'    => (int) $args['marked'],
-			'cursor'    => 0,
-			'phase'     => self::PHASE_MOVED,
-			'stack'     => [ [ $root_id, 0 ] ],
-			'counts'    => Change_Log::empty_counts(),
-			'kept_ids'  => [],
-			'work'      => [
+			'total'       => (int) $args['total'],
+			// The last of the root's marks when the job began: those up to it, which an earlier restore left, aren't this job's.
+			'marks_after' => (int) $args['marks_after'],
+			'cursor'      => 0,
+			'phase'       => self::PHASE_MOVED,
+			'stack'       => [ [ $root_id, 0 ] ],
+			'counts'      => Change_Log::empty_counts(),
+			'kept_ids'    => [],
+			'work'        => [
 				'moves' => 0,
 				'calls' => 0,
 			],
-			'created'   => time(),
-			'touched'   => time(),
-			'finished'  => false,
+			'created'     => time(),
+			'touched'     => time(),
+			'finished'    => false,
 		];
 	}
 
@@ -317,8 +319,8 @@ final class Operations {
 			$this->tell_moved( $moved, $root, (int) $job['to'] );
 		}
 
-		// Counted from the marks, so the step after one that died counts that one's moves too.
-		$job['counts']['moved'] = Markers::tally( Markers::moved_key( $root ) ) - (int) $job['marked'];
+		// Counted from the job's marks, so the step after one that died counts that one's moves too.
+		$job['counts']['moved'] = Markers::tally( Markers::moved_key( $root ), (int) $job['marks_after'] );
 		$job['work']['moves']   = count( $children );
 		// A budget that ended on the last child leaves nothing to queue.
 		$job['finished'] = count( $children ) < $moves || [] === Subtree::live_children( $root, $type, 1, (int) $job['cursor'] );
@@ -461,8 +463,8 @@ final class Operations {
 		}
 
 		$job['stack'] = self::live_frames( $walk['stack'], (string) $job['post_type'], Markers::trashed_key( (int) $job['root'] ) );
-		// Counted from the marks, so the step after one that died counts that one's trashes too.
-		$job['counts']['trashed'] = Markers::tally( Markers::trashed_key( (int) $job['root'] ) ) - (int) $job['marked'];
+		// Counted from the job's marks, so the step after one that died counts that one's trashes too.
+		$job['counts']['trashed'] = Markers::tally( Markers::trashed_key( (int) $job['root'] ), (int) $job['marks_after'] );
 		$job['work']              = [
 			'moves' => $walk['seen'],
 			'calls' => $walk['used'],
