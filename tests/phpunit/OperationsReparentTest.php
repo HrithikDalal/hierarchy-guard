@@ -336,6 +336,28 @@ final class OperationsReparentTest extends WP_UnitTestCase {
 		$this->assertSame( 2, Harness::run_job( $this->operations, Operations::new_job( Operations::TYPE_RESTORE, $this->ids['about'], 'page', 0 ) )['counts']['moved'], 'The restore counts each once too.' );
 	}
 
+	public function test_moves_are_told_while_object_cache_invalidation_is_suspended(): void {
+		$told = [];
+		add_action(
+			'hierarchy_guard_children_reparented',
+			static function ( array $ids ) use ( &$told ): void {
+				$told = array_merge( $told, $ids );
+			}
+		);
+		// Cached as they are before the move, as an importer that suspends invalidation would find them.
+		get_post( $this->ids['team'] );
+		get_post( $this->ids['history'] );
+		$was = wp_suspend_cache_invalidation( true );
+
+		try {
+			Harness::run_job( $this->operations, $this->job() );
+		} finally {
+			wp_suspend_cache_invalidation( $was );
+		}
+
+		$this->assertSame( [ $this->ids['team'], $this->ids['history'] ], $told, 'The update says they moved, whatever the cache holds.' );
+	}
+
 	public function test_reports_the_moved_children(): void {
 		$seen = [];
 		add_action(
