@@ -469,7 +469,7 @@ final class Operations {
 
 		$core                     = Request::core_ids();
 		$special                  = array_values( array_filter( array_map( 'intval', [ get_option( 'page_on_front' ), get_option( 'page_for_posts' ), get_option( 'wp_page_for_privacy_policy' ) ] ) ) );
-		$now_trashed              = $kids['marked'];
+		$now_trashed              = [];
 		$walk['stack'][ $top ][1] = max( [ (int) $walk['stack'][ $top ][1], ...$kids['marked'] ] );
 		foreach ( $kids['live'] as $kid ) {
 			$walk['stack'][ $top ][1] = max( (int) $walk['stack'][ $top ][1], $kid );
@@ -485,7 +485,11 @@ final class Operations {
 			}
 		}
 
-		foreach ( array_reverse( Subtree::with_live_children( $now_trashed, $type ) ) as $parent_id ) {
+		// A page trashed now is walked when it has live subpages. One a step that died trashed is walked whatever it holds:
+		// under it may sit another it trashed, with live subpages; a frame with nothing left pops after one read.
+		$under = array_merge( $kids['marked'], Subtree::with_live_children( $now_trashed, $type ) );
+		rsort( $under );
+		foreach ( $under as $parent_id ) {
 			$walk['stack'][] = [ $parent_id, 0 ];
 		}
 		return [ $job, $walk ];
