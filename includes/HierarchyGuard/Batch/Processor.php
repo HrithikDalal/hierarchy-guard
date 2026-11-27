@@ -281,6 +281,7 @@ final class Processor {
 		$last  = null;
 		$steps = 0;
 		try {
+			$this->note_dead_run( $root_id );
 			while ( true ) {
 				$job = $this->adopt( $root_id, $job );
 				if ( null === $job ) {
@@ -310,6 +311,21 @@ final class Processor {
 			return self::result( 'queued', $last );
 		}
 		return self::result( null === $last ? 'idle' : 'done', $last );
+	}
+
+	/**
+	 * When this run took the lock over from a run that died mid-step, past
+	 * what a catch can record, the job is recorded as failed before it is
+	 * stepped again: a step that goes through clears it at once, and one
+	 * that dies the same way leaves the notice saying the work stopped.
+	 *
+	 * @param int $root_id Root page, whose lock this run holds.
+	 */
+	private function note_dead_run( int $root_id ): void {
+		$job = $this->queue->took_over( $root_id ) ? $this->queue->load( $root_id ) : null;
+		if ( null !== $job ) {
+			$this->log->failed( $job );
+		}
 	}
 
 	/**
