@@ -145,6 +145,34 @@ final class OperationsTrashTest extends WP_UnitTestCase {
 		$this->assertSame( 4, $job['counts']['trashed'], 'Its four subpages, not the page an earlier restore left in the Trash.' );
 	}
 
+	public function test_a_retry_walks_under_every_page_the_step_that_died_trashed_however_deep(): void {
+		$t1    = $this->page( 't1', $this->ids['about'] );
+		$t2    = $this->page( 't2', $t1 );
+		$t3    = $this->page( 't3', $t2 );
+		$job   = $this->job();
+		$once  = true;
+		$throw = static function ( $post_id ) use ( &$once, $t2 ): void {
+			if ( $once && (int) $post_id === $t2 ) {
+				$once = false;
+				throw new \RuntimeException( 'The request died after trashing t2.' );
+			}
+		};
+		add_action( 'trashed_post', $throw, 99 );
+		try {
+			Harness::run_job( $this->operations, $job );
+			$this->fail( 'The step dies.' );
+		} catch ( \RuntimeException $e ) {
+			$this->assertSame( [ 'trash', 'trash', 'publish' ], [ get_post_status( $t1 ), get_post_status( $t2 ), get_post_status( $t3 ) ], 'Precondition: t1 and t2 trashed, t3 not reached.' );
+		}
+
+		// The retry starts from the job as it was saved before the step.
+		$done = Harness::run_job( $this->operations, $job );
+
+		$this->assertSame( 'trash', get_post_status( $t3 ), 'Under t1 and t2, which hold no live subpage of their own, the walk still goes.' );
+		$this->assertTrue( $done['finished'] );
+		$this->assertSame( 7, $done['counts']['trashed'] );
+	}
+
 	public function test_covers_each_subpage_while_trashing_it(): void {
 		$covered = [];
 		add_action(
