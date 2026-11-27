@@ -9,6 +9,9 @@ declare( strict_types=1 );
 
 namespace HierarchyGuard\Tests;
 
+use HierarchyGuard\Admin\Notices;
+use HierarchyGuard\Redirects\Pairs;
+use HierarchyGuard\Redirects\Providers;
 use HierarchyGuard\Batch\Processor;
 use HierarchyGuard\Batch\Queue;
 use HierarchyGuard\Ledger;
@@ -741,6 +744,32 @@ final class ProcessorTest extends WP_UnitTestCase {
 		);
 		$this->queue->save( $job );
 		return $admin;
+	}
+
+	public function test_a_run_that_takes_over_a_dead_run_s_lock_records_the_job_stopped_until_a_step_goes_through(): void {
+		global $wpdb;
+		$admin = $this->job_of_a_user();
+		wp_set_current_user( $admin );
+		// A run died mid-step: its lock is left, and has expired.
+		$this->queue->lock( $this->ids['about'] );
+		$wpdb->update( $wpdb->options, [ 'option_value' => (string) ( time() - 1 ) ], [ 'option_name' => Queue::lock_option( $this->ids['about'] ) ] );
+		$notices = new Notices( $this->log, $this->queue, new Pairs(), new Providers() );
+		$during  = null;
+		add_action(
+			'hierarchy_guard_children_reparented',
+			function () use ( &$during, $admin, $notices ): void {
+				$during = $during ?? [
+					'failed'   => $this->log->latest( $admin )['roots'][ $this->ids['about'] ]['failed'] ?? false,
+					'progress' => $notices->progress_sentences( 'page' ),
+				];
+			}
+		);
+
+		$this->processor->run( $this->ids['about'], 0, 0, 1 );
+
+		$this->assertTrue( $during['failed'], 'Recorded before the step, as the run that died never recorded anything.' );
+		$this->assertSame( [ 'Moving the subpages of “About” stopped because of an error: run `wp hierarchy-guard process-jobs` to try again, or restore the page.' ], $during['progress'] );
+		$this->assertFalse( $this->log->latest( $admin )['roots'][ $this->ids['about'] ]['failed'] ?? true, 'The step went through, so it no longer says the work stopped.' );
 	}
 
 	public function test_a_step_that_fails_records_that_the_job_stopped_and_a_later_step_clears_it(): void {

@@ -220,10 +220,14 @@ final class QueueTest extends WP_UnitTestCase {
 		global $wpdb;
 
 		$this->queue->lock( 10 );
+		$this->assertFalse( $this->queue->took_over( 10 ), 'A free lock is taken, not taken over.' );
 		$wpdb->update( $wpdb->options, [ 'option_value' => (string) ( time() - 1 ) ], [ 'option_name' => Queue::lock_option( 10 ) ] );
 
 		$this->assertGreaterThan( 0, $this->queue->lock( 10 ) );
+		$this->assertTrue( $this->queue->took_over( 10 ), 'Its holder died, or ran too long, mid-step.' );
 		$this->assertSame( 0, $this->queue->lock( 10 ) );
+		$this->assertFalse( $this->queue->took_over( 10 ), 'A live lock is not taken.' );
+		$this->assertFalse( $this->queue->took_over( 11 ) );
 	}
 
 	public function test_the_earliest_run_asked_for_wins(): void {

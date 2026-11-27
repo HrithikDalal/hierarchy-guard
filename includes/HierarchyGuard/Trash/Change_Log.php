@@ -265,9 +265,20 @@ final class Change_Log {
 		try {
 			return $step( $job );
 		} catch ( \Throwable $e ) {
-			$this->update( $job, true, true );
+			$this->failed( $job );
 			throw $e;
 		}
+	}
+
+	/**
+	 * Records on a job's record that its step failed, while it still waits:
+	 * the notice then says the work stopped, until a step goes through. Its
+	 * caller holds the root's lock, as update() requires.
+	 *
+	 * @param array<string,mixed> $job Job, with its change.
+	 */
+	public function failed( array $job ): void {
+		$this->update( $job, true, true );
 	}
 
 	/**

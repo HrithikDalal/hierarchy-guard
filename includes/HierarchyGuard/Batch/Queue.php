@@ -53,6 +53,14 @@ final class Queue {
 	private string $note = '';
 
 	/**
+	 * The roots whose lock this process last took over from a holder whose
+	 * lock had expired, as one that died mid-step leaves it.
+	 *
+	 * @var array<int,bool>
+	 */
+	private array $taken_over = [];
+
+	/**
 	 * This run's mark in its notes, so two runs never write the same value.
 	 *
 	 * @var string
@@ -366,7 +374,8 @@ final class Queue {
 
 	/**
 	 * Takes a root's lock. The insert fails while another process holds it;
-	 * a lock left by a process that died is taken over once it expires.
+	 * a lock left by a process that died is taken over once it expires, and
+	 * took_over() then says so.
 	 *
 	 * @param int $root_id Root page.
 	 * @return int A token for unlock(), or 0 when the lock is taken.
@@ -379,15 +388,28 @@ final class Queue {
 		$token = $now + self::LOCK_TTL;
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- add_option() is an upsert, so it cannot serve as a mutex.
-		$inserted = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} ( option_name, option_value, autoload ) VALUES ( %s, %s, 'off' )", $name, (string) $token ) );
+		$inserted                     = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} ( option_name, option_value, autoload ) VALUES ( %s, %s, 'off' )", $name, (string) $token ) );
+		$this->taken_over[ $root_id ] = false;
 		if ( 1 === $inserted ) {
 			return $token;
 		}
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Atomic takeover of an expired lock.
-		$taken = $wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND CAST( option_value AS UNSIGNED ) < %d", (string) $token, $name, $now ) );
+		$taken                        = $wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND CAST( option_value AS UNSIGNED ) < %d", (string) $token, $name, $now ) );
+		$this->taken_over[ $root_id ] = 1 === $taken;
 
 		return 1 === $taken ? $token : 0;
+	}
+
+	/**
+	 * Whether the last lock() of a root took over an expired lock: the
+	 * process that held it died, or ran past LOCK_TTL, mid-step.
+	 *
+	 * @param int $root_id Root page.
+	 * @return bool
+	 */
+	public function took_over( int $root_id ): bool {
+		return $this->taken_over[ $root_id ] ?? false;
 	}
 
 	/**
