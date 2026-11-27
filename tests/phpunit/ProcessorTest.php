@@ -715,11 +715,13 @@ final class ProcessorTest extends WP_UnitTestCase {
 	}
 
 	public function test_the_watchdog_gives_up_after_a_week(): void {
+		$admin = $this->job_of_a_user();
 		$this->age_job( time() - 8 * DAY_IN_SECONDS, time() - HOUR_IN_SECONDS );
 
 		$this->processor->watchdog();
 
 		$this->assertNull( $this->queue->load( $this->ids['about'] ) );
+		$this->assertFalse( get_transient( Change_Log::job_key( $admin, $this->ids['about'] ) ), 'Nothing is recorded: by then no change could show it.' );
 	}
 
 	/**
