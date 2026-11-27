@@ -273,6 +273,8 @@ final class Trash_Handler {
 				'paths'    => $snapshot['paths'],
 				'urls'     => $snapshot['urls'],
 				'total'    => Operations::TYPE_REPARENT === $type ? Subtree::count_live_children( $id, $post_type, $cap ) : (int) $snapshot['urls']['count'],
+				// Marks an earlier restore left on the root's subpages, so the job counts only its own.
+				'marked'   => Markers::tally( (string) Operations::marker_key( $type, $id ) ),
 			]
 		);
 
