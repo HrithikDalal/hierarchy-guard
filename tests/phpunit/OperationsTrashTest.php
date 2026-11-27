@@ -96,18 +96,18 @@ final class OperationsTrashTest extends WP_UnitTestCase {
 		$job = Operations::new_job( Operations::TYPE_TRASH, 12, 'page', 3 );
 		$this->assertSame(
 			[
-				'to'       => 0,
-				'policy'   => '',
-				'fallback' => false,
-				'paths'    => [],
-				'urls'     => [
+				'to'          => 0,
+				'policy'      => '',
+				'fallback'    => false,
+				'paths'       => [],
+				'urls'        => [
 					'count'  => 0,
 					'capped' => false,
 				],
-				'total'    => 0,
-				'marked'   => 0,
+				'total'       => 0,
+				'marks_after' => 0,
 			],
-			array_intersect_key( $job, array_flip( [ 'to', 'policy', 'fallback', 'paths', 'urls', 'total', 'marked' ] ) )
+			array_intersect_key( $job, array_flip( [ 'to', 'policy', 'fallback', 'paths', 'urls', 'total', 'marks_after' ] ) )
 		);
 
 		$job = Operations::new_job(
@@ -116,10 +116,10 @@ final class OperationsTrashTest extends WP_UnitTestCase {
 			'page',
 			3,
 			[
-				'to'     => '7',
-				'paths'  => [ 5 ],
-				'urls'   => [ 'count' => '3' ],
-				'marked' => '2',
+				'to'          => '7',
+				'paths'       => [ 5 ],
+				'urls'        => [ 'count' => '3' ],
+				'marks_after' => '2',
 			]
 		);
 		$this->assertSame( 7, $job['to'] );
@@ -132,17 +132,19 @@ final class OperationsTrashTest extends WP_UnitTestCase {
 			$job['urls'],
 			'A count given without the flag is not capped.'
 		);
-		$this->assertSame( 2, $job['marked'] );
+		$this->assertSame( 2, $job['marks_after'] );
 	}
 
 	public function test_marks_a_restore_left_from_an_earlier_trash_are_not_counted(): void {
-		$stale = $this->page( 'stale' );
-		$this->trash_raw( $stale );
-		Markers::add( $stale, Markers::trashed_key( $this->ids['about'] ), '1' );
+		foreach ( [ 'stale', 'older' ] as $slug ) {
+			$stale = $this->page( $slug );
+			$this->trash_raw( $stale );
+			Markers::add( $stale, Markers::trashed_key( $this->ids['about'] ), '1' );
+		}
 
-		$job = Harness::run_job( $this->operations, Operations::new_job( Operations::TYPE_TRASH, $this->ids['about'], 'page', 0, [ 'marked' => 1 ] ) );
+		$job = Harness::run_job( $this->operations, Operations::with_baseline( Operations::new_job( Operations::TYPE_TRASH, $this->ids['about'], 'page', 0 ) ) );
 
-		$this->assertSame( 4, $job['counts']['trashed'], 'Its four subpages, not the page an earlier restore left in the Trash.' );
+		$this->assertSame( 4, $job['counts']['trashed'], 'Its four subpages, not the pages an earlier restore left in the Trash.' );
 	}
 
 	public function test_a_retry_walks_under_every_page_the_step_that_died_trashed_however_deep(): void {
