@@ -227,7 +227,11 @@ final class TrashHandlerTest extends WP_UnitTestCase {
 		$this->assertSame( 'company/team', Paths::uri( get_post( $this->ids['team'] ) ) );
 	}
 
-	public function test_a_trash_after_a_restore_that_left_a_subpage_counts_only_what_it_moves(): void {
+	/**
+	 * Trashes about, then restores it with team's move back refused, so
+	 * team stays under company and keeps its row for a later restore.
+	 */
+	private function restore_leaving_team_behind(): void {
 		global $wpdb;
 		wp_trash_post( $this->ids['about'] );
 		$team  = $this->ids['team'];
@@ -243,12 +247,53 @@ final class TrashHandlerTest extends WP_UnitTestCase {
 		remove_filter( 'query', $break );
 		$this->assertSame( $this->ids['company'], (int) get_post( $team )->post_parent, 'Precondition: team’s move back failed, and its row stays for a later restore.' );
 		$this->assertSame( [ $team ], $this->marked_ids( Markers::moved_key( $this->ids['about'] ) ) );
-
 		Harness::new_request();
 		Harness::fresh_budget( $this->handler() );
+	}
+
+	public function test_a_trash_after_a_restore_that_left_a_subpage_counts_only_what_it_moves(): void {
+		$this->restore_leaving_team_behind();
+
 		wp_trash_post( $this->ids['about'] );
 
 		$this->assertSame( 1, $this->log->latest( $this->admin )['roots'][ $this->ids['about'] ]['counts']['moved'], 'History alone moved; team’s row is from the trash before.' );
+	}
+
+	public function test_a_trash_offered_after_a_restore_that_left_a_subpage_counts_only_what_it_moves(): void {
+		$this->restore_leaving_team_behind();
+		$token = $this->queue->lock( $this->ids['about'] );
+
+		wp_trash_post( $this->ids['about'] );
+		$this->queue->unlock( $this->ids['about'], $token );
+		$result = $this->processor()->run( $this->ids['about'] );
+
+		$this->assertSame( 1, $result['job']['counts']['moved'], 'The offer, adopted, counts history alone.' );
+	}
+
+	public function test_a_trash_offered_while_a_restore_steps_counts_what_it_moves(): void {
+		wp_trash_post( $this->ids['about'] );
+		$this->untrash_raw( $this->ids['about'] );
+		$careers = $this->page( 'careers', $this->ids['about'] );
+		$this->assertCount( 2, Markers::rows( Markers::moved_key( $this->ids['about'] ), 10 ), 'Precondition: the first trash’s rows wait for its restore.' );
+		// A restore run holds the lock, mid-step.
+		$token = $this->queue->lock( $this->ids['about'] );
+		Harness::new_request();
+		Harness::fresh_budget( $this->handler() );
+
+		wp_trash_post( $this->ids['about'] );
+		$this->assertNotNull( $this->queue->offered( $this->ids['about'] ), 'Precondition: the trash is left as an offer.' );
+		// The restore's step moves team and history back and deletes their rows, then frees the lock.
+		$mover = new Mover();
+		foreach ( [ $this->ids['team'], $this->ids['history'] ] as $id ) {
+			$mover->move( $id, $this->ids['about'] );
+		}
+		Markers::remove( Markers::rows( Markers::moved_key( $this->ids['about'] ), 10 ) );
+		$this->queue->unlock( $this->ids['about'], $token );
+
+		$result = $this->processor()->run( $this->ids['about'] );
+
+		$this->assertSame( $this->ids['company'], (int) get_post( $careers )->post_parent );
+		$this->assertSame( 3, $result['job']['counts']['moved'], 'Team, history and careers moved; none of them is the first trash’s.' );
 	}
 
 	public function test_an_inline_step_that_throws_leaves_its_job_with_a_watchdog(): void {
