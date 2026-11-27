@@ -92,6 +92,16 @@ final class OperationsTrashTest extends WP_UnitTestCase {
 		$this->assertSame( [ $history ], array_values( array_filter( $this->marked_ids( Markers::trashed_key( $this->ids['about'] ) ), static fn( int $id ): bool => $history === $id ) ), 'One row, however often its trash was tried.' );
 	}
 
+	public function test_marks_a_restore_left_from_an_earlier_trash_are_not_counted(): void {
+		$stale = $this->page( 'stale' );
+		$this->trash_raw( $stale );
+		Markers::add( $stale, Markers::trashed_key( $this->ids['about'] ), '1' );
+
+		$job = Harness::run_job( $this->operations, Operations::new_job( Operations::TYPE_TRASH, $this->ids['about'], 'page', 0, [ 'marked' => 1 ] ) );
+
+		$this->assertSame( 4, $job['counts']['trashed'], 'Its four subpages, not the page an earlier restore left in the Trash.' );
+	}
+
 	public function test_covers_each_subpage_while_trashing_it(): void {
 		$covered = [];
 		add_action(

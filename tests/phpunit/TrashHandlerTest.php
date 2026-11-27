@@ -227,6 +227,30 @@ final class TrashHandlerTest extends WP_UnitTestCase {
 		$this->assertSame( 'company/team', Paths::uri( get_post( $this->ids['team'] ) ) );
 	}
 
+	public function test_a_trash_after_a_restore_that_left_a_subpage_counts_only_what_it_moves(): void {
+		global $wpdb;
+		wp_trash_post( $this->ids['about'] );
+		$team  = $this->ids['team'];
+		$break = static function ( string $query ) use ( $wpdb, $team ): string {
+			return str_starts_with( $query, "UPDATE `{$wpdb->posts}`" ) && str_ends_with( $query, "`ID` = {$team}" ) ? "UPDATE `{$wpdb->posts}` SET no_such_column = 1 WHERE `ID` = {$team}" : $query;
+		};
+		add_filter( 'query', $break );
+		$suppressed = $wpdb->suppress_errors();
+		Harness::new_request();
+		Harness::fresh_budget( $this->handler() );
+		$this->core_undo( $this->ids['about'] );
+		$wpdb->suppress_errors( $suppressed );
+		remove_filter( 'query', $break );
+		$this->assertSame( $this->ids['company'], (int) get_post( $team )->post_parent, 'Precondition: team’s move back failed, and its row stays for a later restore.' );
+		$this->assertSame( [ $team ], $this->marked_ids( Markers::moved_key( $this->ids['about'] ) ) );
+
+		Harness::new_request();
+		Harness::fresh_budget( $this->handler() );
+		wp_trash_post( $this->ids['about'] );
+
+		$this->assertSame( 1, $this->log->latest( $this->admin )['roots'][ $this->ids['about'] ]['counts']['moved'], 'History alone moved; team’s row is from the trash before.' );
+	}
+
 	public function test_an_inline_step_that_throws_leaves_its_job_with_a_watchdog(): void {
 		add_action(
 			'hierarchy_guard_children_reparented',
