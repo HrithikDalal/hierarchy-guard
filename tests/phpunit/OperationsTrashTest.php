@@ -92,6 +92,49 @@ final class OperationsTrashTest extends WP_UnitTestCase {
 		$this->assertSame( [ $history ], array_values( array_filter( $this->marked_ids( Markers::trashed_key( $this->ids['about'] ) ), static fn( int $id ): bool => $history === $id ) ), 'One row, however often its trash was tried.' );
 	}
 
+	public function test_a_new_job_has_every_optional_field_typed_and_unset_by_default(): void {
+		$job = Operations::new_job( Operations::TYPE_TRASH, 12, 'page', 3 );
+		$this->assertSame(
+			[
+				'to'       => 0,
+				'policy'   => '',
+				'fallback' => false,
+				'paths'    => [],
+				'urls'     => [
+					'count'  => 0,
+					'capped' => false,
+				],
+				'total'    => 0,
+				'marked'   => 0,
+			],
+			array_intersect_key( $job, array_flip( [ 'to', 'policy', 'fallback', 'paths', 'urls', 'total', 'marked' ] ) )
+		);
+
+		$job = Operations::new_job(
+			Operations::TYPE_TRASH,
+			12,
+			'page',
+			3,
+			[
+				'to'     => '7',
+				'paths'  => [ 5 ],
+				'urls'   => [ 'count' => '3' ],
+				'marked' => '2',
+			]
+		);
+		$this->assertSame( 7, $job['to'] );
+		$this->assertSame( [ '5' ], $job['paths'] );
+		$this->assertSame(
+			[
+				'count'  => 3,
+				'capped' => false,
+			],
+			$job['urls'],
+			'A count given without the flag is not capped.'
+		);
+		$this->assertSame( 2, $job['marked'] );
+	}
+
 	public function test_marks_a_restore_left_from_an_earlier_trash_are_not_counted(): void {
 		$stale = $this->page( 'stale' );
 		$this->trash_raw( $stale );

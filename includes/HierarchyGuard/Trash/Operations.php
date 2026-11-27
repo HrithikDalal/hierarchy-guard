@@ -43,6 +43,22 @@ final class Operations {
 	public const PHASE_MOVED   = 'moved';
 	public const PHASE_TRASHED = 'trashed';
 
+	/**
+	 * A job's optional fields, unset: new_job() merges what it is given over them.
+	 */
+	private const ARGS = [
+		'to'       => 0,
+		'policy'   => '',
+		'fallback' => false,
+		'paths'    => [],
+		'urls'     => [
+			'count'  => 0,
+			'capped' => false,
+		],
+		'total'    => 0,
+		'marked'   => 0,
+	];
+
 	public const DEFAULT_THRESHOLD      = 200;
 	public const DEFAULT_CORE_THRESHOLD = 25;
 
@@ -186,7 +202,8 @@ final class Operations {
 	 * @return array<string,mixed>
 	 */
 	public static function new_job( string $type, int $root_id, string $post_type, int $user_id, array $args = [] ): array {
-		$urls = (array) ( $args['urls'] ?? [] );
+		$args = array_merge( self::ARGS, $args );
+		$urls = array_merge( self::ARGS['urls'], (array) $args['urls'] );
 
 		return [
 			'id'        => wp_generate_uuid4(),
@@ -195,18 +212,18 @@ final class Operations {
 			'post_type' => $post_type,
 			'user'      => $user_id,
 			'change'    => '',
-			'to'        => (int) ( $args['to'] ?? 0 ),
-			'policy'    => (string) ( $args['policy'] ?? '' ),
-			'fallback'  => (bool) ( $args['fallback'] ?? false ),
-			'paths'     => array_values( array_map( 'strval', (array) ( $args['paths'] ?? [] ) ) ),
+			'to'        => (int) $args['to'],
+			'policy'    => (string) $args['policy'],
+			'fallback'  => (bool) $args['fallback'],
+			'paths'     => array_values( array_map( 'strval', (array) $args['paths'] ) ),
 			'aliased'   => false,
 			'urls'      => [
-				'count'  => (int) ( $urls['count'] ?? 0 ),
-				'capped' => (bool) ( $urls['capped'] ?? false ),
+				'count'  => (int) $urls['count'],
+				'capped' => (bool) $urls['capped'],
 			],
-			'total'     => (int) ( $args['total'] ?? 0 ),
+			'total'     => (int) $args['total'],
 			// The root's marks already there when the job began, which an earlier restore left: not this job's.
-			'marked'    => (int) ( $args['marked'] ?? 0 ),
+			'marked'    => (int) $args['marked'],
 			'cursor'    => 0,
 			'phase'     => self::PHASE_MOVED,
 			'stack'     => [ [ $root_id, 0 ] ],
