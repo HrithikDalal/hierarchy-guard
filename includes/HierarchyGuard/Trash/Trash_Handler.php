@@ -273,8 +273,6 @@ final class Trash_Handler {
 				'paths'    => $snapshot['paths'],
 				'urls'     => $snapshot['urls'],
 				'total'    => Operations::TYPE_REPARENT === $type ? Subtree::count_live_children( $id, $post_type, $cap ) : (int) $snapshot['urls']['count'],
-				// Marks an earlier restore left on the root's subpages, so the job counts only its own.
-				'marked'   => Markers::tally( (string) Operations::marker_key( $type, $id ) ),
 			]
 		);
 
@@ -515,6 +513,7 @@ final class Trash_Handler {
 			$this->supersede( $root );
 			// Saved with its change before any work, so a step that throws, or a request that dies, leaves the job and its record for the next run.
 			$job['change'] = $this->summarize( $job, true );
+			$job           = Operations::with_baseline( $job );
 			$this->queue->save( $job );
 
 			$job           = $this->step_inline( $job, $inline );

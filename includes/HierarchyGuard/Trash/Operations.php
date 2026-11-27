@@ -157,6 +157,21 @@ final class Operations {
 	}
 
 	/**
+	 * The job with the marks its kind already finds on the root's subpages,
+	 * left by a restore of an earlier trash, so it counts only its own.
+	 * Read under the root's lock, just before the job is first stored, so
+	 * no step of another job on the root lands in between.
+	 *
+	 * @param array<string,mixed> $job A new job, or an offer being adopted.
+	 * @return array<string,mixed>
+	 */
+	public static function with_baseline( array $job ): array {
+		$key           = self::marker_key( (string) $job['type'], (int) $job['root'] );
+		$job['marked'] = null === $key ? 0 : Markers::tally( $key );
+		return $job;
+	}
+
+	/**
 	 * The change a job's work is part of, or none for a cleanup after a page
 	 * deleted for good.
 	 *
@@ -303,7 +318,7 @@ final class Operations {
 		}
 
 		// Counted from the marks, so the step after one that died counts that one's moves too.
-		$job['counts']['moved'] = Markers::tally( Markers::moved_key( $root ) ) - (int) ( $job['marked'] ?? 0 );
+		$job['counts']['moved'] = Markers::tally( Markers::moved_key( $root ) ) - (int) $job['marked'];
 		$job['work']['moves']   = count( $children );
 		// A budget that ended on the last child leaves nothing to queue.
 		$job['finished'] = count( $children ) < $moves || [] === Subtree::live_children( $root, $type, 1, (int) $job['cursor'] );
@@ -437,7 +452,7 @@ final class Operations {
 
 		$job['stack'] = self::live_frames( $walk['stack'], (string) $job['post_type'], Markers::trashed_key( (int) $job['root'] ) );
 		// Counted from the marks, so the step after one that died counts that one's trashes too.
-		$job['counts']['trashed'] = Markers::tally( Markers::trashed_key( (int) $job['root'] ) ) - (int) ( $job['marked'] ?? 0 );
+		$job['counts']['trashed'] = Markers::tally( Markers::trashed_key( (int) $job['root'] ) ) - (int) $job['marked'];
 		$job['work']              = [
 			'moves' => $walk['seen'],
 			'calls' => $walk['used'],

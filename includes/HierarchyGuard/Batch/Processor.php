@@ -551,6 +551,7 @@ final class Processor {
 		if ( null !== $replaced ) {
 			$this->log->update( $replaced, false );
 		}
+		$offer = Operations::with_baseline( $offer );
 		$this->queue->save( $offer );
 		return $offer;
 	}
