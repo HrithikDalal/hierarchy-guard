@@ -48,6 +48,11 @@ final class Notices {
 	public const MAX_PROGRESS  = 3;
 
 	/**
+	 * The WP-CLI command the stopped sentences name.
+	 */
+	private const COMMAND = 'wp hierarchy-guard process-jobs';
+
+	/**
 	 * Change log.
 	 *
 	 * @var Change_Log
@@ -447,14 +452,15 @@ final class Notices {
 	}
 
 	/**
-	 * An escaped sentence with the text it holds in backticks, a WP-CLI
-	 * command, shown as code.
+	 * An escaped sentence with the WP-CLI command it names, in backticks,
+	 * shown as code. Only the command is wrapped: a page title in the
+	 * sentence may hold backticks of its own.
 	 *
 	 * @param string $escaped Sentence, escaped for HTML.
 	 * @return string
 	 */
 	private static function code( string $escaped ): string {
-		return (string) preg_replace( '/`([^`]+)`/', '<code>$1</code>', $escaped );
+		return str_replace( '`' . self::COMMAND . '`', '<code>' . self::COMMAND . '</code>', $escaped );
 	}
 
 	/**
