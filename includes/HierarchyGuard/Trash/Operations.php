@@ -410,19 +410,20 @@ final class Operations {
 		// step that died before the move left is replaced, so the page holds one, with the slug this move gives it.
 		Markers::remove_key( $child_id, $key );
 		Markers::add( $child_id, $key, Markers::encode_moved( $to, $plan['old_slug'], $plan['slug'], time() ) );
-		$applied = false;
 		try {
 			$applied = $this->mover->apply( $child_id, $to, $plan['slug'] );
-		} finally {
-			// Told once it sits under its new parent, also when what follows the update throws.
-			if ( (int) get_post_field( 'post_parent', $child_id ) === $to ) {
+		} catch ( \Throwable $e ) {
+			// What follows the update can throw after it: the database says whether the page moved, so it is told.
+			if ( $this->mover->parent_of( $child_id ) === $to ) {
 				$moved[] = $child_id;
 			}
+			throw $e;
 		}
 		if ( ! $applied ) {
 			Markers::remove_key( $child_id, $key );
 			return $this->keep( $job, $child_id, false );
 		}
+		$moved[] = $child_id;
 
 		if ( $plan['renamed'] ) {
 			++$job['counts']['renamed'];

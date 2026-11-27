@@ -118,6 +118,21 @@ final class Mover {
 	}
 
 	/**
+	 * A post's parent as the database holds it, past any cache: after an
+	 * update whose cache clear threw, or ran while invalidation was
+	 * suspended.
+	 *
+	 * @param int $post_id Post.
+	 * @return int The parent, 0 for top level or no such post.
+	 */
+	public function parent_of( int $post_id ): int {
+		global $wpdb;
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- The cache may not hold the update yet; one primary-key read.
+		return (int) $wpdb->get_var( $wpdb->prepare( "SELECT post_parent FROM {$wpdb->posts} WHERE ID = %d", $post_id ) );
+	}
+
+	/**
 	 * Changes only the parent, for a post that sits in the trash.
 	 *
 	 * @param int $post_id       Post to move.
