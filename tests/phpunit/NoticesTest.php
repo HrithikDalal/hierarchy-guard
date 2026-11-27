@@ -1088,6 +1088,14 @@ final class NoticesTest extends WP_UnitTestCase {
 		$this->log->update( $job, true, true );
 
 		$this->assertStringContainsString( 'Moving the subpages of “About” stopped because of an error: run <code>wp hierarchy-guard process-jobs</code> to try again, or restore the page.', $this->rendered() );
+
+		wp_update_post(
+			[
+				'ID'         => $this->ids['about'],
+				'post_title' => 'Old `about` page',
+			]
+		);
+		$this->assertStringContainsString( 'Moving the subpages of “Old `about` page” stopped because of an error: run <code>wp hierarchy-guard process-jobs</code> to try again, or restore the page.', $this->rendered(), 'Backticks in the title stay as they are.' );
 		$queue->delete( $this->ids['about'] );
 	}
 
