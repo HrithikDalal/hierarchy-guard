@@ -301,6 +301,41 @@ final class OperationsReparentTest extends WP_UnitTestCase {
 		$this->assertSame( 1, $job['counts']['kept'] );
 	}
 
+	public function test_a_step_that_dies_between_the_mark_and_the_move_marks_the_page_once(): void {
+		global $wpdb;
+		$team = $this->ids['team'];
+		$once = true;
+		$die  = static function ( string $query ) use ( $wpdb, $team, &$once ): string {
+			if ( $once && str_starts_with( $query, "UPDATE `{$wpdb->posts}`" ) && str_ends_with( $query, "`ID` = {$team}" ) ) {
+				$once = false;
+				throw new \RuntimeException( 'The request died before the update.' );
+			}
+			return $query;
+		};
+		$told = [];
+		add_action(
+			'hierarchy_guard_children_reparented',
+			static function ( array $ids ) use ( &$told ): void {
+				$told[] = $ids;
+			}
+		);
+		add_filter( 'query', $die );
+		try {
+			Harness::run_job( $this->operations, $this->job() );
+			$this->fail( 'The step dies.' );
+		} catch ( \RuntimeException $e ) {
+			$this->assertSame( $this->ids['about'], (int) get_post( $team )->post_parent, 'Precondition: marked, not moved.' );
+		}
+		$this->assertSame( [], $told, 'Nothing moved, so nothing is told.' );
+
+		$done = Harness::run_job( $this->operations, $this->job() );
+
+		$this->assertSame( 2, $done['counts']['moved'], 'Two subpages, each counted once.' );
+		$this->assertCount( 1, get_post_meta( $team, Markers::moved_key( $this->ids['about'] ), false ), 'One row, however often its move was tried.' );
+		$this->untrash_raw( $this->ids['about'] );
+		$this->assertSame( 2, Harness::run_job( $this->operations, Operations::new_job( Operations::TYPE_RESTORE, $this->ids['about'], 'page', 0 ) )['counts']['moved'], 'The restore counts each once too.' );
+	}
+
 	public function test_reports_the_moved_children(): void {
 		$seen = [];
 		add_action(

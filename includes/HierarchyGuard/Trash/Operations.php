@@ -406,11 +406,20 @@ final class Operations {
 		if ( null === $plan ) {
 			return $this->keep( $job, $child_id, false );
 		}
-		// Marked first, so a step that dies right after the move still leaves the page for its restore and its count.
+		// Marked first, so a step that dies right after the move still leaves the page for its restore and its count. A row a
+		// step that died before the move left is replaced, so the page holds one, with the slug this move gives it.
+		Markers::remove_key( $child_id, $key );
 		Markers::add( $child_id, $key, Markers::encode_moved( $to, $plan['old_slug'], $plan['slug'], time() ) );
-		$moved[] = $child_id;
-		if ( ! $this->mover->apply( $child_id, $to, $plan['slug'] ) ) {
-			array_pop( $moved );
+		$applied = false;
+		try {
+			$applied = $this->mover->apply( $child_id, $to, $plan['slug'] );
+		} finally {
+			// Told once it sits under its new parent, also when what follows the update throws.
+			if ( (int) get_post_field( 'post_parent', $child_id ) === $to ) {
+				$moved[] = $child_id;
+			}
+		}
+		if ( ! $applied ) {
 			Markers::remove_key( $child_id, $key );
 			return $this->keep( $job, $child_id, false );
 		}
