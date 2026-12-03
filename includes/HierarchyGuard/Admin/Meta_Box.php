@@ -21,7 +21,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 /**
  * A read-only box with the same data as the block editor panel. The
  * classic-editor script asks for confirmation when the form is submitted with
- * a changed slug or parent on a published page with subpages.
+ * a slug or parent other than the saved ones the box prints, on a published
+ * page with subpages.
  */
 final class Meta_Box {
 
@@ -82,6 +83,10 @@ final class Meta_Box {
 			Contract::DATA_CAPPED      => $data['descendants']['capped'] ? 1 : 0,
 			Contract::DATA_URLS_CHANGE => $data['urls_change'] ? 1 : 0,
 			Contract::DATA_SERVED      => $data['redirects']['served'] ? 1 : 0,
+			// The saved slug as core's Slug field first shows it, and the saved parent.
+			/** This filter is documented in wp-admin/edit-tag-form.php */
+			Contract::DATA_SLUG        => (string) apply_filters( 'editable_slug', $post->post_name, $post ), // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Core's own filter, as its Slug field applies it.
+			Contract::DATA_PARENT      => (int) $post->post_parent,
 		];
 		printf( '<div class="%1$s"%2$s>', esc_attr( Contract::CLASS_BOX ), Contract::attributes( $facts ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped by Contract::attributes().
 		self::parents( $data['ancestors'] );

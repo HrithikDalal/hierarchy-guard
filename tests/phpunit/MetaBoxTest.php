@@ -93,6 +93,16 @@ final class MetaBoxTest extends WP_UnitTestCase {
 		$this->assertStringContainsString( 'Trashing this page moves its 2 subpages under “Company”.', $html );
 	}
 
+	public function test_the_box_holds_the_saved_slug_and_parent_as_core_s_fields_first_show_them(): void {
+		$this->assertStringContainsString( 'data-slug="about" data-parent="' . $this->ids['company'] . '"', $this->html( $this->ids['about'] ) );
+		$this->assertStringContainsString( 'data-slug="company" data-parent="0"', $this->html( $this->ids['company'] ), 'A top-level page: its Parent field shows "(no parent)".' );
+
+		// Stored percent-encoded, shown decoded in core's Slug field (editable_slug).
+		$cafe = $this->page( 'caf%c3%a9', $this->ids['company'] );
+		$this->assertSame( 'caf%c3%a9', get_post( $cafe )->post_name );
+		$this->assertStringContainsString( 'data-slug="café"', $this->html( $cafe ) );
+	}
+
 	public function test_separators_are_not_read_aloud(): void {
 		$html = $this->html( $this->ids['leadership'] );
 

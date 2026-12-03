@@ -41,6 +41,7 @@
 	"DATA_POLICY": "data-policy",
 	"DATA_LEVEL": "data-level",
 	"DATA_PARENT": "data-parent",
+	"DATA_SLUG": "data-slug",
 	"DATA_PAGE": "data-page",
 	"DATA_POSITION": "data-position",
 	"DATA_SETSIZE": "data-setsize",
@@ -89,5 +90,7 @@
 	"CORE_CHECK_COLUMN": "check-column",
 	"CORE_SELECT_ALL": "cb-select-all-",
 	"CORE_BULK_REMOVE": "ntdelbutton",
-	"CORE_SET_BULK": "setBulk"
+	"CORE_SET_BULK": "setBulk",
+	"CORE_SLUG_ID": "post_name",
+	"CORE_PARENT_ID": "parent_id"
 }

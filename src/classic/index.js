@@ -1,10 +1,29 @@
 /**
- * The classic editor: a plain confirmation when the form is submitted with a
- * changed slug or parent on a page with subpages whose URLs that changes.
+ * The classic editor: a plain confirmation when the form is submitted with
+ * a slug or parent other than the saved ones, on a page with subpages whose
+ * URLs that changes.
  */
 import domReady from '@wordpress/dom-ready';
 import contract from '../common/contract.json';
 import { classicConfirm } from '../common/copy';
+
+/**
+ * Whether the fields differ from the saved slug and parent the box prints.
+ * The fields are read at the submit, not when the page loads, as a browser
+ * may restore edited values into them on a reload. A field core doesn't
+ * print can't change; a top-level page's Parent reads empty.
+ *
+ * @param {DOMStringMap}           saved  The box's data: slug and parent.
+ * @param {HTMLInputElement|null}  slug   Core's Slug field.
+ * @param {HTMLSelectElement|null} parent Core's Parent field.
+ * @return {boolean} Whether a save changes the slug or parent.
+ */
+export function edited( saved, slug, parent ) {
+	return (
+		( !! slug && slug.value !== saved.slug ) ||
+		( !! parent && Number( parent.value || 0 ) !== Number( saved.parent ) )
+	);
+}
 
 domReady( () => {
 	const box = window.document.querySelector( `.${ contract.CLASS_BOX }` );
@@ -17,12 +36,8 @@ domReady( () => {
 		return;
 	}
 
-	const slug = window.document.getElementById( 'post_name' );
-	const parent = window.document.getElementById( 'parent_id' );
-	const initial = {
-		slug: slug ? slug.value : '',
-		parent: parent ? parent.value : '',
-	};
+	const slug = window.document.getElementById( contract.CORE_SLUG_ID );
+	const parent = window.document.getElementById( contract.CORE_PARENT_ID );
 
 	// A jQuery handler: core re-binds its own submit handler on every click of
 	// a submit button, so it always runs after this one and sees the cancel.
@@ -31,10 +46,7 @@ domReady( () => {
 		if ( 'dopreview' === $( '#wp-preview' ).val() ) {
 			return;
 		}
-		const edited =
-			( slug ? slug.value : '' ) !== initial.slug ||
-			( parent ? parent.value : '' ) !== initial.parent;
-		if ( ! edited ) {
+		if ( ! edited( box.dataset, slug, parent ) ) {
 			return;
 		}
 		// Whether the server serves the type's old URLs.

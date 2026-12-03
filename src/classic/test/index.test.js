@@ -11,17 +11,31 @@ beforeAll( () => {
 } );
 
 /**
- * Prints the classic edit screen with the box, starts the script and
- * changes the slug.
+ * Prints the classic edit screen with the box, as core prints its Slug and
+ * Parent fields (a top-level page's Parent is the empty "(no parent)"),
+ * starts the script, and edits the fields.
  *
- * @param {Object<string,string>} box The box's data attributes.
+ * @param {Object<string,string>} box           The box's data attributes.
+ * @param {Object}                fields        The fields.
+ * @param {string}                fields.loaded The slug in the field when the script starts, as the browser left it.
+ * @param {string}                fields.parent The Parent field's value when the script starts.
+ * @param {string|null}           fields.typed  The slug typed afterwards, or null.
  * @return {Promise<() => boolean>} Submits the form, saying whether the submit was stopped.
  */
-async function screen( box ) {
-	const attributes = Object.entries( box )
+async function screen(
+	box,
+	{ loaded = 'about', parent = '', typed = 'about-us' } = {}
+) {
+	const attributes = Object.entries( {
+		'data-slug': 'about',
+		'data-parent': '0',
+		...box,
+	} )
 		.map( ( [ name, value ] ) => `${ name }="${ value }"` )
 		.join( ' ' );
-	window.document.body.innerHTML = `<form id="post"><input id="post_name" value="about"><select id="parent_id"><option value="0" selected>None</option></select><input id="wp-preview" value=""><div class="hierarchy-guard-box" ${ attributes }></div></form>`;
+	window.document.body.innerHTML = `<form id="post"><input name="post_name" type="text" id="post_name" value="about"><select name="parent_id" id="parent_id"><option value="">(no parent)</option><option class="level-0" value="7">Company</option></select><input type="hidden" name="wp-preview" id="wp-preview" value=""><div class="hierarchy-guard-box" ${ attributes }></div></form>`;
+	window.document.getElementById( 'post_name' ).value = loaded;
+	window.document.getElementById( 'parent_id' ).value = parent;
 	const handlers = {};
 	window.jQuery = ( selector ) => ( {
 		on: ( event, handler ) => {
@@ -31,7 +45,9 @@ async function screen( box ) {
 	} );
 	vi.resetModules();
 	await import( '../index' );
-	window.document.getElementById( 'post_name' ).value = 'about-us';
+	if ( null !== typed ) {
+		window.document.getElementById( 'post_name' ).value = typed;
+	}
 	return () => {
 		let stopped = false;
 		if ( handlers[ '#post' ] ) {
@@ -92,5 +108,30 @@ describe( 'the classic confirmation', () => {
 		expect( confirm ).toHaveBeenCalledWith(
 			'Saving will change the URLs of this page and of its 3 subpages. After you save, you’ll see the redirects to add. Continue?'
 		);
+	} );
+
+	it( 'compares with the saved slug and parent the box prints, not with fields the browser restored', async () => {
+		const box = {
+			'data-descendants': '3',
+			'data-capped': '0',
+			'data-urls-change': '1',
+			'data-served': '1',
+		};
+		const confirm = ( window.confirm = vi.fn( () => false ) );
+
+		// A reload kept the edited slug in the field before the script ran.
+		let submit = await screen( box, { loaded: 'about-us', typed: null } );
+		expect( submit() ).toBe( true );
+		expect( confirm ).toHaveBeenCalledTimes( 1 );
+
+		// A reload kept a new parent.
+		submit = await screen( box, { parent: '7', typed: null } );
+		expect( submit() ).toBe( true );
+		expect( confirm ).toHaveBeenCalledTimes( 2 );
+
+		// The saved slug, and a top-level page's "(no parent)": nothing changes.
+		submit = await screen( box, { typed: null } );
+		expect( submit() ).toBe( false );
+		expect( confirm ).toHaveBeenCalledTimes( 2 );
 	} );
 } );

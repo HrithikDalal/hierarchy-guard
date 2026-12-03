@@ -149,6 +149,25 @@ final class ContractTest extends WP_UnitTestCase {
 		}
 		$queries += $around;
 
+		// The classic editor's Slug and Parent boxes, for a page under Company.
+		require_once ABSPATH . 'wp-admin/includes/meta-boxes.php';
+		ob_start();
+		post_slug_meta_box( get_post( $about ) );
+		page_attributes_meta_box( get_post( $about ) );
+		$boxes = new DOMDocument();
+		libxml_use_internal_errors( true );
+		$boxes->loadHTML( '<?xml encoding="utf-8"?><div>' . (string) ob_get_clean() . '</div>' );
+		libxml_clear_errors();
+		$classic = [
+			'CORE_SLUG_ID'   => '//input[@id="' . Contract::CORE_SLUG_ID . '"][@value="about"]',
+			// Its selected option is Company; "(no parent)" is the empty value.
+			'CORE_PARENT_ID' => '//select[@id="' . Contract::CORE_PARENT_ID . '"][option[@selected][@value="' . $company . '"]][option[1][@value=""]]',
+		];
+		foreach ( $classic as $name => $query ) {
+			$found[ $name ] = ( new DOMXPath( $boxes ) )->query( $query )->length;
+		}
+		$queries += $classic;
+
 		// Names only core's Quick Edit script makes: found in its source, as each is written there.
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Core's own script file.
 		$script  = (string) file_get_contents( ABSPATH . 'wp-admin/js/inline-edit-post.js' );
@@ -186,6 +205,8 @@ final class ContractTest extends WP_UnitTestCase {
 				'CORE_FILTER'             => 1,
 				'CORE_CHECK_COLUMN'       => 2,
 				'CORE_SELECT_ALL'         => 2,
+				'CORE_SLUG_ID'            => 1,
+				'CORE_PARENT_ID'          => 1,
 				'CORE_BULK_REMOVE'        => 1,
 				'CORE_SET_BULK'           => 2,
 			],
