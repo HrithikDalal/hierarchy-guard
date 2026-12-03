@@ -390,6 +390,37 @@ final class PairsTest extends WP_UnitTestCase {
 		);
 	}
 
+	public function test_an_old_subpage_url_with_its_own_record_is_listed_though_the_old_url_above_it_leads_elsewhere(): void {
+		$this->rename( $this->ids['team'], 'crew' );
+		$this->rename( $this->ids['about'], 'about-x' );
+		$this->rename( $this->ids['company'], 'old-co' );
+		$x     = $this->page( 'x' );
+		$about = $this->page( 'about', $x );
+		// Team now holds company/about/team, and the old About still holds company/about.
+		$this->save(
+			$this->ids['team'],
+			[
+				'post_parent' => $about,
+				'post_name'   => 'team',
+			]
+		);
+		$this->rename( $x, 'company' );
+		$this->rename( $x, 'corp' );
+
+		$collected = $this->last_change();
+
+		$this->assertSame(
+			[
+				'/company/ -> /corp/',
+				'/company/about/team/ -> /corp/about/team/',
+				'/company/about/team/leadership/ -> /corp/about/team/leadership/',
+			],
+			$this->lines( $collected ),
+			'/company/about/ leads to the old About, but Team holds /company/about/team/, a longer prefix, which the server reads first.'
+		);
+		$this->assert_the_resolver_agrees( $collected );
+	}
+
 	public function test_trashes_and_saves_list_pairs_and_restores_do_not(): void {
 		$this->assertTrue( Pairs_Blocks::lists_pairs( Change_Log::ACTION_TRASH ) );
 		$this->assertTrue( Pairs_Blocks::lists_pairs( Change_Log::ACTION_SAVE ) );
