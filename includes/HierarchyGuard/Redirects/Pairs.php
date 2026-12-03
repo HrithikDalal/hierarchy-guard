@@ -159,7 +159,9 @@ final class Pairs {
 	 * Each block's head and the pages listed below it, up to the cap, with
 	 * the block of each pair, and which pairs are a block's own old path.
 	 * Every one of them goes to the served check; a head with no page counts
-	 * against no cap.
+	 * against no cap. Past the cap, each later block still adds its head, so
+	 * its own old path is checked too: one pair past the cap per block can
+	 * reach the served check, and be listed.
 	 *
 	 * @param array<int,array<string,mixed>> $open Blocks by index.
 	 * @param array<string,mixed>            $tree The walk.
@@ -179,7 +181,7 @@ final class Pairs {
 			foreach ( self::listed_by_segment( $block, $tree['tops'][ $index ] ?? [], $tree['kids'] ) as [ $path, $id ] ) {
 				if ( $listing['counted'] >= $cap ) {
 					$listing['capped'] = true;
-					return $listing;
+					break;
 				}
 				self::add_pair( $listing, $index, $path, $id, false );
 			}

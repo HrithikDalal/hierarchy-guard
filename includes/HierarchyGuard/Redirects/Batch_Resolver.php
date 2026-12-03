@@ -88,7 +88,7 @@ final class Batch_Resolver {
 	 * the server honours it: a URL target answers its exact old path with
 	 * URL, and a chosen code is set in $chosen.
 	 *
-	 * @param string[]                                $paths     Normalized old paths, at most the count cap.
+	 * @param string[]                                $paths     Normalized old paths: the count cap's, and one more per block.
 	 * @param string                                  $post_type Post type name.
 	 * @param array<string,array{live:int,held:bool,newest:bool,trashed:int[],target?:array{url:string,code:int}|null}> $facts     Ledger facts read so far, by path; more are added, for every path.
 	 * @param array<string,true>|null                 $temporary Set to the paths redirected by this type's records that are temporary.
