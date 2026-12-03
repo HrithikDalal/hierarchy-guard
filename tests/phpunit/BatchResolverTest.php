@@ -9,19 +9,20 @@ declare( strict_types=1 );
 
 namespace HierarchyGuard\Tests;
 
+use HierarchyGuard\Ledger;
 use HierarchyGuard\Redirects\Batch_Resolver;
 use HierarchyGuard\Redirects\Prefetched_View;
 use HierarchyGuard\Redirects\Rules;
 use HierarchyGuard\Root_List;
 use InvalidArgumentException;
-use Yoast\PHPUnitPolyfills\TestCases\TestCase;
+use WP_UnitTestCase;
 
 /**
  * @covers \HierarchyGuard\Redirects\Prefetched_View
  * @covers \HierarchyGuard\Redirects\Batch_Resolver
  * @covers \HierarchyGuard\Redirects\Rules
  */
-final class BatchResolverTest extends TestCase {
+final class BatchResolverTest extends WP_UnitTestCase {
 
 	public function test_a_view_answers_for_its_own_type_only(): void {
 		$facts = [];
@@ -88,7 +89,40 @@ final class BatchResolverTest extends TestCase {
 		Rules::is_404( [ false, 'feed', '' ], null, static fn(): bool => true );
 	}
 
-	public function test_a_path_shown_and_a_path_not_looked_up_are_told_apart(): void {
-		$this->assertNotSame( Batch_Resolver::NOT_404, Batch_Resolver::UNKNOWN );
+	public function test_a_path_something_is_shown_at_is_told_apart_from_one_not_served_or_not_looked_up(): void {
+		$this->set_permalink_structure( '/%postname%/' );
+		$about  = self::factory()->post->create(
+			[
+				'post_type' => 'page',
+				'post_name' => 'about',
+			]
+		);
+		$ledger = new Ledger();
+		$ledger->record( $about, 'old-about' );
+		$ledger->record( $about, 'company' );
+		// A blog post at the old path: WordPress shows it there.
+		self::factory()->post->create(
+			[
+				'post_type' => 'post',
+				'post_name' => 'company',
+			]
+		);
+		add_filter( 'hierarchy_guard_max_segments', static fn(): int => 3 );
+		$facts = [];
+
+		$served = Batch_Resolver::served( [ 'company', 'old-about', 'nowhere', 'old-about/a/b/c' ], 'page', $facts );
+		$this->set_permalink_structure( '' );
+		ksort( $served );
+
+		$this->assertSame(
+			[
+				'company'         => -1,
+				'nowhere'         => 0,
+				'old-about'       => $about,
+				'old-about/a/b/c' => 0,
+			],
+			$served,
+			'Something shown at an old path is reached before any record leads on (NOT_404, -1); an old path leads to its page; a 404 no record leads anywhere is not served; past the cap a path is never looked up.'
+		);
 	}
 }
