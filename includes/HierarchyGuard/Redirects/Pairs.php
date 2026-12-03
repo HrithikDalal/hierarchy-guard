@@ -92,7 +92,7 @@ final class Pairs {
 	 * Each first-level page is listed at its old segment under the block's old
 	 * path, and the pages below it at their current slugs. An old path the
 	 * ledger gives to another live post leads to that post, so it is dropped
-	 * here with the pages walked below it. When the newest live holder of a
+	 * here. When the newest live holder of a
 	 * block's own old path is another page outside the trash, the whole block
 	 * is unresolved. Last, each pair is checked against what the resolver
 	 * serves.
@@ -171,32 +171,32 @@ final class Pairs {
 	}
 
 	/**
-	 * Each block's head and the pages listed below it, up to the cap, with the
-	 * pairs of the block above each pair.
+	 * Each block's head and the pages listed below it, up to the cap, with
+	 * the block of each pair and which pairs are a block's own old path.
 	 *
 	 * @param array<int,array<string,mixed>>             $open       Blocks by index.
 	 * @param array<int,true>                            $in_use     Blocks whose old path a live page uses, by index.
 	 * @param array<string,mixed>                        $tree       The walk.
 	 * @param int                                        $cap        Most pairs.
 	 * @param array<int,array{old:string,reason:string}> $unresolved Unresolved rows; a head with no new URL is added.
-	 * @return array{pairs:array<int,array{old:string,id:int}>,lineage:array<int,int[]>,block_of:array<int,int>,headless:array<int,true>,capped:bool}
+	 * @return array{pairs:array<int,array{old:string,id:int}>,heads:array<int,true>,block_of:array<int,int>,headless:array<int,true>,capped:bool}
 	 */
 	private static function listing( array $open, array $in_use, array $tree, int $cap, array &$unresolved ): array {
 		$listing = [
 			'pairs'    => [],
-			'lineage'  => [],
+			'heads'    => [],
 			'block_of' => [],
 			'headless' => [],
 			'capped'   => false,
 		];
 		foreach ( $open as $index => $block ) {
-			$at = self::list_head( $listing, $index, $block, isset( $in_use[ $index ] ), $unresolved );
+			self::list_head( $listing, $index, $block, isset( $in_use[ $index ] ), $unresolved );
 			foreach ( self::listed_by_segment( $block, $tree['tops'][ $index ] ?? [], $tree['kids'] ) as [ $path, $id ] ) {
 				if ( count( $listing['pairs'] ) >= $cap ) {
 					$listing['capped'] = true;
 					return $listing;
 				}
-				$at[ $path ] = self::add_pair( $listing, $index, $path, $id, self::above( $path, $at ) );
+				self::add_pair( $listing, $index, $path, $id, false );
 			}
 		}
 		return $listing;
@@ -212,14 +212,14 @@ final class Pairs {
 	 * @param array<string,mixed>                        $block      Block.
 	 * @param bool                                       $in_use     Whether a live page uses its old path.
 	 * @param array<int,array{old:string,reason:string}> $unresolved Unresolved rows; a head with no new URL is added.
-	 * @return array<string,int> The block's pairs listed so far, by old path: its own, or none.
 	 */
-	private static function list_head( array &$listing, int $index, array $block, bool $in_use, array &$unresolved ): array {
+	private static function list_head( array &$listing, int $index, array $block, bool $in_use, array &$unresolved ): void {
 		$old  = (string) $block['old'];
 		$head = (int) $block['head'];
 		$post = $head > 0 ? get_post( $head ) : null;
 		if ( ! $in_use && $post instanceof WP_Post && is_post_publicly_viewable( $post ) ) {
-			return [ $old => self::add_pair( $listing, $index, $old, $head, null ) ];
+			self::add_pair( $listing, $index, $old, $head, true );
+			return;
 		}
 		$listing['headless'][ $index ] = true;
 		if ( ! $in_use ) {
@@ -228,26 +228,6 @@ final class Pairs {
 				'reason' => (string) $block['reason'],
 			];
 		}
-		return [];
-	}
-
-	/**
-	 * The pairs of a block above an old path: those its old path lies under.
-	 *
-	 * @param string            $path Old path.
-	 * @param array<string,int> $at   The block's pairs listed so far, by old path.
-	 * @return int[] Pair indexes, nearest first.
-	 */
-	private static function above( string $path, array $at ): array {
-		$above    = [];
-		$segments = explode( '/', $path );
-		for ( $length = count( $segments ) - 1; $length >= 1; $length-- ) {
-			$prefix = implode( '/', array_slice( $segments, 0, $length ) );
-			if ( isset( $at[ $prefix ] ) ) {
-				$above[] = $at[ $prefix ];
-			}
-		}
-		return $above;
 	}
 
 	/**
@@ -257,25 +237,22 @@ final class Pairs {
 	 * @param int                 $index   Its block's index.
 	 * @param string              $old     Old path.
 	 * @param int                 $id      The page it leads to.
-	 * @param int[]|null          $above   The pairs of its block above it, or null for a block's own old path.
-	 * @return int The pair's index.
+	 * @param bool                $head    Whether it is its block's own old path.
 	 */
-	private static function add_pair( array &$listing, int $index, string $old, int $id, ?array $above ): int {
+	private static function add_pair( array &$listing, int $index, string $old, int $id, bool $head ): void {
 		$i = count( $listing['pairs'] );
-		if ( null !== $above ) {
-			$listing['lineage'][ $i ] = $above;
+		if ( $head ) {
+			$listing['heads'][ $i ] = true;
 		}
 		$listing['block_of'][ $i ] = $index;
 		$listing['pairs'][]        = [
 			'old' => $old,
 			'id'  => $id,
 		];
-		return $i;
 	}
 
 	/**
-	 * The pairs the ledger gives to another post, with the pages listed below
-	 * them.
+	 * The pairs the ledger gives to another post.
 	 *
 	 * The resolver rewrites an old path through the newest live post that
 	 * holds its longest known prefix. When that post for a block's own old path
@@ -324,9 +301,11 @@ final class Pairs {
 	}
 
 	/**
-	 * The pairs to drop: those of a void block, those whose old path another
-	 * live post holds, which leads to that post, and the pages walked below
-	 * them. A holder under the trash holds nothing for the resolver.
+	 * The pairs to drop: those of a void block, and those whose old path
+	 * another live post holds, which leads to that post. A holder under the
+	 * trash holds nothing for the resolver. A pair below a dropped one is
+	 * left to the served check: its own path may have a record the server
+	 * reads first.
 	 *
 	 * @param array<string,mixed>                      $listing From listing().
 	 * @param array<string,array{id:int,trashed:bool}> $holders From Batch_Resolver::holders().
@@ -338,7 +317,7 @@ final class Pairs {
 		foreach ( $listing['pairs'] as $i => $pair ) {
 			$found  = $holders[ $pair['old'] ] ?? null;
 			$holder = null !== $found && ! $found['trashed'] ? $found['id'] : 0;
-			if ( isset( $voided[ $listing['block_of'][ $i ] ?? -1 ] ) || ( $holder > 0 && $holder !== $pair['id'] ) || [] !== array_intersect_key( array_flip( $listing['lineage'][ $i ] ?? [] ), $dropped ) ) {
+			if ( isset( $voided[ $listing['block_of'][ $i ] ?? -1 ] ) || ( $holder > 0 && $holder !== $pair['id'] ) ) {
 				$dropped[ $i ] = true;
 			}
 		}
@@ -424,7 +403,7 @@ final class Pairs {
 				continue;
 			}
 			$dropped[ $i ] = true;
-			if ( ! isset( $listing['lineage'][ $i ] ) ) {
+			if ( isset( $listing['heads'][ $i ] ) ) {
 				$unresolved[] = [
 					'old'    => $pair['old'],
 					'reason' => self::reason( $target, isset( $gone['trashed'][ $listing['block_of'][ $i ] ?? -1 ] ) ),
