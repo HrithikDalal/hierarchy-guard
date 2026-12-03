@@ -286,7 +286,7 @@ final class Redirects_Table extends WP_List_Table {
 			printf( '<option value="%1$s"%2$s>%3$s</option>', esc_attr( $type ), selected( $current, $type, false ), esc_html( null !== $object ? $object->labels->name : $type ) );
 		}
 		echo '</select>';
-		submit_button( __( 'Filter', 'hierarchy-guard' ), '', 'filter_action', false, [ 'id' => 'hierarchy-guard-filter' ] );
+		submit_button( __( 'Filter', 'hierarchy-guard' ), '', Contract::CORE_FILTER, false, [ 'id' => 'hierarchy-guard-filter' ] );
 		echo '</div>';
 	}
 

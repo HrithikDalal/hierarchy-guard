@@ -9,6 +9,8 @@ declare( strict_types=1 );
 
 namespace HierarchyGuard\Trash;
 
+use HierarchyGuard\Admin\Contract;
+
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
@@ -80,8 +82,8 @@ final class Request {
 		// phpcs:disable WordPress.Security.NonceVerification.Recommended,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized,WordPress.Security.ValidatedSanitizedInput.MissingUnslash -- Read only, to compare with the request read last; core verified the bulk-posts nonce before it calls wp_trash_post() or wp_untrash_post().
 		$raw = [
 			$GLOBALS['pagenow'] ?? '',
-			$_REQUEST['filter_action'] ?? '',
-			$_REQUEST['action'] ?? '',
+			$_REQUEST[ Contract::CORE_FILTER ] ?? '',
+			$_REQUEST[ Contract::CORE_BULK_ACTION ] ?? '',
 			$_REQUEST['ids'] ?? null,
 			$_REQUEST['post'] ?? null,
 			get_current_user_id(),
