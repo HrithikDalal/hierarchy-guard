@@ -684,6 +684,22 @@ final class PairsTest extends WP_UnitTestCase {
 		);
 	}
 
+	public function test_a_saved_page_s_old_url_sent_to_a_url_is_listed_though_the_page_is_under_the_trash_now(): void {
+		$change = $this->save( $this->ids['history'], [ 'post_parent' => $this->ids['team'] ] );
+		$this->send_to_url( 'company/about/history', 'https://elsewhere.test/h/' );
+		$this->trash_raw( $this->ids['team'] );
+
+		$this->assertSame(
+			[
+				'lines'      => [ '/company/about/history/ -> https://elsewhere.test/h/' ],
+				'unresolved' => [],
+				'served'     => 'https://elsewhere.test/h/',
+			],
+			$this->listed_and_served( $change, 'company/about/history' ),
+			'History sits under the Trash now, so nothing under it is listed, but its record still sends its old URL to the URL.'
+		);
+	}
+
 	public function test_trashes_and_saves_list_pairs_and_restores_do_not(): void {
 		$this->assertTrue( Pairs_Blocks::lists_pairs( Change_Log::ACTION_TRASH ) );
 		$this->assertTrue( Pairs_Blocks::lists_pairs( Change_Log::ACTION_SAVE ) );

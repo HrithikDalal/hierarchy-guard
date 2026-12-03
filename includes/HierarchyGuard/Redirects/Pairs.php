@@ -83,8 +83,9 @@ final class Pairs {
 	 * Every pair of the blocks, up to the count cap.
 	 *
 	 * A block is skipped when its old path has no URL (plain permalinks, or a
-	 * type without a permastruct), when it leads where it already is, or when
-	 * its pages now sit under the trash. A block whose old path a live page
+	 * type without a permastruct), or when it leads where it already is; when
+	 * its pages now sit under the trash, only its own old path is checked. A
+	 * block whose old path a live page
 	 * uses now is unresolved, as the served check finds: redirect plugins
 	 * redirect before WordPress looks, so listing it would hide that page.
 	 * Its old subpage paths no published page uses are still listed, as the
@@ -126,8 +127,11 @@ final class Pairs {
 	}
 
 	/**
-	 * The blocks that can list anything: their old path has a URL, leads
-	 * somewhere else than where it is, and their pages are not under the trash.
+	 * The blocks that can list anything: their old path has a URL and leads
+	 * somewhere else than where it is. A block whose pages now sit under the
+	 * trash walks nothing, since no URL under the trash is redirected to,
+	 * but its own old path still goes to the served check: its record may
+	 * send it to a URL.
 	 *
 	 * @param array<int,array<string,mixed>> $blocks    Blocks.
 	 * @param string                         $post_type Post type name.
@@ -138,8 +142,12 @@ final class Pairs {
 		foreach ( $blocks as $index => $block ) {
 			$old  = (string) $block['old'];
 			$base = (string) $block['base'];
-			if ( '' === $old || '' === Paths::url( $post_type, $old ) || $old === $base || Paths::has_trashed_segment( $base ) ) {
+			if ( '' === $old || '' === Paths::url( $post_type, $old ) || $old === $base ) {
 				continue;
+			}
+			if ( Paths::has_trashed_segment( $base ) ) {
+				$block['children'] = [];
+				$block['from']     = 0;
 			}
 			$open[ $index ] = $block;
 		}
