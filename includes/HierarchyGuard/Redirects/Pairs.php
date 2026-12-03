@@ -92,10 +92,11 @@ final class Pairs {
 	 * Each first-level page is listed at its old segment under the block's old
 	 * path, and the pages below it at their current slugs. An old path the
 	 * ledger gives to another live post leads to that post, so it is dropped
-	 * here. When the newest live holder of a
-	 * block's own old path is another page outside the trash, the whole block
-	 * is unresolved. Last, each pair is checked against what the resolver
-	 * serves.
+	 * here. When the newest live holder of a block's own old path is another
+	 * page outside the trash, that old path is unresolved; its subpage paths
+	 * may have records of their own, which the resolver reads first, so they
+	 * go to the served check. Last, each pair is checked against what the
+	 * resolver serves.
 	 *
 	 * @param array<int,array<string,mixed>> $blocks    Blocks.
 	 * @param string                         $post_type Post type name.
@@ -303,9 +304,10 @@ final class Pairs {
 	/**
 	 * The pairs to drop: those of a void block, and those whose old path
 	 * another live post holds, which leads to that post. A holder under the
-	 * trash holds nothing for the resolver. A pair below a dropped one is
-	 * left to the served check: its own path may have a record the server
-	 * reads first.
+	 * trash holds nothing for the resolver. Only a void block's own old path
+	 * is dropped: its subpage paths, like a pair below a dropped one, are
+	 * left to the served check, as their own paths may have records the
+	 * server reads first.
 	 *
 	 * @param array<string,mixed>                      $listing From listing().
 	 * @param array<string,array{id:int,trashed:bool}> $holders From Batch_Resolver::holders().
@@ -317,7 +319,7 @@ final class Pairs {
 		foreach ( $listing['pairs'] as $i => $pair ) {
 			$found  = $holders[ $pair['old'] ] ?? null;
 			$holder = null !== $found && ! $found['trashed'] ? $found['id'] : 0;
-			if ( isset( $voided[ $listing['block_of'][ $i ] ?? -1 ] ) || ( $holder > 0 && $holder !== $pair['id'] ) ) {
+			if ( ( isset( $voided[ $listing['block_of'][ $i ] ?? -1 ] ) && isset( $listing['heads'][ $i ] ) ) || ( $holder > 0 && $holder !== $pair['id'] ) ) {
 				$dropped[ $i ] = true;
 			}
 		}
