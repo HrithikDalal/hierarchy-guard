@@ -1,0 +1,80 @@
+/**
+ * When the block editor plugin loads the hierarchy, and which saves it
+ * announces.
+ */
+import { describe, expect, it } from 'vitest';
+import { needsHierarchy, saveStep } from '../state';
+
+describe( 'when the hierarchy loads', () => {
+	const page = { postId: 5, opened: false, urlEdited: false };
+
+	it( 'loads once the panel is open or the slug or parent is edited', () => {
+		expect( needsHierarchy( true, { ...page, opened: true } ) ).toBe(
+			true
+		);
+		expect( needsHierarchy( true, { ...page, urlEdited: true } ) ).toBe(
+			true
+		);
+	} );
+
+	it( 'loads nothing while nothing shows it, for an unsaved page, or an unsupported type', () => {
+		expect( needsHierarchy( true, page ) ).toBe( false );
+		expect(
+			needsHierarchy( true, { ...page, postId: 0, opened: true } )
+		).toBe( false );
+		expect( needsHierarchy( false, { ...page, opened: true } ) ).toBe(
+			false
+		);
+	} );
+} );
+
+describe( 'which save is announced', () => {
+	const idle = {
+		saving: false,
+		autosaving: false,
+		saved: false,
+		urlEdited: false,
+	};
+
+	it( 'announces a save that started with the slug or parent edited, once it succeeds', () => {
+		let step = saveStep( false, {
+			...idle,
+			saving: true,
+			urlEdited: true,
+		} );
+		expect( step ).toEqual( { marked: true, announce: false } );
+		// The editor clears the edit as the save lands, before saving ends.
+		step = saveStep( step.marked, { ...idle, saving: true } );
+		expect( step ).toEqual( { marked: true, announce: false } );
+		step = saveStep( step.marked, { ...idle, saved: true } );
+		expect( step ).toEqual( { marked: false, announce: true } );
+		step = saveStep( step.marked, { ...idle, saved: true } );
+		expect( step ).toEqual( { marked: false, announce: false } );
+	} );
+
+	it( 'announces nothing for a failed save, an autosave, or a save without the edit', () => {
+		expect( saveStep( true, idle ) ).toEqual( {
+			marked: false,
+			announce: false,
+		} );
+		expect(
+			saveStep( false, {
+				...idle,
+				saving: true,
+				autosaving: true,
+				urlEdited: true,
+			} )
+		).toEqual( { marked: false, announce: false } );
+		expect(
+			saveStep( true, { ...idle, saving: true, autosaving: true } )
+		).toEqual( { marked: true, announce: false } );
+		expect( saveStep( false, { ...idle, saving: true } ) ).toEqual( {
+			marked: false,
+			announce: false,
+		} );
+		expect( saveStep( false, { ...idle, saved: true } ) ).toEqual( {
+			marked: false,
+			announce: false,
+		} );
+	} );
+} );
