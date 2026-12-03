@@ -516,6 +516,174 @@ final class PairsTest extends WP_UnitTestCase {
 		$this->assertSame( 'https://example.org/y/', $this->target_on_request( 'company/about' )['url'] ?? '' );
 	}
 
+	/**
+	 * Sends an old path's record to a URL, as the Redirects tab's Edit does.
+	 *
+	 * @param string $path Normalized old path.
+	 * @param string $url  URL.
+	 */
+	private function send_to_url( string $path, string $url ): void {
+		$holder = ( new Ledger() )->find( 'page', $path );
+		$this->assertNotNull( $holder, 'Precondition: a record holds /' . $path . '/.' );
+		$this->assertTrue( ( new Records( new Ledger() ) )->save( Records::id( (int) $holder, 'page', $path ), $url, null ) );
+	}
+
+	/**
+	 * A change's list and its unresolved rows, and where the server sends one old path.
+	 *
+	 * @param array<string,mixed> $change A change.
+	 * @param string              $path   Normalized old path asked about.
+	 * @return array{lines:string[],unresolved:array<int,array{old:string,reason:string}>,served:string}
+	 */
+	private function listed_and_served( array $change, string $path ): array {
+		$collected = $this->pairs->collect_change( $change );
+		return [
+			'lines'      => $this->lines( $collected ),
+			'unresolved' => $this->pairs->page( $collected, 1, 100 )['unresolved'],
+			'served'     => $this->target_on_request( $path )['url'] ?? '',
+		];
+	}
+
+	public function test_a_trash_s_own_old_url_another_page_took_and_left_reads_as_the_server_sends_it(): void {
+		Harness::new_request();
+		wp_trash_post( $this->ids['about'] );
+		$change = $this->log->latest( $this->admin );
+		$taker  = $this->page( 'about', $this->ids['company'] );
+		$this->rename( $taker, 'about-q' );
+
+		$this->assertSame(
+			[
+				'lines'      => [],
+				'unresolved' => [
+					[
+						'old'    => '/company/about/',
+						'reason' => 'in_use',
+					],
+				],
+				'served'     => home_url( '/company/about-q/' ),
+			],
+			$this->listed_and_served( $change, 'company/about' ),
+			'The server sends the old URL to the page that took it: it belongs to that page now, not to the Trash.'
+		);
+
+		$this->send_to_url( 'company/about', 'https://elsewhere.test/q/' );
+
+		$this->assertSame(
+			[
+				'lines'      => [ '/company/about/ -> https://elsewhere.test/q/' ],
+				'unresolved' => [],
+				'served'     => 'https://elsewhere.test/q/',
+			],
+			$this->listed_and_served( $change, 'company/about' ),
+			'The server sends it to the URL its record holds, and the list says so.'
+		);
+	}
+
+	public function test_an_unpublished_page_s_old_url_another_page_took_and_left_reads_as_the_server_sends_it(): void {
+		$change = $this->rename( $this->ids['about'], 'about-us' );
+		Harness::new_request();
+		wp_update_post(
+			[
+				'ID'          => $this->ids['about'],
+				'post_status' => 'draft',
+			]
+		);
+		$this->assertSame(
+			[
+				[
+					'old'    => '/company/about/',
+					'reason' => 'unpublished',
+				],
+			],
+			$this->pairs->page( $this->pairs->collect_change( $change ), 1, 100 )['unresolved'],
+			'Precondition: the server sends the old URL nowhere, and the page is not published.'
+		);
+		$taker = $this->page( 'about', $this->ids['company'] );
+		$this->rename( $taker, 'about-q' );
+
+		$this->assertSame(
+			[
+				'lines'      => [],
+				'unresolved' => [
+					[
+						'old'    => '/company/about/',
+						'reason' => 'in_use',
+					],
+				],
+				'served'     => home_url( '/company/about-q/' ),
+			],
+			$this->listed_and_served( $change, 'company/about' )
+		);
+
+		$this->send_to_url( 'company/about', 'https://elsewhere.test/q/' );
+
+		$this->assertSame(
+			[
+				'lines'      => [ '/company/about/ -> https://elsewhere.test/q/' ],
+				'unresolved' => [],
+				'served'     => 'https://elsewhere.test/q/',
+			],
+			$this->listed_and_served( $change, 'company/about' )
+		);
+	}
+
+	public function test_an_unpublished_page_s_own_old_url_sent_to_a_url_stays_listed(): void {
+		$change = $this->rename( $this->ids['about'], 'about-us' );
+		$this->send_to_url( 'company/about', 'https://elsewhere.test/a/' );
+		Harness::new_request();
+		wp_update_post(
+			[
+				'ID'          => $this->ids['about'],
+				'post_status' => 'draft',
+			]
+		);
+
+		$this->assertSame(
+			[
+				'lines'      => [ '/company/about/ -> https://elsewhere.test/a/' ],
+				'unresolved' => [],
+				'served'     => 'https://elsewhere.test/a/',
+			],
+			$this->listed_and_served( $change, 'company/about' ),
+			'The page is a draft now, but its record still sends the old URL to the URL, and the server does.'
+		);
+	}
+
+	public function test_a_trash_s_own_old_url_a_new_page_takes_reads_in_use_while_there_and_after_it_leaves(): void {
+		Harness::new_request();
+		wp_trash_post( $this->ids['about'] );
+		$change = $this->log->latest( $this->admin );
+		$new    = $this->page( 'about', $this->ids['company'] );
+		$in_use = [
+			[
+				'old'    => '/company/about/',
+				'reason' => 'in_use',
+			],
+		];
+
+		$this->assertSame(
+			[
+				'lines'      => [],
+				'unresolved' => $in_use,
+				'served'     => '',
+			],
+			$this->listed_and_served( $change, 'company/about' ),
+			'The new page shows there: no redirect.'
+		);
+
+		$this->rename( $new, 'about-n' );
+
+		$this->assertSame(
+			[
+				'lines'      => [],
+				'unresolved' => $in_use,
+				'served'     => home_url( '/company/about-n/' ),
+			],
+			$this->listed_and_served( $change, 'company/about' ),
+			'The server sends it to the new page where it went, not nowhere.'
+		);
+	}
+
 	public function test_trashes_and_saves_list_pairs_and_restores_do_not(): void {
 		$this->assertTrue( Pairs_Blocks::lists_pairs( Change_Log::ACTION_TRASH ) );
 		$this->assertTrue( Pairs_Blocks::lists_pairs( Change_Log::ACTION_SAVE ) );
@@ -1863,7 +2031,7 @@ final class PairsTest extends WP_UnitTestCase {
 
 		( new Ledger() )->set_target( 'page', 'services', 0, 'https://example.org/services/', 0 );
 
-		$this->assertSame( [], $this->lines( $this->pairs->collect_change( $change ) ), 'A URL target answers its exact old URL only, so the subpage’s old URL no longer redirects.' );
+		$this->assertSame( [ '/services/ -> https://example.org/services/' ], $this->lines( $this->pairs->collect_change( $change ) ), 'A URL target answers its exact old URL only, so the subpage’s old URL no longer redirects; the trashed page’s own old URL is listed as the server sends it.' );
 		$this->assertNull( $this->target_on_request( 'services/web' ), 'The server agrees.' );
 		$this->assertSame( 'https://example.org/services/', $this->target_on_request( 'services' )['url'] ?? null );
 	}
