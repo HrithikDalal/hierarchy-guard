@@ -60,6 +60,13 @@ function render( {
 				<input type="submit" id="doaction2" class="button action" value="Apply">
 			</div>
 		</form>`;
+	// In a browser, form.action is the form's field named action, the top selector: happy-dom doesn't do that.
+	const top = window.document.getElementById( 'bulk-action-selector-top' );
+	Object.defineProperty(
+		window.document.getElementById( 'posts-filter' ),
+		'action',
+		{ get: () => top }
+	);
 	// Set as the browser keeps them: happy-dom misreads a selected option among several selects.
 	window.document.getElementById( 'bulk-action-selector-top' ).value = action;
 	window.document.getElementById( 'bulk-action-selector-bottom' ).value =

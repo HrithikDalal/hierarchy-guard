@@ -98,7 +98,12 @@ export function bulkTrash( doc, form, submitter ) {
  * @return {string} URL.
  */
 export function bulkTrashUrl( form, policy ) {
-	const url = new window.URL( form.action );
+	// The attribute, as form.action is the field named action; without one the form goes to the page's own URL.
+	const doc = form.ownerDocument;
+	const url = new window.URL(
+		form.getAttribute( 'action' ) || doc.URL,
+		doc.baseURI
+	);
 	const fields = new window.URLSearchParams( new window.FormData( form ) );
 	fields.append( contract.PARAM_POLICY, policy );
 	url.search = fields.toString();
