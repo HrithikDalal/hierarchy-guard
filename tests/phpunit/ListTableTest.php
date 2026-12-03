@@ -13,6 +13,7 @@ use HierarchyGuard\Admin\List_Table;
 use HierarchyGuard\Admin\Tree_View;
 use HierarchyGuard\Post_Types;
 use HierarchyGuard\Settings;
+use WP_HTML_Decoder;
 use WP_Query;
 use WP_UnitTestCase;
 
@@ -281,7 +282,7 @@ final class ListTableTest extends WP_UnitTestCase {
 		$cell = $this->cell( $this->ids['leadership'] );
 
 		$this->assertStringContainsString( 'Parent Page: </span>Team (in the Trash)', $cell, 'Core refuses to edit a page in the Trash, so it is not linked.' );
-		$this->assertStringNotContainsString( 'post=' . $this->ids['team'] . '&amp;action=edit', $cell );
+		$this->assertStringNotContainsString( 'post=' . $this->ids['team'] . '&action=edit', WP_HTML_Decoder::decode_attribute( $cell ), 'However core escapes a link.' );
 	}
 
 	public function test_counts_above_the_cap_show_a_plus(): void {

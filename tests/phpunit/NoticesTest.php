@@ -16,6 +16,7 @@ use HierarchyGuard\Redirects\Providers;
 use HierarchyGuard\Post_Types;
 use HierarchyGuard\Settings;
 use HierarchyGuard\Trash\Change_Log;
+use WP_HTML_Decoder;
 use WP_UnitTestCase;
 
 /**
@@ -845,7 +846,9 @@ final class NoticesTest extends WP_UnitTestCase {
 		update_option( Settings::OPTION, [ 'serve_redirects' => true ] );
 		$this->set_permalink_structure( '' );
 
-		$this->assertStringContainsString( '<a href="' . admin_url( 'options-general.php?page=hierarchy-guard&amp;tab=redirects' ) . '">Set up redirects</a>', $this->rendered() );
+		$this->assertSame( 1, preg_match( '#<a href="([^"]*)">Set up redirects</a>#', $this->rendered(), $link ) );
+		// esc_url() writes the ampersand as &#038;, and wp_admin_notice()'s wp_kses_post() on 7.1 writes it again as &amp;: a browser reads either as &.
+		$this->assertSame( admin_url( 'options-general.php?page=hierarchy-guard&tab=redirects' ), WP_HTML_Decoder::decode_attribute( $link[1] ) );
 	}
 
 	public function test_an_editor_is_not_offered_the_settings(): void {

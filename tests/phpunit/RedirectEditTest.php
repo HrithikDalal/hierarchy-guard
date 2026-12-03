@@ -19,6 +19,7 @@ use HierarchyGuard\Redirects\Records;
 use HierarchyGuard\Root_List;
 use HierarchyGuard\Settings;
 use WPDieException;
+use WP_HTML_Decoder;
 use WP_UnitTestCase;
 
 /**
@@ -155,7 +156,7 @@ final class RedirectEditTest extends WP_UnitTestCase {
 	}
 
 	public function test_the_edit_link_opens_the_view_behind_its_nonce(): void {
-		$this->assertStringContainsString( 'options-general.php?page=hierarchy-guard&amp;tab=redirects&amp;action=edit&amp;redirect=' . $this->id . '&amp;_wpnonce=', Redirect_Edit::edit_url( $this->id ) );
+		$this->assertStringContainsString( 'options-general.php?page=hierarchy-guard&tab=redirects&action=edit&redirect=' . $this->id . '&_wpnonce=', WP_HTML_Decoder::decode_attribute( Redirect_Edit::edit_url( $this->id ) ) );
 		$this->follow( Redirect_Edit::edit_url( $this->id ) );
 
 		$this->assertNull( $this->edit->handle(), 'The view prints on this load.' );
@@ -698,7 +699,7 @@ final class RedirectEditTest extends WP_UnitTestCase {
 			$_REQUEST[ $key ] = $value;
 		}
 		$back = admin_url( 'options-general.php?page=hierarchy-guard&tab=redirects&s=old%20about&hierarchy_guard_type=page&paged=2' );
-		$this->assertStringContainsString( '&amp;s=old+about&amp;hierarchy_guard_type=page&amp;paged=2', Redirect_Edit::edit_url( $this->id ), 'The row’s Edit link.' );
+		$this->assertStringContainsString( '&s=old+about&hierarchy_guard_type=page&paged=2', WP_HTML_Decoder::decode_attribute( Redirect_Edit::edit_url( $this->id ) ), 'The row’s Edit link.' );
 		$this->follow( Redirect_Edit::edit_url( $this->id ) );
 
 		$html = $this->view();
