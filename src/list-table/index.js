@@ -75,6 +75,14 @@ domReady( () => {
 	);
 	bindViewRedirects();
 	bindNudge();
-	bindQuickEdit();
+	bindQuickEdit( window, ( source, redirects ) =>
+		open( ( close ) => (
+			<RedirectsModal
+				source={ source }
+				redirects={ redirects }
+				onClose={ close }
+			/>
+		) )
+	);
 	bindBulkEdit();
 } );

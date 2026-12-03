@@ -311,8 +311,9 @@ final class PluginTest extends WP_UnitTestCase {
 				// The count keys moved and trashed.
 				"Change_Log::COUNT_KEYS 'moved'"           => 1,
 				"Change_Log::COUNT_KEYS 'trashed'"         => 1,
-				// Core's own Trash bulk action and row action, which the scripts read.
+				// Core's own Trash bulk action and row action, and its Quick Edit's edit(), which the scripts read.
 				"Contract::CORE_BULK_TRASH 'trash'"        => 1,
+				"Contract::CORE_QUICK_EDIT 'edit'"         => 1,
 				"Contract::CORE_TRASH_ACTION 'trash'"      => 1,
 				// Yoast's import format named plain.
 				"Csv::row 'plain'"                         => 1,

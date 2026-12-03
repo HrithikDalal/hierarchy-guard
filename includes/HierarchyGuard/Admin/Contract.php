@@ -179,6 +179,18 @@ final class Contract {
 	public const CORE_SET_BULK     = 'setBulk';
 
 	/**
+	 * Core's names in inline-edit-post.js the Quick Edit warning reads: the
+	 * method that opens a row's form and the one that reads its post ID,
+	 * the form's id (a prefix before the post ID), and the Ajax request's
+	 * action and post ID that save it.
+	 */
+	public const CORE_QUICK_EDIT     = 'edit';
+	public const CORE_GET_ID         = 'getId';
+	public const CORE_QUICK_EDIT_ROW = 'edit-';
+	public const CORE_QUICK_SAVE     = 'inline-save';
+	public const CORE_POST_ID        = 'post_ID';
+
+	/**
 	 * Core's classic editor fields the confirmation compares with the saved
 	 * values the box prints: the Slug field's id, and the Parent field's,
 	 * whose "(no parent)" is empty.
