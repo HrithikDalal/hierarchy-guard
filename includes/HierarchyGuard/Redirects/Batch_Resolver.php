@@ -78,21 +78,22 @@ final class Batch_Resolver {
 	 * Rules::is_404(), and Rules::resolve() must lead to the page, on facts
 	 * read ahead. Where the model cannot tell for sure, the path is not
 	 * served. A path with more segments than the server's cap is not served,
-	 * though whether something is shown there is still told. Every request is
-	 * looked up before it is answered, so NOT_404 is exact: a path the rules
-	 * lead nowhere is looked up too. The server tries a type whose rewrite prefix starts the request before
-	 * this one, longest prefix first, so a path one of those resolves is that
-	 * post's. A path redirected to a post of this type is temporary when the
-	 * server would answer it with a 302: a restore from the trash could still
-	 * undo the move the redirect follows. A record's override is honoured as
-	 * the server honours it: a URL target answers its exact old path with
-	 * URL, and a chosen code is set in $chosen.
+	 * though whether something is shown there is still told. Every request
+	 * is looked up before it is answered, so NOT_404 is exact: a path the
+	 * rules lead nowhere is looked up too. The server tries a type whose
+	 * rewrite prefix starts the request before this one, longest prefix
+	 * first, so a path one of those resolves is that post's, or its URL
+	 * target's, sent as that type's record says. A redirected path is
+	 * temporary when the server would answer it with a 302: a restore from
+	 * the trash could still undo the move the redirect follows. A record's
+	 * override is honoured as the server honours it: a URL target answers
+	 * its exact old path with URL, and a chosen code is set in $chosen.
 	 *
 	 * @param string[]                                $paths     Normalized old paths: the count cap's, and one more per block.
 	 * @param string                                  $post_type Post type name.
 	 * @param array<string,array{live:int,held:bool,newest:bool,trashed:int[],target?:array{url:string,code:int}|null}> $facts     Ledger facts read so far, by path; more are added, for every path.
-	 * @param array<string,true>|null                 $temporary Set to the paths redirected by this type's records that are temporary.
-	 * @param array<string,array{url:string,code:int}>|null $chosen Set to the URL target and the chosen code of each path this type's records answer with an override.
+	 * @param array<string,true>|null                 $temporary Set to the redirected paths that are temporary.
+	 * @param array<string,array{url:string,code:int}>|null $chosen Set to the URL target and the chosen code of each path the deciding record answers with an override.
 	 * @return array<string,int> Post ID by path, a post of another type when the server tries that type first; 0 for none, NOT_404 when something is shown there, URL for a URL target.
 	 */
 	public static function served( array $paths, string $post_type, array &$facts, ?array &$temporary = null, ?array &$chosen = null ): array {
@@ -100,7 +101,7 @@ final class Batch_Resolver {
 		$held    = [];
 		$answers = [];
 		$ours    = self::within_room( self::run( $paths, $post_type, $facts, true, $held, $answers ), $post_type, $out );
-		$found   = self::tried_first( $ours, $post_type );
+		$found   = self::tried_first( $ours, $post_type, $held, $answers );
 
 		$chains = [];
 		$chosen = [];
@@ -108,9 +109,6 @@ final class Batch_Resolver {
 		foreach ( $found as $start => $target ) {
 			$start         = (string) $start;
 			$out[ $start ] = self::UNKNOWN === $target ? 0 : $target;
-			if ( $target !== $ours[ $start ] ) {
-				continue;
-			}
 			if ( isset( $answers[ $start ] ) ) {
 				$chosen[ $start ] = $answers[ $start ];
 			}
@@ -151,22 +149,35 @@ final class Batch_Resolver {
 	/**
 	 * What each path the type's records answer leads to once the types the
 	 * server tries before this one have had their turn: a post of another
-	 * type when one of those redirects there, 0 when one may, or else this
-	 * type's own answer.
+	 * type, or its URL target, when one of those redirects there, 0 when one
+	 * may, or else this type's own answer. Where another type decides, its
+	 * record's chosen code and URL target, and whether a page in the trash
+	 * holds a prefix it used, replace this type's.
 	 *
-	 * @param array<string,int> $found     This type's answers, by path.
-	 * @param string            $post_type Post type name.
+	 * @param array<string,int>                        $found     This type's answers, by path.
+	 * @param string                                   $post_type Post type name.
+	 * @param array<string,true>                       $held      Paths led through a prefix a page in the trash holds; updated.
+	 * @param array<string,array{url:string,code:int}> $answers   URL targets and chosen codes, by path; updated.
 	 * @return array<string,int> The answers, by path.
 	 */
-	private static function tried_first( array $found, string $post_type ): array {
+	private static function tried_first( array $found, string $post_type, array &$held, array &$answers ): array {
 		[ $before, $asks ] = self::tried_before( $found, $post_type );
 		$resolved          = [];
+		$how               = [];
 		foreach ( $asks as $type => $by_path ) {
 			$other             = [];
-			$resolved[ $type ] = self::run( array_map( 'strval', array_keys( $by_path ) ), (string) $type, $other, false );
+			$resolved[ $type ] = self::run( array_map( 'strval', array_keys( $by_path ) ), (string) $type, $other, false, $how[ $type ]['held'], $how[ $type ]['answers'] );
 		}
 		foreach ( $before as $start => [ $list, $own ] ) {
-			$found[ $start ] = self::first_of( $list, $resolved, $own ? $found[ $start ] : 0 );
+			$by              = null;
+			$found[ $start ] = self::first_of( $list, $resolved, $own ? $found[ $start ] : 0, $by );
+			if ( null !== $by ) {
+				// Another type's record decides how the server sends it.
+				[ $type, $path ] = $by;
+				unset( $held[ $start ], $answers[ $start ] );
+				$held    += isset( $how[ $type ]['held'][ $path ] ) ? [ $start => true ] : [];
+				$answers += isset( $how[ $type ]['answers'][ $path ] ) ? [ $start => $how[ $type ]['answers'][ $path ] ] : [];
+			}
 		}
 		return $found;
 	}
@@ -220,20 +231,23 @@ final class Batch_Resolver {
 
 	/**
 	 * What a path leads to when the server tries other candidates first: the
-	 * first of them that leads anywhere decides, as a post of that type, or
-	 * 0 when it may; when none does, the answer given.
+	 * first of them that leads anywhere decides, as a post of that type or
+	 * URL for its URL target, or 0 when it may; when none does, the answer
+	 * given.
 	 *
 	 * @param array<int,array{0:string,1:string}> $tried    The candidates tried first, in order.
 	 * @param array<string,array<string,int>>     $resolved What each leads to, by type and path.
 	 * @param int                                 $target   This type's answer, or 0 when it is not tried.
+	 * @param array{0:string,1:string}|null       $by       Set to the type and path of the candidate that decides, if one does.
 	 * @return int
 	 */
-	private static function first_of( array $tried, array $resolved, int $target ): int {
+	private static function first_of( array $tried, array $resolved, int $target, ?array &$by = null ): int {
 		foreach ( $tried as [ $type, $path ] ) {
 			$first = $resolved[ $type ][ $path ] ?? self::UNKNOWN;
 			if ( 0 !== $first ) {
 				// The server redirects there first, or may: not here.
-				return $first > 0 ? $first : 0;
+				$by = [ $type, $path ];
+				return $first > 0 || self::URL === $first ? $first : 0;
 			}
 		}
 		return $target;

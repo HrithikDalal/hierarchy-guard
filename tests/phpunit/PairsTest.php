@@ -2119,6 +2119,112 @@ final class PairsTest extends WP_UnitTestCase {
 		$this->assertSame( '/docs/handbook/', $this->served_on_request( 'docs/guide' ) );
 	}
 
+	/**
+	 * A change's lines, unresolved rows, and each pair's CSV status beside the one a request gets.
+	 *
+	 * @param array<string,mixed> $change A change.
+	 * @return array{lines:string[],unresolved:array<int,array{old:string,reason:string}>,statuses:array<string,array{0:int,1:int}>}
+	 */
+	private function listed_with_statuses( array $change ): array {
+		$collected = $this->pairs->collect_change( $change );
+		return [
+			'lines'      => $this->lines( $collected ),
+			'unresolved' => $this->pairs->page( $collected, 1, 100 )['unresolved'],
+			'statuses'   => $this->statuses( $collected ),
+		];
+	}
+
+	public function test_a_change_s_own_old_url_another_type_redirects_is_listed_as_that_type_s_record_sends_it(): void {
+		// No rule for the type yet: /docs/… is a 404, and the server tries the type whose prefix starts it first.
+		register_post_type(
+			'hg_docs',
+			[
+				'public'       => true,
+				'hierarchical' => true,
+				'rewrite'      => [ 'slug' => 'docs' ],
+			]
+		);
+		Post_Types::reset();
+		$records = new Records( new Ledger() );
+		$docs    = $this->page( 'docs' );
+
+		// A chosen 302 on the other type's record.
+		$doc = self::factory()->post->create(
+			[
+				'post_type' => 'hg_docs',
+				'post_name' => 'guide',
+			]
+		);
+		wp_update_post(
+			[
+				'ID'        => $doc,
+				'post_name' => 'handbook',
+			]
+		);
+		$this->assertTrue( $records->save( Records::id( $doc, 'hg_docs', 'guide' ), '', 302 ) );
+		$chosen = $this->rename( $this->page( 'guide', $docs ), 'guide2' );
+
+		// The other type's automatic 302: its page moved up by a trash a restore could undo.
+		$set = self::factory()->post->create(
+			[
+				'post_type' => 'hg_docs',
+				'post_name' => 'set',
+			]
+		);
+		self::factory()->post->create(
+			[
+				'post_type'   => 'hg_docs',
+				'post_name'   => 'part',
+				'post_parent' => $set,
+			]
+		);
+		Harness::new_request();
+		wp_trash_post( $set );
+		$automatic = $this->rename( $this->page( 'part', $this->page( 'set', $docs ) ), 'part2' );
+
+		// A URL target on the other type's record.
+		$manual = self::factory()->post->create(
+			[
+				'post_type' => 'hg_docs',
+				'post_name' => 'manual',
+			]
+		);
+		wp_update_post(
+			[
+				'ID'        => $manual,
+				'post_name' => 'manual2',
+			]
+		);
+		$this->assertTrue( $records->save( Records::id( $manual, 'hg_docs', 'manual' ), 'https://elsewhere.test/d/', null ) );
+		$url = $this->rename( $this->page( 'manual', $docs ), 'manual-page' );
+
+		$this->assertSame(
+			[
+				'chosen'    => [
+					'lines'      => [ '/docs/guide/ -> /docs/handbook/' ],
+					'unresolved' => [],
+					'statuses'   => [ '/docs/guide/ -> /docs/handbook/' => [ 302, 302 ] ],
+				],
+				'automatic' => [
+					'lines'      => [ '/docs/set/part/ -> /docs/part/' ],
+					'unresolved' => [],
+					'statuses'   => [ '/docs/set/part/ -> /docs/part/' => [ 302, 302 ] ],
+				],
+				'url'       => [
+					'lines'      => [ '/docs/manual/ -> https://elsewhere.test/d/' ],
+					'unresolved' => [],
+					'statuses'   => [ '/docs/manual/ -> https://elsewhere.test/d/' => [ 301, 301 ] ],
+				],
+			],
+			[
+				'chosen'    => $this->listed_with_statuses( $chosen ),
+				'automatic' => $this->listed_with_statuses( $automatic ),
+				'url'       => $this->listed_with_statuses( $url ),
+			],
+			'The other type\'s record decides where and how the server sends each old URL, and the list says the same.'
+		);
+	}
+
 	public function test_past_the_fallbacks_a_path_two_pages_share_leads_to_no_pair(): void {
 		$company = $this->ids['company'];
 		for ( $i = 1; $i <= Batch_Resolver::FALLBACKS; $i++ ) {
