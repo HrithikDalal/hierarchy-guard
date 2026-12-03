@@ -140,7 +140,7 @@ export default function bindTrashGuard( win, ask ) {
 			);
 		}
 	} );
-	const form = doc.getElementById( 'posts-filter' );
+	const form = doc.getElementById( contract.CORE_LIST_FORM );
 	if ( form ) {
 		form.addEventListener( 'submit', ( event ) => {
 			const dialog = bulkTrash( doc, form, event.submitter );

@@ -31,7 +31,9 @@ export default function bindTree(
 ) {
 	// A search in the Tree view: "Back to the tree" goes beside core's "Search results for".
 	const back = doc.querySelector( `.${ contract.CLASS_BACK }` );
-	const subtitle = doc.querySelector( '.wrap .subtitle' );
+	const subtitle = doc.querySelector(
+		`.${ contract.CORE_WRAP } .${ contract.CORE_SUBTITLE }`
+	);
 	if ( back && subtitle ) {
 		const separator = doc.createElement( 'span' );
 		separator.setAttribute( 'aria-hidden', 'true' );
