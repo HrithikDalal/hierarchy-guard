@@ -191,13 +191,21 @@ final class ContractTest extends WP_UnitTestCase {
 			// Each cell but the checkbox's names its column after the prefix; a hidden column's cell is marked so.
 			'CORE_COLUMN'        => '//tr/*[self::td or self::th][starts-with(@class, "' . Contract::CORE_COLUMN . '") or contains(@class, " ' . Contract::CORE_COLUMN . '")]',
 			'CORE_HIDDEN_COLUMN' => '//tr/td[' . $class( Contract::CORE_COLUMN . 'author' ) . '][' . $class( Contract::CORE_HIDDEN_COLUMN ) . ']',
-			// The excerpt core adds to an untitled page's title link.
+			// The excerpt WordPress 7.1 and later add to an untitled page's title link; older cores print none, so the Tree view has none to take out.
 			'CORE_EXCERPT'       => '//a[' . $class( Contract::CORE_ROW_TITLE ) . ']/span[' . $class( Contract::CORE_EXCERPT ) . ']',
 		];
 		foreach ( $cells as $name => $query ) {
 			$found[ $name ] = ( new DOMXPath( $untitled_row ) )->query( $query )->length;
 		}
 		$queries += $cells;
+		$excerpts = version_compare( get_bloginfo( 'version' ), '7.1', '>=' ) ? 1 : 0;
+
+		// What the Tree view reads as the untitled page's title, on every core: the link's text without the excerpt.
+		$link = ( new DOMXPath( $untitled_row ) )->query( '//a[' . $class( Contract::CORE_ROW_TITLE ) . ']' )->item( 0 );
+		foreach ( ( new DOMXPath( $untitled_row ) )->query( './span[' . $class( Contract::CORE_EXCERPT ) . ']', $link ) as $excerpt ) {
+			$link->removeChild( $excerpt );
+		}
+		$this->assertSame( '(no title)', trim( $link->textContent ) ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOMNode's own property.
 
 		// Names only core's Quick Edit script makes: found in its source, as each is written there.
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Core's own script file.
@@ -248,7 +256,7 @@ final class ContractTest extends WP_UnitTestCase {
 				'CORE_PARENT_ID'          => 1,
 				'CORE_COLUMN'             => 4,
 				'CORE_HIDDEN_COLUMN'      => 1,
-				'CORE_EXCERPT'            => 1,
+				'CORE_EXCERPT'            => $excerpts,
 				'CORE_BULK_REMOVE'        => 1,
 				'CORE_SET_BULK'           => 2,
 				'CORE_QUICK_EDIT'         => 1,
