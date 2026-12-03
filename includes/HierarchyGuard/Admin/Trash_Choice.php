@@ -98,12 +98,13 @@ final class Trash_Choice {
 	}
 
 	/**
-	 * The page the row's Trash link names, read as core's post.php reads it.
+	 * The page the row's Trash link names, read as core's post.php reads it:
+	 * an integer cast, so a negative ID names no page.
 	 *
 	 * @return int
 	 */
 	private static function row_target(): int {
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- trashes() verifies core's own nonce.
-		return isset( $_REQUEST['post'] ) ? absint( wp_unslash( $_REQUEST['post'] ) ) : 0;
+		return isset( $_REQUEST['post'] ) ? intval( wp_unslash( $_REQUEST['post'] ) ) : 0;
 	}
 }
