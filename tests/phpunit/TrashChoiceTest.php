@@ -40,6 +40,8 @@ final class TrashChoiceTest extends WP_UnitTestCase {
 
 	public function tear_down(): void {
 		$_REQUEST = [];
+		$_GET     = [];
+		$_POST    = [];
 		unset( $GLOBALS['pagenow'] );
 		set_current_screen( 'front' );
 		parent::tear_down();
@@ -60,6 +62,8 @@ final class TrashChoiceTest extends WP_UnitTestCase {
 			'_wpnonce'          => wp_create_nonce( '' !== $nonce ? $nonce : 'trash-post_' . $post_id ),
 			Trash_Choice::PARAM => $policy,
 		];
+		// The link is a GET: every field is in the query.
+		$_GET = $_REQUEST; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- A test building the request.
 	}
 
 	public function test_the_row_link_s_choice_applies_to_its_page(): void {
@@ -150,7 +154,8 @@ final class TrashChoiceTest extends WP_UnitTestCase {
 	/**
 	 * Requests the dialog never sends, each a change to a row link's request
 	 * for about with "keep": {about} and {nonce} stand for the page's ID and
-	 * core's nonce for it, and null leaves the field out.
+	 * core's nonce for it, and null leaves the field out. A field is changed
+	 * in the link's query, or, named "body:" first, sent in a POST body.
 	 *
 	 * @return array<string,array{array<string,mixed>,string|null}>
 	 */
@@ -166,6 +171,21 @@ final class TrashChoiceTest extends WP_UnitTestCase {
 			'the page as a list'          => [ [ 'post' => [ '{about}' ] ], null ],
 			'another page'                => [ [ 'post' => '1' ], null ],
 			'the page as a negative ID'   => [ [ 'post' => '-{about}' ], null ],
+			'the page only in a body'     => [
+				[
+					'post'      => null,
+					'body:post' => '{about}',
+				],
+				null,
+			],
+			'the page as a body post_ID'  => [
+				[
+					'post'         => null,
+					'body:post_ID' => '{about}',
+				],
+				'keep',
+			],
+			'a body post_ID that differs' => [ [ 'body:post_ID' => '1' ], null ],
 			'the nonce as a list'         => [ [ '_wpnonce' => [ '{nonce}' ] ], null ],
 			'the nonce left out'          => [ [ '_wpnonce' => null ], null ],
 			'the action as a list'        => [ [ 'action' => [ 'trash' ] ], null ],
@@ -186,9 +206,11 @@ final class TrashChoiceTest extends WP_UnitTestCase {
 			'{about}' => (string) $this->ids['about'],
 			'{nonce}' => wp_create_nonce( 'trash-post_' . $this->ids['about'] ),
 		];
-		foreach ( $changes as $field => $value ) {
+		foreach ( $changes as $name => $value ) {
+			$body  = str_starts_with( $name, 'body:' );
+			$field = $body ? substr( $name, 5 ) : $name;
 			if ( null === $value ) {
-				unset( $_REQUEST[ $field ] );
+				unset( $_REQUEST[ $field ], $_GET[ $field ] );
 				continue;
 			}
 			$wrapped = [ $value ];
@@ -199,6 +221,11 @@ final class TrashChoiceTest extends WP_UnitTestCase {
 				}
 			);
 			$_REQUEST[ $field ] = $wrapped[0];
+			if ( $body ) {
+				$_POST[ $field ] = $wrapped[0];
+			} else {
+				$_GET[ $field ] = $wrapped[0];
+			}
 		}
 
 		$this->assertSame( $expected, Trash_Choice::chosen( $this->ids['about'] ) );
