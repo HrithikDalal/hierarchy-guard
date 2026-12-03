@@ -1396,6 +1396,35 @@ final class PairsTest extends WP_UnitTestCase {
 		);
 	}
 
+	public function test_a_later_page_s_own_old_url_past_the_count_cap_still_reads_as_the_server_serves_it(): void {
+		$x = $this->page( 'x', $this->ids['company'] );
+		Harness::new_request();
+		$this->bulk_edit( [ $this->ids['about'], $x ], 0 );
+		$change = $this->log->latest( $this->admin );
+		// Afterwards a new page takes /company/x/.
+		$this->page( 'x', $this->ids['company'] );
+		add_filter( 'hierarchy_guard_count_cap', static fn(): int => 2 );
+
+		$this->assertSame(
+			[
+				'lines'      => [
+					'/company/about/ -> /about/',
+					'/company/about/history/ -> /about/history/',
+				],
+				'unresolved' => [
+					[
+						'old'    => '/company/x/',
+						'reason' => 'in_use',
+					],
+				],
+				'shown'      => 'page x',
+			],
+			$this->listed_and_shown( $change, 'company/x' ),
+			'The cap stops About\'s subpages, but X\'s own old URL is still checked: a page shows there now.'
+		);
+		$this->assertTrue( $this->pairs->collect_change( $change )['capped'] );
+	}
+
 	public function test_a_trash_whose_moved_subpages_pass_the_count_cap_is_capped_though_one_is_in_the_trash_since(): void {
 		$docs = $this->page( 'docs', $this->ids['company'] );
 		$kids = [];
