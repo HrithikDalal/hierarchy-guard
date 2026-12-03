@@ -41,7 +41,7 @@ export default function bindTree(
 	}
 
 	const data = doc.querySelector( `.${ contract.CLASS_TREE }` );
-	const body = doc.getElementById( 'the-list' );
+	const body = doc.getElementById( contract.CORE_LIST );
 	if ( ! data || ! body ) {
 		return null;
 	}

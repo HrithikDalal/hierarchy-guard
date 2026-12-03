@@ -73,21 +73,6 @@ export function linkWithChoice( href, policy ) {
 }
 
 /**
- * The field that sends the policy the dialog states with the bulk form.
- *
- * @param {Document} doc    The document.
- * @param {string}   policy The policy the dialog states.
- * @return {HTMLInputElement} Hidden field.
- */
-export function choiceField( doc, policy ) {
-	const input = doc.createElement( 'input' );
-	input.type = 'hidden';
-	input.name = contract.PARAM_POLICY;
-	input.value = policy;
-	return input;
-}
-
-/**
  * What the dialog reads from a row's Hierarchy cell: its direct subpages,
  * at most the cap, whether it has more, and the page's own trash policy,
  * which the server prints, filters included.

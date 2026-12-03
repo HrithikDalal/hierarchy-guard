@@ -5,7 +5,6 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import config from '../../common/config';
 import {
-	choiceField,
 	dialogSentence,
 	exampleOf,
 	linkWithChoice,
@@ -58,13 +57,6 @@ describe( 'the policy the dialog sends', () => {
 		expect(
 			linkWithChoice( href + '&hierarchy_guard_policy=keep', 'reparent' )
 		).toBe( href + '&hierarchy_guard_policy=reparent' );
-	} );
-
-	it( 'is the one it states, in the bulk form', () => {
-		const field = choiceField( document, 'trash_children' );
-		expect( field.outerHTML ).toBe(
-			'<input type="hidden" name="hierarchy_guard_policy" value="trash_children">'
-		);
 	} );
 } );
 
