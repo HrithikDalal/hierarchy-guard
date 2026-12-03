@@ -92,10 +92,10 @@ final class TrashOffTest extends WP_UnitTestCase {
 
 		$this->assertSame(
 			[
-				'company/about/team' => $ids['company'],
-				'company/about'      => $ids['company'],
+				'company/about/team' => 'company',
+				'company/about'      => 'company',
 			],
-			array_column( Pairs_Blocks::change_blocks( $change ), 'target', 'old' ),
+			array_column( Pairs_Blocks::change_blocks( $change ), 'base', 'old' ),
 			'Team\'s subpage moved up under About, and About\'s trash moved it on under Company, before the Trash was turned off.'
 		);
 		$this->assertSame( $ids['company'], Trash_Handler::moves_under( get_post( $ids['about'] ) ), 'Where the Trash moves About\'s subpages: its parent.' );
@@ -116,10 +116,10 @@ final class TrashOffTest extends WP_UnitTestCase {
 
 		$this->assertSame(
 			[
-				'company/about/team' => 0,
-				'company/about'      => 0,
+				'company/about/team' => '',
+				'company/about'      => '',
 			],
-			array_column( Pairs_Blocks::change_blocks( $change ), 'target', 'old' ),
+			array_column( Pairs_Blocks::change_blocks( $change ), 'base', 'old' ),
 			'Where the trash put them, not where a delete would put them now: About was trashed with the Trash on.'
 		);
 		$this->assertSame(

@@ -90,12 +90,11 @@ final class Pairs {
 	 * published page uses are still listed, as the resolver serves them.
 	 *
 	 * Each first-level page is listed at its old segment under the block's old
-	 * path, and the pages below it at their current slugs. When the newest
-	 * live holder of a block's own old path is another
-	 * page outside the trash, that old path is unresolved; its subpage paths
-	 * may have records of their own, which the resolver reads first, so they
-	 * go to the served check. Last, each pair is checked against what the
-	 * resolver serves.
+	 * path, and the pages below it at their current slugs. Last, each pair is
+	 * checked against what the resolver serves, whoever holds its old path
+	 * now: a block's own old path another page took over leads to that page
+	 * and is unresolved, unless its record sends it to a URL, and its subpage
+	 * paths may have records of their own, which the resolver reads first.
 	 *
 	 * @param array<int,array<string,mixed>> $blocks    Blocks.
 	 * @param string                         $post_type Post type name.
@@ -111,13 +110,13 @@ final class Pairs {
 
 		// The ledger as the resolver reads it, for every prefix of every path
 		// listed, in one query.
-		$olds  = array_merge( array_column( $listing['pairs'], 'old' ), array_map( static fn( array $block ): string => (string) $block['old'], $open ) );
-		$facts = Batch_Resolver::ledger_facts( Batch_Resolver::prefixes( $olds ), $post_type );
-		$gone  = self::dropped( $open, $listing, Batch_Resolver::holders( $olds, $facts ) );
+		$heads   = array_map( static fn( array $block ): string => (string) $block['old'], $open );
+		$facts   = Batch_Resolver::ledger_facts( Batch_Resolver::prefixes( array_merge( array_column( $listing['pairs'], 'old' ), $heads ) ), $post_type );
+		$trashed = self::held_under_trash( $heads, Batch_Resolver::holders( $heads, $facts ) );
 
 		return [
 			'post_type'  => $post_type,
-			'pairs'      => self::served_only( $open, $listing, $gone, $post_type, $facts, $unresolved ),
+			'pairs'      => self::served_only( $listing, $trashed, $post_type, $facts, $unresolved ),
 			'unresolved' => $unresolved,
 			'capped'     => $listing['capped'] || $tree['capped'] || in_array( true, array_column( $blocks, 'capped' ), true ),
 		];
@@ -252,150 +251,73 @@ final class Pairs {
 	}
 
 	/**
-	 * The blocks whose own old path the ledger gives to another post, and the
-	 * pairs dropped for it.
+	 * The blocks whose own old path's newest live holder sits under the
+	 * trash. The resolver passes over such a holder to a shorter prefix, so
+	 * the served check decides, and an old path that then leads nowhere is
+	 * in the trash.
 	 *
-	 * The resolver rewrites an old path through the newest live post that
-	 * holds its longest known prefix. When that post for a block's own old
-	 * path is another page outside the trash, the block's head leads there:
-	 * it is void. When that post sits under the trash the resolver passes
-	 * over it to a shorter prefix, so the served check decides, and an old
-	 * path that leads nowhere is in the trash.
-	 *
-	 * @param array<int,array<string,mixed>>           $open    Blocks by index.
-	 * @param array<string,mixed>                      $listing From listing().
+	 * @param array<int,string>                        $heads   Each block's own old path, by block index.
 	 * @param array<string,array{id:int,trashed:bool}> $holders From Batch_Resolver::holders().
-	 * @return array{void:array<int,true>,trashed:array<int,true>,dropped:array<int,true>} Blocks by index, then pairs by index.
+	 * @return array<int,true> By block index.
 	 */
-	private static function dropped( array $open, array $listing, array $holders ): array {
-		[ $void, $trashed ] = self::void_blocks( $open, $holders );
-		return [
-			'void'    => $void,
-			'trashed' => $trashed,
-			'dropped' => self::dropped_pairs( $listing, $void ),
-		];
-	}
-
-	/**
-	 * The blocks whose own old path the ledger gives to another page outside
-	 * the trash, and those whose holder sits under the trash.
-	 *
-	 * @param array<int,array<string,mixed>>           $open    Blocks by index.
-	 * @param array<string,array{id:int,trashed:bool}> $holders From Batch_Resolver::holders().
-	 * @return array{0:array<int,true>,1:array<int,true>} Void blocks, then blocks under the trash, by index.
-	 */
-	private static function void_blocks( array $open, array $holders ): array {
-		$void    = [];
+	private static function held_under_trash( array $heads, array $holders ): array {
 		$trashed = [];
-		foreach ( $open as $index => $block ) {
-			$holder = $holders[ (string) $block['old'] ] ?? null;
-			if ( null === $holder ) {
-				continue;
-			}
-			if ( $holder['trashed'] ) {
+		foreach ( $heads as $index => $old ) {
+			if ( $holders[ $old ]['trashed'] ?? false ) {
 				$trashed[ $index ] = true;
-			} elseif ( (int) ( $block['target'] ?? 0 ) !== $holder['id'] ) {
-				$void[ $index ] = true;
 			}
 		}
-		return [ $void, $trashed ];
-	}
-
-	/**
-	 * The pairs to drop before the served check: the own old path of each
-	 * void block, which leads to the page that holds it now and is listed as
-	 * unresolved. Every other pair is the served check's to decide, whoever
-	 * holds its old path: its own path may have a record the server reads
-	 * first, or the record there may send it to a URL.
-	 *
-	 * @param array<string,mixed> $listing From listing().
-	 * @param array<int,true>     $voided  Void blocks, by index.
-	 * @return array<int,true> Pairs by index.
-	 */
-	private static function dropped_pairs( array $listing, array $voided ): array {
-		$dropped = [];
-		foreach ( array_keys( $listing['heads'] ) as $i ) {
-			if ( isset( $voided[ $listing['block_of'][ $i ] ] ) ) {
-				$dropped[ $i ] = true;
-			}
-		}
-		return $dropped;
+		return $trashed;
 	}
 
 	/**
 	 * The pairs left that the server serves, and a row for each block's own
 	 * old path that has no new URL here.
 	 *
-	 * Each pair is checked by Batch_Resolver::served(): a 404 at the old path
-	 * by the 404 model, rewritten round by round to that page, with no type
-	 * the server tries first taking it. A published page at the old path, as
-	 * under a hidden page there now, is reached before any redirect.
-	 * What the resolver does not serve is not listed; a block's own old path it
-	 * serves elsewhere, or that something else is shown at, is in use, and one
+	 * Each pair is checked by Batch_Resolver::served(), the one owner of
+	 * whether the server sends it, whoever holds its old path now: a 404 at
+	 * the old path by the 404 model, rewritten round by round to that page,
+	 * with no type the server tries first taking it. A published page at the
+	 * old path, as under a hidden page there now, is reached before any
+	 * redirect. What the resolver does not serve is not listed; a block's own
+	 * old path it serves elsewhere, or that something else is shown at, is in
+	 * use, and one
 	 * it serves nowhere leads nowhere, or is in the trash when the newest live
 	 * page that held it sits under the trash. A pair the server answers with a
 	 * 302, as a restore from the trash could still undo it, is temporary. A
-	 * pair whose record has a URL target is listed with that URL, and a code
-	 * chosen on its record decides whether it is temporary.
+	 * pair the server sends to a URL target, whichever record holds it, is
+	 * listed with that URL, and a code chosen on that record decides whether
+	 * it is temporary.
 	 *
-	 * @param array<int,array<string,mixed>>             $open       Blocks by index.
 	 * @param array<string,mixed>                        $listing    From listing().
-	 * @param array<string,array<int,true>>              $gone       From dropped().
+	 * @param array<int,true>                            $trashed    From held_under_trash().
 	 * @param string                                     $post_type  Post type name.
 	 * @param array<string,array{live:int,held:bool,newest:bool,trashed:int[]}> $facts      Ledger facts read so far, by path.
 	 * @param array<int,array{old:string,reason:string}> $unresolved Unresolved rows; one is added per old path with no new URL.
 	 * @return array<int,array{old:string,id:int,temporary:bool,url:string}>
 	 */
-	private static function served_only( array $open, array $listing, array $gone, string $post_type, array $facts, array &$unresolved ): array {
-		$left      = array_diff_key( $listing['pairs'], $gone['dropped'] );
-		$heads     = self::void_heads( $open, $listing, $gone );
+	private static function served_only( array $listing, array $trashed, string $post_type, array $facts, array &$unresolved ): array {
 		$temporary = [];
 		$chosen    = [];
-		$served    = Batch_Resolver::served( array_values( array_unique( array_merge( array_column( $left, 'old' ), array_values( $heads ) ) ) ), $post_type, $facts, $temporary, $chosen );
-
-		foreach ( $heads as $old ) {
-			$unresolved[] = [
-				'old'    => $old,
-				'reason' => self::reason( $served[ $old ] ?? 0, false ),
-			];
-		}
-		$kept = array_diff_key( $listing['pairs'], $gone['dropped'] + self::unserved( $left, $served, $listing, $gone, $unresolved ) );
+		$served    = Batch_Resolver::served( array_values( array_unique( array_column( $listing['pairs'], 'old' ) ) ), $post_type, $facts, $temporary, $chosen );
+		$kept      = array_diff_key( $listing['pairs'], self::unserved( $served, $listing, $trashed, $unresolved ) );
 		_prime_post_caches( array_column( $kept, 'id' ), false, false );
 		return array_values( array_map( static fn( array $pair ): array => $pair + self::served_as( $pair, $post_type, $chosen[ $pair['old'] ] ?? [], isset( $temporary[ $pair['old'] ] ) ), $kept ) );
 	}
 
 	/**
-	 * The own old paths of the void blocks that were listed, by block index.
+	 * The pairs the server does not send to their page or a URL target. A
+	 * block's own old path among them is added as unresolved.
 	 *
-	 * @param array<int,array<string,mixed>> $open    Blocks by index.
-	 * @param array<string,mixed>            $listing From listing().
-	 * @param array<string,array<int,true>>  $gone    From dropped().
-	 * @return array<int,string>
-	 */
-	private static function void_heads( array $open, array $listing, array $gone ): array {
-		$heads = [];
-		foreach ( array_keys( $gone['void'] ) as $index ) {
-			if ( ! isset( $listing['headless'][ $index ] ) ) {
-				$heads[ $index ] = (string) $open[ $index ]['old'];
-			}
-		}
-		return $heads;
-	}
-
-	/**
-	 * The pairs left that the server does not send to their page or a URL
-	 * target. A block's own old path among them is added as unresolved.
-	 *
-	 * @param array<int,array{old:string,id:int}>        $left       Pairs left, by index.
 	 * @param array<string,int>                          $served     From Batch_Resolver::served().
 	 * @param array<string,mixed>                        $listing    From listing().
-	 * @param array<string,array<int,true>>              $gone       From dropped().
+	 * @param array<int,true>                            $trashed    From held_under_trash().
 	 * @param array<int,array{old:string,reason:string}> $unresolved Unresolved rows; one is added per block's own old path.
 	 * @return array<int,true> Pairs by index.
 	 */
-	private static function unserved( array $left, array $served, array $listing, array $gone, array &$unresolved ): array {
+	private static function unserved( array $served, array $listing, array $trashed, array &$unresolved ): array {
 		$dropped = [];
-		foreach ( $left as $i => $pair ) {
+		foreach ( $listing['pairs'] as $i => $pair ) {
 			$target = $served[ $pair['old'] ] ?? 0;
 			if ( $target === $pair['id'] || Batch_Resolver::URL === $target ) {
 				continue;
@@ -404,7 +326,7 @@ final class Pairs {
 			if ( isset( $listing['heads'][ $i ] ) ) {
 				$unresolved[] = [
 					'old'    => $pair['old'],
-					'reason' => self::reason( $target, isset( $gone['trashed'][ $listing['block_of'][ $i ] ?? -1 ] ) ),
+					'reason' => self::reason( $target, isset( $trashed[ $listing['block_of'][ $i ] ] ) ),
 				];
 			}
 		}
