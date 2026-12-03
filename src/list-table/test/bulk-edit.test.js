@@ -12,14 +12,15 @@ const { default: bindBulkEdit, updateBulkWarning } =
 
 /**
  * Core's list rows, each with its Hierarchy cell, which holds the row's
- * current parent, and its Bulk Edit form.
+ * current parent, and its Bulk Edit form, open as core's setBulk() leaves
+ * it.
  *
  * @param {Array<{id: number, children: number, status: string, checked: boolean, parent: number}>} rows Rows.
  */
 function render( rows ) {
 	window.document.body.innerHTML = `
 		<table><thead><tr><td class="check-column"><input id="cb-select-all-1" type="checkbox"></td></tr></thead><tbody id="the-list">
-			<tr id="bulk-edit"><td>
+			<tr id="bulk-edit" class="inline-editor"><td>
 				<ul id="bulk-titles">${ rows
 					.filter( ( row ) => row.checked )
 					.map(
@@ -52,6 +53,14 @@ function choose( value ) {
 const box = () => window.document.getElementById( 'hierarchy-guard-bulk-edit' );
 
 /**
+ * Closes Bulk Edit, as core's revert() or a reload leaves it.
+ */
+const closeBulkEdit = () =>
+	window.document
+		.getElementById( 'bulk-edit' )
+		.classList.remove( 'inline-editor' );
+
+/**
  * The listeners a test's bindBulkEdit() added, removed after it, as the
  * screen binds once.
  *
@@ -66,7 +75,14 @@ let bound = [];
  * @return {{setBulk: () => void}} Core's object, as bindBulkEdit() left it.
  */
 function bind() {
-	const inline = { setBulk: vi.fn() };
+	// Core's setBulk() marks the form it opens.
+	const inline = {
+		setBulk: vi.fn( () =>
+			window.document
+				.getElementById( 'bulk-edit' )
+				.classList.add( 'inline-editor' )
+		),
+	};
 	const win = {
 		document: window.document,
 		inlineEditPost: inline,
@@ -276,6 +292,7 @@ describe( 'the Bulk Edit warning', () => {
 		const field = window.document.querySelector(
 			'select[name="post_parent"]'
 		);
+		closeBulkEdit();
 		const inline = bind();
 		// A reload in a browser that restores fields: Company is still chosen, the pages still ticked.
 		field.value = '7';
@@ -292,6 +309,7 @@ describe( 'the Bulk Edit warning', () => {
 	} );
 
 	it( 'reads the form once the page loads, saying nothing while Bulk Edit is closed', () => {
+		closeBulkEdit();
 		window.document.querySelector( 'select[name="post_parent"]' ).value =
 			'7';
 
@@ -305,6 +323,7 @@ describe( 'the Bulk Edit warning', () => {
 	} );
 
 	it( 'reads the form again when the page is shown again, from the back/forward cache or not', () => {
+		closeBulkEdit();
 		bind();
 		const field = window.document.querySelector(
 			'select[name="post_parent"]'
@@ -317,6 +336,21 @@ describe( 'the Bulk Edit warning', () => {
 		field.value = '-1';
 		pageshow( false );
 		expect( box().hidden ).toBe( true );
+		expect( speak ).not.toHaveBeenCalled();
+	} );
+
+	it( 'says nothing while Bulk Edit is closed, whatever is ticked', () => {
+		closeBulkEdit();
+		bind();
+		// Company kept from a reload, or chosen before Bulk Edit was cancelled.
+		window.document.querySelector( 'select[name="post_parent"]' ).value =
+			'7';
+		const row = window.document.querySelector( 'input[value="4"]' );
+		row.checked = true;
+
+		row.dispatchEvent( new window.Event( 'change', { bubbles: true } ) );
+
+		expect( box().textContent ).toContain( 'under 3 of them' );
 		expect( speak ).not.toHaveBeenCalled();
 	} );
 } );

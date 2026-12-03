@@ -215,6 +215,8 @@ final class ContractTest extends WP_UnitTestCase {
 			'CORE_BULK_REMOVE'    => '/class="[^"]*\b' . preg_quote( Contract::CORE_BULK_REMOVE, '/' ) . '\b[^"]*"/',
 			// The method that opens Bulk Edit, and the call to it on Apply.
 			'CORE_SET_BULK'       => '/\b' . preg_quote( Contract::CORE_SET_BULK, '/' ) . '\s*(?::\s*function\b|\(\))/',
+			// The class the script gives the Bulk Edit and Quick Edit forms it opens.
+			'CORE_OPEN_EDITOR'    => "/\\.addClass\\(\\s*'" . preg_quote( Contract::CORE_OPEN_EDITOR, '/' ) . "'\\s*\\)/",
 			// The methods that open a row's Quick Edit and read its post ID.
 			'CORE_QUICK_EDIT'     => '/\b' . preg_quote( Contract::CORE_QUICK_EDIT, '/' ) . '\s*:\s*function\b/',
 			'CORE_GET_ID'         => '/\b' . preg_quote( Contract::CORE_GET_ID, '/' ) . '\s*:\s*function\b/',
@@ -259,6 +261,7 @@ final class ContractTest extends WP_UnitTestCase {
 				'CORE_EXCERPT'            => $excerpts,
 				'CORE_BULK_REMOVE'        => 1,
 				'CORE_SET_BULK'           => 2,
+				'CORE_OPEN_EDITOR'        => 2,
 				'CORE_QUICK_EDIT'         => 1,
 				'CORE_GET_ID'             => 1,
 				'CORE_QUICK_EDIT_ROW'     => 1,

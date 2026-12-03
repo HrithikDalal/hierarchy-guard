@@ -43,10 +43,12 @@ function parentsSelected( doc, chosen ) {
 }
 
 /**
- * The Bulk Edit form's Parent field and save bar, or null without them.
+ * The Bulk Edit form's Parent field and save bar, and whether the form is
+ * open: core's setBulk() marks the form it opens, and its revert() unmarks
+ * it. Null without the fields.
  *
  * @param {Document} doc The list screen.
- * @return {{parent: HTMLSelectElement, bar: Element}|null} Fields.
+ * @return {{parent: HTMLSelectElement, bar: Element, open: boolean}|null} Fields.
  */
 function bulkForm( doc ) {
 	const form = doc.getElementById( contract.CORE_BULK_EDIT );
@@ -54,7 +56,13 @@ function bulkForm( doc ) {
 		form &&
 		form.querySelector( `select[name="${ contract.CORE_PARENT_FIELD }"]` );
 	const bar = form && form.querySelector( `.${ contract.CORE_SAVE_BAR }` );
-	return parent && bar ? { parent, bar } : null;
+	return parent && bar
+		? {
+				parent,
+				bar,
+				open: form.classList.contains( contract.CORE_OPEN_EDITOR ),
+			}
+		: null;
 }
 
 /**
@@ -94,16 +102,17 @@ function hideWarning( doc, parent ) {
 }
 
 /**
- * Whether a sync says the warning it shows: on a change, when its sentence
- * is new; when Bulk Edit opens, always; when the page loads or is shown
- * again, with the form closed, never.
+ * Whether a sync says the warning it shows. Only an open form's warning is
+ * said: on a change, when its sentence is new; when Bulk Edit opens,
+ * always; when the page loads or is shown again, never.
  *
  * @param {string}  say     When: changed, opened or never.
  * @param {boolean} changed Whether the sentence is new on the screen.
+ * @param {boolean} open    Whether Bulk Edit is open.
  * @return {boolean} Whether to speak.
  */
-export function speaks( say, changed ) {
-	return 'opened' === say || ( 'changed' === say && changed );
+export function speaks( say, changed, open ) {
+	return open && ( 'opened' === say || ( 'changed' === say && changed ) );
 }
 
 /**
@@ -120,7 +129,7 @@ export function updateBulkWarning( doc = window.document, say = 'changed' ) {
 	if ( ! fields ) {
 		return;
 	}
-	const { parent, bar } = fields;
+	const { parent, bar, open } = fields;
 	// "— No Change —" moves no page.
 	const pages =
 		'-1' !== parent.value ? parentsSelected( doc, parent.value ) : 0;
@@ -134,7 +143,7 @@ export function updateBulkWarning( doc = window.document, say = 'changed' ) {
 	box.firstChild.textContent = text;
 	box.hidden = false;
 	parent.setAttribute( 'aria-describedby', BOX );
-	if ( speaks( say, changed ) ) {
+	if ( speaks( say, changed, open ) ) {
 		speak( text, 'polite' );
 	}
 }
