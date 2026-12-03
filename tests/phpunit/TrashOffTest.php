@@ -15,6 +15,7 @@ use HierarchyGuard\Admin\Settings_Page;
 use HierarchyGuard\Ledger;
 use HierarchyGuard\Overview;
 use HierarchyGuard\Post_Types;
+use HierarchyGuard\Redirects\Pairs_Blocks;
 use HierarchyGuard\Redirects\Providers;
 use HierarchyGuard\Redirects\Records;
 use HierarchyGuard\Settings;
@@ -80,6 +81,23 @@ final class TrashOffTest extends WP_UnitTestCase {
 
 		wp_delete_post( $ids['about'], true );
 		$this->assertSame( $ids['company'], (int) get_post_field( 'post_parent', $ids['team'] ), 'Core agrees: under the parent in the Trash.' );
+	}
+
+	public function test_with_the_trash_turned_off_since_a_trash_s_list_finds_the_subpages_where_that_trash_moved_them(): void {
+		$this->assertSame( 0, EMPTY_TRASH_DAYS, 'Precondition: this process runs with the Trash turned off.' );
+		$ids    = $this->make_tree();
+		$change = $this->team_then_about_trashed( $ids );
+
+		$this->assertSame(
+			[
+				'company/about/team' => $ids['company'],
+				'company/about'      => $ids['company'],
+			],
+			array_column( Pairs_Blocks::change_blocks( $change ), 'target', 'old' ),
+			'Team\'s subpage moved up under About, and About\'s trash moved it on under Company, before the Trash was turned off.'
+		);
+		$this->assertSame( $ids['company'], Trash_Handler::moves_under( get_post( $ids['about'] ) ), 'Where the Trash moves About\'s subpages: its parent.' );
+		$this->assertSame( $ids['company'], (int) get_post_field( 'post_parent', $ids['leadership'] ) );
 	}
 
 	public function test_with_the_trash_off_the_note_says_what_deleting_the_page_permanently_does(): void {

@@ -99,6 +99,44 @@ trait Trash_Fixtures {
 	}
 
 	/**
+	 * A bulk trash of team, then about, as the Trash left them: team moved
+	 * Leadership up under About, then about moved Leadership and History up
+	 * under Company. Written without hooks, so a process with the Trash
+	 * turned off can hold it, as after the Trash was turned off.
+	 *
+	 * @param array<string,int> $ids From make_tree().
+	 * @return array<string,mixed> The change, as Change_Log records it.
+	 */
+	protected function team_then_about_trashed( array $ids ): array {
+		global $wpdb;
+		$now = time();
+		Markers::add( $ids['leadership'], Markers::moved_key( $ids['team'] ), Markers::encode_moved( $ids['about'], 'leadership', 'leadership', $now ) );
+		foreach ( [ 'leadership', 'history' ] as $slug ) {
+			Markers::add( $ids[ $slug ], Markers::moved_key( $ids['about'] ), Markers::encode_moved( $ids['company'], $slug, $slug, $now ) );
+			$wpdb->update( $wpdb->posts, [ 'post_parent' => $ids['company'] ], [ 'ID' => $ids[ $slug ] ] );
+			clean_post_cache( $ids[ $slug ] );
+		}
+		$this->trash_raw( $ids['team'] );
+		$this->trash_raw( $ids['about'] );
+		$root = static fn( int $root, string $path, int $to, int $moved ): array => [
+			'root'   => $root,
+			'policy' => 'reparent',
+			'path'   => $path,
+			'to'     => $to,
+			'counts' => [ 'moved' => $moved ],
+		];
+		return [
+			'id'        => 'team-then-about',
+			'action'    => Change_Log::ACTION_TRASH,
+			'post_type' => 'page',
+			'roots'     => [
+				$ids['team']  => $root( $ids['team'], 'company/about/team', $ids['about'], 1 ),
+				$ids['about'] => $root( $ids['about'], 'company/about', $ids['company'], 2 ),
+			],
+		];
+	}
+
+	/**
 	 * Makes every moved marker of a root look older, so a restore treats the
 	 * move as one visitors may have bookmarked.
 	 *
