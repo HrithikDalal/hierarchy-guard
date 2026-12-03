@@ -99,12 +99,20 @@ final class Trash_Choice {
 
 	/**
 	 * The page the row's Trash link names, read as core's post.php reads it:
-	 * an integer cast, so a negative ID names no page.
+	 * post from the query, else post_ID from the body, each cast to an
+	 * integer, so a negative ID names no page; none when both are sent and
+	 * differ, where core stops.
 	 *
 	 * @return int
 	 */
 	private static function row_target(): int {
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- trashes() verifies core's own nonce.
-		return isset( $_REQUEST['post'] ) ? intval( wp_unslash( $_REQUEST['post'] ) ) : 0;
+		// phpcs:disable WordPress.Security.NonceVerification.Recommended,WordPress.Security.NonceVerification.Missing -- trashes() verifies core's own nonce.
+		$query = isset( $_GET['post'] ) ? intval( wp_unslash( $_GET['post'] ) ) : null;
+		$body  = isset( $_POST['post_ID'] ) ? intval( wp_unslash( $_POST['post_ID'] ) ) : null;
+		// phpcs:enable WordPress.Security.NonceVerification.Recommended,WordPress.Security.NonceVerification.Missing
+		if ( null !== $query && null !== $body && $query !== $body ) {
+			return 0;
+		}
+		return $query ?? $body ?? 0;
 	}
 }
