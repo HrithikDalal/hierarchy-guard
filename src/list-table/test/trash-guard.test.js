@@ -255,6 +255,16 @@ describe( 'the guard on the screen', () => {
 		expect( ask ).toHaveBeenCalledTimes( 1 );
 	} );
 
+	it( 'asks nothing for a click another handler already took', () => {
+		window.document
+			.querySelector( '#post-5 .trash a' )
+			.addEventListener( 'click', ( event ) => event.preventDefault() );
+
+		clickTrash( 5 );
+
+		expect( ask ).not.toHaveBeenCalled();
+	} );
+
 	it( 'asks nothing for the secondary button, which opens a menu', () => {
 		expect( clickTrash( 5, 2 ) ).toBe( false );
 		expect( ask ).not.toHaveBeenCalled();
