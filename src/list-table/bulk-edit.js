@@ -43,30 +43,30 @@ function parentsSelected( doc, chosen ) {
 }
 
 /**
- * Shows, updates or hides the warning above the Bulk Edit form's Update
- * button, as the Parent field and the selection stand.
+ * The Bulk Edit form's Parent field and save bar, or null without them.
  *
  * @param {Document} doc The list screen.
+ * @return {{parent: HTMLSelectElement, bar: Element}|null} Fields.
  */
-export function updateBulkWarning( doc = window.document ) {
+function bulkForm( doc ) {
 	const form = doc.getElementById( contract.CORE_BULK_EDIT );
 	const parent =
 		form &&
 		form.querySelector( `select[name="${ contract.CORE_PARENT_FIELD }"]` );
 	const bar = form && form.querySelector( `.${ contract.CORE_SAVE_BAR }` );
-	if ( ! parent || ! bar ) {
-		return;
-	}
-	const pages =
-		'-1' !== parent.value ? parentsSelected( doc, parent.value ) : 0;
+	return parent && bar ? { parent, bar } : null;
+}
+
+/**
+ * The warning's box above the save bar's buttons, made hidden the first
+ * time it is needed.
+ *
+ * @param {Document} doc The list screen.
+ * @param {Element}  bar The save bar.
+ * @return {HTMLElement} Box.
+ */
+function warningBox( doc, bar ) {
 	let box = doc.getElementById( BOX );
-	if ( ! pages ) {
-		if ( box ) {
-			box.hidden = true;
-			parent.removeAttribute( 'aria-describedby' );
-		}
-		return;
-	}
 	if ( ! box ) {
 		box = doc.createElement( 'div' );
 		box.id = BOX;
@@ -75,37 +75,104 @@ export function updateBulkWarning( doc = window.document ) {
 		box.appendChild( doc.createElement( 'p' ) );
 		bar.insertBefore( box, bar.firstChild );
 	}
+	return box;
+}
+
+/**
+ * Hides the warning, if it was ever shown, and unlinks the Parent field
+ * from it.
+ *
+ * @param {Document}          doc    The list screen.
+ * @param {HTMLSelectElement} parent The Parent field.
+ */
+function hideWarning( doc, parent ) {
+	const box = doc.getElementById( BOX );
+	if ( box ) {
+		box.hidden = true;
+		parent.removeAttribute( 'aria-describedby' );
+	}
+}
+
+/**
+ * Whether a sync says the warning it shows: on a change, when its sentence
+ * is new; when Bulk Edit opens, always; when the page loads or is shown
+ * again, with the form closed, never.
+ *
+ * @param {string}  say     When: changed, opened or never.
+ * @param {boolean} changed Whether the sentence is new on the screen.
+ * @return {boolean} Whether to speak.
+ */
+export function speaks( say, changed ) {
+	return 'opened' === say || ( 'changed' === say && changed );
+}
+
+/**
+ * Shows, updates or hides the warning above the Bulk Edit form's Update
+ * button, as the Parent field and the selection stand: the form's one
+ * sync, run on a change, when Bulk Edit opens, and when the page loads or
+ * is shown again.
+ *
+ * @param {Document} doc The list screen.
+ * @param {string}   say When the warning is said: changed, opened or never (speaks()).
+ */
+export function updateBulkWarning( doc = window.document, say = 'changed' ) {
+	const fields = bulkForm( doc );
+	if ( ! fields ) {
+		return;
+	}
+	const { parent, bar } = fields;
+	// "— No Change —" moves no page.
+	const pages =
+		'-1' !== parent.value ? parentsSelected( doc, parent.value ) : 0;
+	if ( ! pages ) {
+		hideWarning( doc, parent );
+		return;
+	}
+	const box = warningBox( doc, bar );
 	const text = bulkEditWarning( pages, config.served );
 	const changed = box.hidden || box.firstChild.textContent !== text;
 	box.firstChild.textContent = text;
 	box.hidden = false;
 	parent.setAttribute( 'aria-describedby', BOX );
-	if ( changed ) {
+	if ( speaks( say, changed ) ) {
 		speak( text, 'polite' );
 	}
 }
 
 /**
- * Watches the Bulk Edit form's Parent field, and the selection it edits.
+ * Keeps the warning in step with the Bulk Edit form: its Parent field and
+ * the selection it edits change, core's × button takes a page out (core's
+ * own handler on the button has already run when the click reaches the
+ * document), core's setBulk() opens the form, which keeps its Parent and
+ * the ticks the browser restored, and the page loads or is shown again.
  *
- * @param {Document} doc The list screen.
+ * @param {Window} win The window.
  */
-export default function bindBulkEdit( doc = window.document ) {
+export default function bindBulkEdit( win = window ) {
+	const doc = win.document;
 	doc.addEventListener( 'change', ( event ) => {
 		if (
 			event.target.matches(
-				`#${ contract.CORE_BULK_EDIT } select[name="${ contract.CORE_PARENT_FIELD }"], #${ contract.CORE_LIST } input[name="${ contract.CORE_ROW_BOX }"], .check-column input[id^="cb-select-all-"]`
+				`#${ contract.CORE_BULK_EDIT } select[name="${ contract.CORE_PARENT_FIELD }"], #${ contract.CORE_LIST } input[name="${ contract.CORE_ROW_BOX }"], .${ contract.CORE_CHECK_COLUMN } input[id^="${ contract.CORE_SELECT_ALL }"]`
 			)
 		) {
 			updateBulkWarning( doc );
 		}
 	} );
 	doc.addEventListener( 'click', ( event ) => {
-		// Core's own handler on the button takes the page out of the
-		// selection and removes its line first, so the button is detached
-		// by now and only its own class still matches.
-		if ( event.target.closest( '.ntdelbutton' ) ) {
-			window.setTimeout( () => updateBulkWarning( doc ), 0 );
+		if ( event.target.closest( `.${ contract.CORE_BULK_REMOVE }` ) ) {
+			updateBulkWarning( doc );
 		}
 	} );
+	const inline = win.inlineEditPost;
+	if ( inline && inline[ contract.CORE_SET_BULK ] ) {
+		const setBulk = inline[ contract.CORE_SET_BULK ];
+		inline[ contract.CORE_SET_BULK ] = function ( ...args ) {
+			const result = setBulk.apply( this, args );
+			updateBulkWarning( doc, 'opened' );
+			return result;
+		};
+	}
+	win.addEventListener( 'pageshow', () => updateBulkWarning( doc, 'never' ) );
+	updateBulkWarning( doc, 'never' );
 }
