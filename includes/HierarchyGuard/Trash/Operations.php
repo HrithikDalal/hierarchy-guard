@@ -889,7 +889,10 @@ final class Operations {
 	/**
 	 * Removes the aliases the trash recorded, now that the subpages are back.
 	 * The page's own entry for the path it is back at goes too; an entry for a
-	 * path it no longer has stays and leads to it.
+	 * path it no longer has stays and leads to it. An alias the trash wrote
+	 * that a parent's own trash or delete carried up to a page above it goes
+	 * as well, so the page's own old URL leads to it again: the subpages' own
+	 * URLs from before the trash are recorded on them (keep_original_url()).
 	 *
 	 * @param array<string,mixed> $job Finished restore job.
 	 */
@@ -901,6 +904,14 @@ final class Operations {
 		}
 		Meta_Guard::writing( static fn() => delete_post_meta( $root, Markers::ALIASES ) );
 		$this->ledger->prune( $root );
+		// A copy of the page's own old path carried up to a page above it: the exact URL is the page's own again.
+		$above = array_map( 'intval', get_post_ancestors( $root ) );
+		foreach ( $this->ledger->paths_for( $root ) as $path ) {
+			$holder = (int) $this->ledger->find( (string) $job['post_type'], $path );
+			if ( in_array( $holder, $above, true ) ) {
+				$this->ledger->forget( $holder, $path );
+			}
+		}
 	}
 
 	/**

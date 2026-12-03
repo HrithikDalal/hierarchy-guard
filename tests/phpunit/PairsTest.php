@@ -674,6 +674,74 @@ final class PairsTest extends WP_UnitTestCase {
 		$this->assertSame( [ '/company/about/ -> /company/about-n/' => [ 302, 302 ] ], $this->statuses( $this->pairs->collect_change( $change ) ) );
 	}
 
+	/**
+	 * Team's trash moves Leadership up under About; then each step runs in a
+	 * request of its own, as the admin. Returns where a logged-out request
+	 * for Team's old URL and for Leadership's old URL below it is sent.
+	 *
+	 * @param string[] $steps Each one of: trash about, delete about, restore team.
+	 * @return array{team:?array,leadership:?array}
+	 */
+	private function restored_after_its_parent( array $steps ): array {
+		add_filter( 'wp_untrash_post_status', 'wp_untrash_post_set_previous_status', 10, 3 );
+		Harness::new_request();
+		wp_trash_post( $this->ids['team'] );
+		foreach ( $steps as $step ) {
+			Harness::new_request();
+			match ( $step ) {
+				'trash about'  => wp_trash_post( $this->ids['about'] ),
+				'delete about' => wp_delete_post( $this->ids['about'], true ),
+				'restore team' => wp_untrash_post( $this->ids['team'] ),
+			};
+		}
+		$this->assertSame( 'company/team', get_page_uri( $this->ids['team'] ), 'Precondition: Team is back, under Company.' );
+		return [
+			'team'       => $this->target_on_request( 'company/about/team' ),
+			'leadership' => $this->target_on_request( 'company/about/team/leadership' ),
+		];
+	}
+
+	/**
+	 * What a restored Team's old URL and Leadership's old URL below it must get.
+	 *
+	 * @return array{team:array,leadership:array}
+	 */
+	private function team_s_own_redirects(): array {
+		return [
+			'team'       => [
+				'url'    => home_url( '/company/team/' ),
+				'status' => 301,
+			],
+			'leadership' => [
+				'url'    => home_url( '/company/leadership/' ),
+				'status' => 301,
+			],
+		];
+	}
+
+	public function test_a_page_restored_after_its_parent_was_trashed_and_deleted_gets_its_own_old_url_back(): void {
+		$this->assertSame(
+			$this->team_s_own_redirects(),
+			$this->restored_after_its_parent( [ 'trash about', 'delete about', 'restore team' ] ),
+			'About\'s trash carried Team\'s old URL up to Company; once Team is back, that URL is Team\'s again.'
+		);
+	}
+
+	public function test_a_page_restored_while_its_parent_is_in_the_trash_keeps_its_own_old_url_after_the_parent_is_deleted(): void {
+		$this->assertSame(
+			$this->team_s_own_redirects(),
+			$this->restored_after_its_parent( [ 'trash about', 'restore team', 'delete about' ] )
+		);
+	}
+
+	public function test_a_page_restored_after_its_parent_was_deleted_for_good_gets_its_own_old_url_back(): void {
+		$this->assertSame(
+			$this->team_s_own_redirects(),
+			$this->restored_after_its_parent( [ 'delete about', 'restore team' ] ),
+			'About\'s delete carried Team\'s old URL up to Company; once Team is back, that URL is Team\'s again.'
+		);
+	}
+
 	public function test_a_saved_page_s_old_url_sent_to_a_url_is_listed_though_the_page_is_under_the_trash_now(): void {
 		$change = $this->save( $this->ids['history'], [ 'post_parent' => $this->ids['team'] ] );
 		$this->send_to_url( 'company/about/history', 'https://elsewhere.test/h/' );
