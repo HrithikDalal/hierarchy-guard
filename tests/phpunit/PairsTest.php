@@ -360,6 +360,36 @@ final class PairsTest extends WP_UnitTestCase {
 		$this->assertSame( $declared, Pairs::REASONS, 'A new REASON_ constant joins the list.' );
 	}
 
+	public function test_a_saved_page_s_old_url_whose_newest_holder_sits_under_the_trash_is_listed_as_in_the_trash(): void {
+		$change = $this->rename( $this->ids['about'], 'about-us' );
+		$hidden = $this->page( 'hidden' );
+		$newer  = $this->page( 'newer', $hidden );
+		( new Ledger() )->record( $newer, 'company/about' );
+		$this->assertSame(
+			[
+				[
+					'old'    => '/company/about/',
+					'reason' => 'in_use',
+				],
+			],
+			$this->pairs->page( $this->pairs->collect_change( $change ), 1, 20 )['unresolved'],
+			'With its newest holder live, the old URL leads to that page.'
+		);
+
+		$this->trash_raw( $hidden );
+
+		$this->assertSame(
+			[
+				[
+					'old'    => '/company/about/',
+					'reason' => 'trash',
+				],
+			],
+			$this->pairs->page( $this->pairs->collect_change( $change ), 1, 20 )['unresolved'],
+			'The resolver passes over the holder under the Trash and leads the old URL nowhere.'
+		);
+	}
+
 	public function test_trashes_and_saves_list_pairs_and_restores_do_not(): void {
 		$this->assertTrue( Pairs_Blocks::lists_pairs( Change_Log::ACTION_TRASH ) );
 		$this->assertTrue( Pairs_Blocks::lists_pairs( Change_Log::ACTION_SAVE ) );

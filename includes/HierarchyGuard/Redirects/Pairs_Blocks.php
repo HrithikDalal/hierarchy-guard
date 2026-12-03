@@ -121,52 +121,91 @@ final class Pairs_Blocks {
 	 * @return array<int,array<string,mixed>> Blocks.
 	 */
 	private static function trash_blocks( array $change, bool &$gone ): array {
-		$type  = (string) $change['post_type'];
-		$all   = [];
-		$roots = [];
-		foreach ( (array) $change['roots'] as $root ) {
-			$all[ (int) $root['root'] ] = $root;
-			if ( Settings::POLICY_REPARENT === ( $root['policy'] ?? '' ) && '' !== (string) ( $root['path'] ?? '' ) ) {
-				$roots[ (int) $root['root'] ] = $root;
-			}
-		}
+		[ $all, $roots ] = self::reparent_roots( (array) $change['roots'] );
 		if ( [] === $roots ) {
 			return [];
 		}
 
 		// Every root's status, in one query: a root missing here was deleted for good.
 		$statuses = self::statuses( array_keys( $all ) );
-		foreach ( $roots as $root_id => $root ) {
-			if ( ! isset( $statuses[ $root_id ] ) && (int) ( $root['counts']['moved'] ?? 0 ) > 0 ) {
-				$gone = true;
-				return [];
-			}
+		if ( self::a_mover_is_deleted( $roots, $statuses ) ) {
+			$gone = true;
+			return [];
 		}
 		$roots      = array_filter( $roots, static fn( int $root_id ): bool => 'trash' === ( $statuses[ $root_id ] ?? '' ), ARRAY_FILTER_USE_KEY );
 		$overflowed = false;
-		$moved      = self::moved_children( array_keys( $roots ), $type, $overflowed );
+		$moved      = self::moved_children( array_keys( $roots ), (string) $change['post_type'], $overflowed );
 
 		$blocks  = [];
 		$targets = [];
 		foreach ( $roots as $root_id => $root ) {
 			// A root trashed later in the same bulk action may have moved these subpages up again, and either may be deleted since.
 			$to       = self::live_target( (int) $root['to'], $all, $statuses, $targets );
-			$parent   = $to > 0 ? get_post( $to ) : null;
-			$blocks[] = [
-				'old'      => Paths::normalize( (string) $root['path'] ),
-				'head'     => 0,
-				'reason'   => Pairs::REASON_TRASH,
-				'base'     => $parent instanceof WP_Post ? Paths::uri( $parent ) : '',
-				'from'     => 0,
-				// The markers keep each subpage's slug from before the move.
-				'children' => $moved[ $root_id ] ?? [],
-				'target'   => $to,
-				// The subpages are read one past the cap, before those in the trash since are left out.
-				'capped'   => $overflowed,
-			];
+			$blocks[] = self::trash_block( $root, $to, $moved[ $root_id ] ?? [], $overflowed );
 		}
-
 		return $blocks;
+	}
+
+	/**
+	 * Every root entry of a trash change, and those whose subpages moved up
+	 * from a path, by root ID.
+	 *
+	 * @param array<int,array<string,mixed>> $entries The change's root entries.
+	 * @return array{0:array<int,array<string,mixed>>,1:array<int,array<string,mixed>>} All, then the ones that moved their subpages up.
+	 */
+	private static function reparent_roots( array $entries ): array {
+		$all   = [];
+		$roots = [];
+		foreach ( $entries as $root ) {
+			$all[ (int) $root['root'] ] = $root;
+			if ( Settings::POLICY_REPARENT === ( $root['policy'] ?? '' ) && '' !== (string) ( $root['path'] ?? '' ) ) {
+				$roots[ (int) $root['root'] ] = $root;
+			}
+		}
+		return [ $all, $roots ];
+	}
+
+	/**
+	 * Whether a root whose subpages moved up was deleted for good: its moved
+	 * markers, which kept their slugs from before the move, went with it.
+	 *
+	 * @param array<int,array<string,mixed>> $roots    Roots that moved their subpages up, by ID.
+	 * @param array<int,string>              $statuses Status of every root still in the posts table, by ID.
+	 * @return bool
+	 */
+	private static function a_mover_is_deleted( array $roots, array $statuses ): bool {
+		foreach ( $roots as $root_id => $root ) {
+			if ( ! isset( $statuses[ $root_id ] ) && (int) ( $root['counts']['moved'] ?? 0 ) > 0 ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * A trash root's block: its old path leads nowhere, and its first-level
+	 * pages are the subpages it moved up, under the page they live under now.
+	 *
+	 * @param array<string,mixed>                $root     The root's entry.
+	 * @param int                                $to       The page its subpages live under now, 0 for top level.
+	 * @param array<int,array<string,mixed>>     $children The subpages it moved up, at their slugs from before the move.
+	 * @param bool                               $capped   Whether reading the moved subpages stopped at the count cap.
+	 * @return array<string,mixed> Block.
+	 */
+	private static function trash_block( array $root, int $to, array $children, bool $capped ): array {
+		$parent = $to > 0 ? get_post( $to ) : null;
+		return [
+			'old'      => Paths::normalize( (string) $root['path'] ),
+			'head'     => 0,
+			'reason'   => Pairs::REASON_TRASH,
+			'base'     => $parent instanceof WP_Post ? Paths::uri( $parent ) : '',
+			'from'     => 0,
+			// The markers keep each subpage's slug from before the move.
+			'children' => $children,
+			'target'   => $to,
+			// The subpages are read one past the cap, before those in the trash since are left out.
+			'capped'   => $capped,
+		];
 	}
 
 	/**
@@ -202,6 +241,37 @@ final class Pairs_Blocks {
 	 * @return array<int,array<int,array{id:int,parent:int,segment:string,slug:string,status:string}>>
 	 */
 	private static function moved_children( array $root_ids, string $type, bool &$overflowed ): array {
+		$found = self::moved_markers( $root_ids, $overflowed );
+		if ( [] === $found ) {
+			return [];
+		}
+
+		$root_ids = array_map( 'intval', $root_ids );
+		$root_of  = [];
+		$original = [];
+		foreach ( $found as $id => $moves ) {
+			$root            = self::left_root( $moves, $root_ids );
+			$root_of[ $id ]  = $root;
+			$original[ $id ] = (string) $moves[ $root ]['original'];
+		}
+
+		$out = [];
+		foreach ( self::rows( array_keys( $root_of ), $type ) as $row ) {
+			$id                       = (int) $row['ID'];
+			$slug                     = '' !== $original[ $id ] ? $original[ $id ] : (string) $row['post_name'];
+			$out[ $root_of[ $id ] ][] = Pairs::node( $row, $slug );
+		}
+		return $out;
+	}
+
+	/**
+	 * The moved markers of the roots, by subpage and root, read one past the count cap.
+	 *
+	 * @param int[] $root_ids   Roots in the trash.
+	 * @param bool  $overflowed Set to whether the markers read reached one past the count cap.
+	 * @return array<int,array<int,array{to:int,original:string,assigned:string,time:int}>> Moves by subpage ID, then by root ID.
+	 */
+	private static function moved_markers( array $root_ids, bool &$overflowed ): array {
 		global $wpdb;
 
 		$overflowed = false;
@@ -221,37 +291,28 @@ final class Pairs_Blocks {
 		foreach ( $markers as $marker ) {
 			$found[ (int) $marker['post_id'] ][ $keys[ (string) $marker['meta_key'] ] ] = Markers::decode_moved( (string) $marker['meta_value'] );
 		}
-		if ( [] === $found ) {
-			return [];
-		}
+		return $found;
+	}
 
-		$root_ids = array_map( 'intval', $root_ids );
-		$root_of  = [];
-		$original = [];
-		foreach ( $found as $id => $moves ) {
-			$root = (int) array_key_first( $moves );
-			if ( count( $moves ) > 1 ) {
-				// Two roots of one bulk trash moved it: it left the first, whose
-				// move took it up to another root and which no other move led to.
-				$tos = array_map( static fn( array $moved ): int => (int) $moved['to'], $moves );
-				foreach ( $moves as $candidate => $moved ) {
-					if ( in_array( (int) $moved['to'], $root_ids, true ) && ! in_array( (int) $candidate, $tos, true ) ) {
-						$root = (int) $candidate;
-						break;
-					}
+	/**
+	 * The root a subpage left, of those whose moves name it. When two roots
+	 * of one bulk trash moved it, it left the first: the one whose move took
+	 * it up to another root and which no other move led to.
+	 *
+	 * @param array<int,array{to:int,original:string,assigned:string,time:int}> $moves    The subpage's moves, by root ID.
+	 * @param int[]                                                            $root_ids Roots in the trash.
+	 * @return int Root ID.
+	 */
+	private static function left_root( array $moves, array $root_ids ): int {
+		if ( count( $moves ) > 1 ) {
+			$tos = array_map( static fn( array $moved ): int => (int) $moved['to'], $moves );
+			foreach ( $moves as $candidate => $moved ) {
+				if ( in_array( (int) $moved['to'], $root_ids, true ) && ! in_array( (int) $candidate, $tos, true ) ) {
+					return (int) $candidate;
 				}
 			}
-			$root_of[ $id ]  = $root;
-			$original[ $id ] = (string) $moves[ $root ]['original'];
 		}
-
-		$out = [];
-		foreach ( self::rows( array_keys( $root_of ), $type ) as $row ) {
-			$id                       = (int) $row['ID'];
-			$slug                     = '' !== $original[ $id ] ? $original[ $id ] : (string) $row['post_name'];
-			$out[ $root_of[ $id ] ][] = Pairs::node( $row, $slug );
-		}
-		return $out;
+		return (int) array_key_first( $moves );
 	}
 
 	/**
