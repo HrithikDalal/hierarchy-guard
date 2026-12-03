@@ -92,6 +92,20 @@ final class ContractTest extends WP_UnitTestCase {
 		$table->display();
 		$listing = (string) ob_get_clean();
 		unset( $_GET['post_type'] );
+
+		// An untitled page with content, with the Author column hidden in Screen Options, in a fresh table.
+		$untitled = self::factory()->post->create(
+			[
+				'post_type'    => 'page',
+				'post_title'   => '',
+				'post_content' => 'Words of an untitled page.',
+			]
+		);
+		update_user_option( get_current_user_id(), 'manageedit-pagecolumnshidden', [ 'author' ] );
+		ob_start();
+		_get_list_table( 'WP_Posts_List_Table', [ 'screen' => 'edit-page' ] )->single_row( get_post( $untitled ) );
+		$plain = (string) ob_get_clean();
+		delete_user_option( get_current_user_id(), 'manageedit-pagecolumnshidden' );
 		set_current_screen( 'front' );
 
 		$doc = new DOMDocument();
@@ -107,7 +121,8 @@ final class ContractTest extends WP_UnitTestCase {
 			'CORE_ROW_ID'           => $row,
 			'CORE_ROW_BOX'          => $row . '//input[@type="checkbox"][@name="' . Contract::CORE_ROW_BOX . '"][@value="' . $about . '"]',
 			'CORE_TITLE_COLUMN'     => $row . '/*[' . $class( Contract::CORE_TITLE_COLUMN ) . ']',
-			'CORE_ROW_TITLE'        => $row . '/*[' . $class( Contract::CORE_TITLE_COLUMN ) . ']//a[' . $class( Contract::CORE_ROW_TITLE ) . '][.="About"]',
+			// The title link inside the cell's strong, the title's line, which the Tree view's toggle joins.
+			'CORE_ROW_TITLE'        => $row . '/*[' . $class( Contract::CORE_TITLE_COLUMN ) . ']/strong/a[' . $class( Contract::CORE_ROW_TITLE ) . '][.="About"]',
 			// Each cell but the checkbox's names its column for small screens: Title, Author, Comments and Date. The Tree view copies them onto its rows.
 			'CORE_COLUMN_NAME'      => $row . '/td[@' . Contract::CORE_COLUMN_NAME . '] | ' . $row . '/th[@' . Contract::CORE_COLUMN_NAME . ']',
 			// The Bulk Edit form, its Parent field and its save bar.
@@ -168,6 +183,22 @@ final class ContractTest extends WP_UnitTestCase {
 		}
 		$queries += $classic;
 
+		$untitled_row = new DOMDocument();
+		libxml_use_internal_errors( true );
+		$untitled_row->loadHTML( '<?xml encoding="utf-8"?><div>' . $plain . '</div>' );
+		libxml_clear_errors();
+		$cells = [
+			// Each cell but the checkbox's names its column after the prefix; a hidden column's cell is marked so.
+			'CORE_COLUMN'        => '//tr/*[self::td or self::th][starts-with(@class, "' . Contract::CORE_COLUMN . '") or contains(@class, " ' . Contract::CORE_COLUMN . '")]',
+			'CORE_HIDDEN_COLUMN' => '//tr/td[' . $class( Contract::CORE_COLUMN . 'author' ) . '][' . $class( Contract::CORE_HIDDEN_COLUMN ) . ']',
+			// The excerpt core adds to an untitled page's title link.
+			'CORE_EXCERPT'       => '//a[' . $class( Contract::CORE_ROW_TITLE ) . ']/span[' . $class( Contract::CORE_EXCERPT ) . ']',
+		];
+		foreach ( $cells as $name => $query ) {
+			$found[ $name ] = ( new DOMXPath( $untitled_row ) )->query( $query )->length;
+		}
+		$queries += $cells;
+
 		// Names only core's Quick Edit script makes: found in its source, as each is written there.
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Core's own script file.
 		$script  = (string) file_get_contents( ABSPATH . 'wp-admin/js/inline-edit-post.js' );
@@ -215,6 +246,9 @@ final class ContractTest extends WP_UnitTestCase {
 				'CORE_SELECT_ALL'         => 2,
 				'CORE_SLUG_ID'            => 1,
 				'CORE_PARENT_ID'          => 1,
+				'CORE_COLUMN'             => 4,
+				'CORE_HIDDEN_COLUMN'      => 1,
+				'CORE_EXCERPT'            => 1,
 				'CORE_BULK_REMOVE'        => 1,
 				'CORE_SET_BULK'           => 2,
 				'CORE_QUICK_EDIT'         => 1,

@@ -199,6 +199,16 @@ final class Contract {
 	public const CORE_PARENT_ID = 'parent_id';
 
 	/**
+	 * Core's names in a row the Tree view copies for a loaded subpage: the
+	 * prefix before each cell's column name, the class of a column hidden
+	 * in Screen Options, and the excerpt core adds to an untitled page's
+	 * title link.
+	 */
+	public const CORE_COLUMN        = 'column-';
+	public const CORE_HIDDEN_COLUMN = 'hidden';
+	public const CORE_EXCERPT       = 'trimmed-post-excerpt';
+
+	/**
 	 * Data attributes, each named by a DATA_ constant, escaped.
 	 *
 	 * @param array<string,int|string> $values Values, by attribute name.

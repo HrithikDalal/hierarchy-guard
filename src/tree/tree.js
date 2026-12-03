@@ -109,8 +109,8 @@ function titleOf( row ) {
 		return '';
 	}
 	const text = title.cloneNode( true );
-	text.querySelectorAll( '.trimmed-post-excerpt' ).forEach( ( excerpt ) =>
-		excerpt.remove()
+	text.querySelectorAll( `.${ contract.CORE_EXCERPT }` ).forEach(
+		( excerpt ) => excerpt.remove()
 	);
 	return text.textContent.trim();
 }
