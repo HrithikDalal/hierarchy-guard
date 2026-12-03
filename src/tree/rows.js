@@ -127,52 +127,45 @@ function rowActions( doc, actions ) {
 }
 
 /**
- * The title cell's content as core prints it: the edit lock, the title with
- * its "Child of" description and its post states, and the row actions.
+ * Core's lock notice, which its heartbeat fills when another user starts
+ * editing.
  *
- * @param {Document}              doc     The document.
- * @param {Object}                child   The subpage from the route.
- * @param {Object}                context Where it goes.
- * @param {Object<string,string>} labels  The row's labels, from treeRowLabels().
- * @return {DocumentFragment} Content.
+ * @param {Document} doc   The document.
+ * @param {Object}   child The subpage from the route.
+ * @return {HTMLElement} Notice.
  */
-function titleContent( doc, child, context, labels ) {
+function lockNotice( doc, child ) {
+	const lock = el( doc, 'div', 'locked-info' );
+	lock.appendChild( el( doc, 'span', 'locked-avatar' ) );
+	lock.appendChild( doc.createTextNode( ' ' ) );
+	lock.appendChild(
+		el(
+			doc,
+			'span',
+			'locked-text',
+			child.locked_by ? lockedLabel( child.locked_by ) : ''
+		)
+	);
+	return lock;
+}
+
+/**
+ * The title, linked to the editor when the user may edit the page, with
+ * the "Child of" description core gives it: hidden and pointed to from a
+ * link, read in brackets after plain text.
+ *
+ * @param {Document} doc     The document.
+ * @param {Object}   child   The subpage from the route.
+ * @param {Object}   context Where it goes.
+ * @return {DocumentFragment} Title.
+ */
+function titleWithDescription( doc, child, context ) {
 	const out = doc.createDocumentFragment();
 	const described = `post-hierarchy-${ child.id }`;
-	if ( child.edit_link ) {
-		// Core's lock notice, which its heartbeat fills when another user starts editing.
-		const lock = el( doc, 'div', 'locked-info' );
-		lock.appendChild( el( doc, 'span', 'locked-avatar' ) );
-		lock.appendChild( doc.createTextNode( ' ' ) );
-		lock.appendChild(
-			el(
-				doc,
-				'span',
-				'locked-text',
-				child.locked_by ? lockedLabel( child.locked_by ) : ''
-			)
-		);
-		out.appendChild( lock );
-	}
-	const strong = el( doc, 'strong' );
-	if ( child.edit_link ) {
-		const title = link( doc, child.edit_link, child.title );
-		title.className = contract.CORE_ROW_TITLE;
-		strong.appendChild( title );
-		if ( 'string' === typeof context.parentTitle ) {
-			title.setAttribute( 'aria-describedby', described );
-			const description = el(
-				doc,
-				'span',
-				'hidden',
-				childOfLabel( context.parentTitle )
-			);
-			description.id = described;
-			strong.appendChild( description );
-		}
-	} else {
+	const childOf = 'string' === typeof context.parentTitle;
+	if ( ! child.edit_link ) {
 		const title = el( doc, 'span', '', child.title );
-		if ( 'string' === typeof context.parentTitle ) {
+		if ( childOf ) {
 			const description = el(
 				doc,
 				'span',
@@ -182,26 +175,65 @@ function titleContent( doc, child, context, labels ) {
 			description.id = described;
 			title.appendChild( description );
 		}
-		strong.appendChild( title );
+		out.appendChild( title );
+		return out;
 	}
+	const title = link( doc, child.edit_link, child.title );
+	title.className = contract.CORE_ROW_TITLE;
+	out.appendChild( title );
+	if ( childOf ) {
+		title.setAttribute( 'aria-describedby', described );
+		const description = el(
+			doc,
+			'span',
+			'hidden',
+			childOfLabel( context.parentTitle )
+		);
+		description.id = described;
+		out.appendChild( description );
+	}
+	return out;
+}
+
+/**
+ * The post states after the title, as core prints them: " — " then each
+ * state, comma-separated; a state that isn't Published by default.
+ *
+ * @param {Document}    doc    The document.
+ * @param {HTMLElement} strong The title's strong.
+ * @param {Object}      child  The subpage from the route.
+ */
+function appendStates( doc, strong, child ) {
 	const states =
 		child.states ||
 		( 'publish' !== child.status ? [ child.status_label ] : [] );
-	if ( states.length ) {
-		strong.appendChild( doc.createTextNode( ' — ' ) );
-		states.forEach( ( state, index ) =>
-			strong.appendChild(
-				el(
-					doc,
-					'span',
-					'post-state',
-					state + ( index < states.length - 1 ? ', ' : '' )
-				)
-			)
-		);
+	if ( ! states.length ) {
+		return;
 	}
-	out.appendChild( strong );
+	strong.appendChild( doc.createTextNode( ' — ' ) );
+	states.forEach( ( state, index ) =>
+		strong.appendChild(
+			el(
+				doc,
+				'span',
+				'post-state',
+				state + ( index < states.length - 1 ? ', ' : '' )
+			)
+		)
+	);
+}
 
+/**
+ * The row's actions the user may take, each with its key: Edit, Trash
+ * (back to this place in the Tree view), View, and View subpages.
+ *
+ * @param {Document}              doc     The document.
+ * @param {Object}                child   The subpage from the route.
+ * @param {Object}                context Where it goes.
+ * @param {Object<string,string>} labels  The row's labels, from treeRowLabels().
+ * @return {Array<Array>} Actions, each [ key, link ].
+ */
+function actionsOf( doc, child, context, labels ) {
 	const actions = [];
 	if ( child.edit_link ) {
 		actions.push( [
@@ -246,6 +278,30 @@ function titleContent( doc, child, context, labels ) {
 			),
 		] );
 	}
+	return actions;
+}
+
+/**
+ * The title cell's content as core prints it: the edit lock, the title with
+ * its "Child of" description and its post states, and the row actions.
+ *
+ * @param {Document}              doc     The document.
+ * @param {Object}                child   The subpage from the route.
+ * @param {Object}                context Where it goes.
+ * @param {Object<string,string>} labels  The row's labels, from treeRowLabels().
+ * @return {DocumentFragment} Content.
+ */
+function titleContent( doc, child, context, labels ) {
+	const out = doc.createDocumentFragment();
+	if ( child.edit_link ) {
+		out.appendChild( lockNotice( doc, child ) );
+	}
+	const strong = el( doc, 'strong' );
+	strong.appendChild( titleWithDescription( doc, child, context ) );
+	appendStates( doc, strong, child );
+	out.appendChild( strong );
+
+	const actions = actionsOf( doc, child, context, labels );
 	if ( actions.length ) {
 		out.appendChild( rowActions( doc, actions ) );
 		// Core prints "Show more details" with the row actions, and neither without them.
