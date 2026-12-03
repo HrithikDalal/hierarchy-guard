@@ -173,9 +173,17 @@ final class ContractTest extends WP_UnitTestCase {
 		$script  = (string) file_get_contents( ABSPATH . 'wp-admin/js/inline-edit-post.js' );
 		$written = [
 			// The × button of each page in Bulk Edit's list.
-			'CORE_BULK_REMOVE' => '/class="[^"]*\b' . preg_quote( Contract::CORE_BULK_REMOVE, '/' ) . '\b[^"]*"/',
+			'CORE_BULK_REMOVE'    => '/class="[^"]*\b' . preg_quote( Contract::CORE_BULK_REMOVE, '/' ) . '\b[^"]*"/',
 			// The method that opens Bulk Edit, and the call to it on Apply.
-			'CORE_SET_BULK'    => '/\b' . preg_quote( Contract::CORE_SET_BULK, '/' ) . '\s*(?::\s*function\b|\(\))/',
+			'CORE_SET_BULK'       => '/\b' . preg_quote( Contract::CORE_SET_BULK, '/' ) . '\s*(?::\s*function\b|\(\))/',
+			// The methods that open a row's Quick Edit and read its post ID.
+			'CORE_QUICK_EDIT'     => '/\b' . preg_quote( Contract::CORE_QUICK_EDIT, '/' ) . '\s*:\s*function\b/',
+			'CORE_GET_ID'         => '/\b' . preg_quote( Contract::CORE_GET_ID, '/' ) . '\s*:\s*function\b/',
+			// The id the form's copy gets, before the post ID.
+			'CORE_QUICK_EDIT_ROW' => "/'id',\\s*'" . preg_quote( Contract::CORE_QUICK_EDIT_ROW, '/' ) . "'\\s*\\+\\s*id\\b/",
+			// The save's Ajax action and its post ID.
+			'CORE_QUICK_SAVE'     => "/\\baction:\\s*'" . preg_quote( Contract::CORE_QUICK_SAVE, '/' ) . "'/",
+			'CORE_POST_ID'        => '/\b' . preg_quote( Contract::CORE_POST_ID, '/' ) . ':\s*id\b/',
 		];
 		foreach ( $written as $name => $pattern ) {
 			$found[ $name ] = (int) preg_match_all( $pattern, $script );
@@ -209,6 +217,11 @@ final class ContractTest extends WP_UnitTestCase {
 				'CORE_PARENT_ID'          => 1,
 				'CORE_BULK_REMOVE'        => 1,
 				'CORE_SET_BULK'           => 2,
+				'CORE_QUICK_EDIT'         => 1,
+				'CORE_GET_ID'             => 1,
+				'CORE_QUICK_EDIT_ROW'     => 1,
+				'CORE_QUICK_SAVE'         => 1,
+				'CORE_POST_ID'            => 1,
 			],
 			$found,
 			'Each name the scripts read from core\'s markup, found where they read it; the row actions are Edit, Quick Edit, Trash, View and View subpages, with a separator after all but the last.'
