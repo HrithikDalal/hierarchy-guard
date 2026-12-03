@@ -747,7 +747,7 @@ final class ResolverTest extends WP_UnitTestCase {
 		$this->assertFalse( $temporary );
 	}
 
-	public function test_an_older_entry_of_a_page_not_its_ancestor_does_not_beat_a_page_in_the_trash(): void {
+	public function test_an_older_entry_of_a_page_not_its_ancestor_does_not_beat_a_page_in_the_trash_live_and_in_batch(): void {
 		$elsewhere = self::factory()->post->create(
 			[
 				'post_type'   => 'page',
@@ -759,9 +759,13 @@ final class ResolverTest extends WP_UnitTestCase {
 		$this->ledger->record( $elsewhere, 'company/about' );
 		wp_trash_post( $this->about );
 		$this->assertSame( $elsewhere, $this->resolver->resolve( 'page', 'company/about' )->ID ?? null, 'Before the newer entry, the older one answers.' );
+		$facts = [];
+		$this->assertSame( [ 'company/about' => $elsewhere ], Batch_Resolver::served( [ 'company/about' ], 'page', $facts ), 'And in batch.' );
 		$this->ledger->record( $this->about, 'company/about' );
 
 		$this->assertNull( $this->resolver->resolve( 'page', 'company/about' ), 'The page in the trash holds the newest entry.' );
+		$facts = [];
+		$this->assertSame( [ 'company/about' => 0 ], Batch_Resolver::served( [ 'company/about' ], 'page', $facts ), 'And in batch.' );
 	}
 
 	public function test_a_url_target_answers_its_exact_old_path_with_its_url(): void {

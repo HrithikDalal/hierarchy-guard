@@ -298,10 +298,10 @@ final class PluginTest extends WP_UnitTestCase {
 				"Assets::enqueue_list_table 'edit'"        => 1,
 				// The script bundle named tree.
 				"Assets::enqueue_list_table 'tree'"        => 1,
+				// Core's own trash: a post status, or core's trash request.
+				"Batch_Resolver::fold_rows 'trash'"        => 2,
 				// A ledger fact's trashed holders, an array key.
 				"Batch_Resolver::holders 'trashed'"        => 1,
-				// Core's own trash: a post status, or core's trash request.
-				"Batch_Resolver::ledger_facts 'trash'"     => 2,
 				// A ledger fact's trashed holders, an array key.
 				"Batch_Resolver::ledger_facts 'trashed'"   => 1,
 				// Core's own trash again, here and below unless stated.
@@ -361,7 +361,7 @@ final class PluginTest extends WP_UnitTestCase {
 				// The route kinds none and other, a closed set of their own, which share their values with the unresolved reason and the origin.
 				"Rules::KIND_NONE 'none'"                  => 1,
 				"Rules::KIND_OTHER 'other'"                => 1,
-				"Rules::rewrite_once 'trash'"              => 1,
+				"Rules::holder_base 'trash'"               => 1,
 				// Core's key for a plugin's Settings link.
 				"Settings_Page::action_links 'settings'"   => 1,
 				"Subtree::NOT_LIVE 'trash'"                => 1,

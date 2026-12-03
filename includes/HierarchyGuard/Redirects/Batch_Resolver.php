@@ -94,64 +94,11 @@ final class Batch_Resolver {
 	 * @return array<string,int> Post ID by path, a post of another type when the server tries that type first; 0 for none, NOT_404 when something is known to be shown there, URL for a URL target.
 	 */
 	public static function served( array $paths, string $post_type, array &$facts, ?array &$temporary = null, ?array &$chosen = null ): array {
-		$prefix = Server::prefix( $post_type );
-		$room   = Server::room( $post_type );
-		$out    = [];
-		$within = [];
-		foreach ( $paths as $path ) {
-			$path = (string) $path;
-			// The server refuses a longer request before it looks anything up.
-			if ( substr_count( $path, '/' ) + 1 > $room ) {
-				$out[ $path ] = 0;
-				continue;
-			}
-			$within[ $path ] = true;
-		}
+		$out     = [];
 		$held    = [];
 		$answers = [];
-		$found   = self::run( array_map( 'strval', array_keys( $within ) ), $post_type, $facts, true, $held, $answers );
-		$ours    = $found;
-
-		// The candidates the server tries before this type's own, by path.
-		$before = [];
-		$asks   = [];
-		foreach ( $found as $start => $target ) {
-			if ( $target < 0 && self::URL !== $target ) {
-				continue;
-			}
-			$start   = (string) $start;
-			$list    = [];
-			$own     = false;
-			$request = '' !== $prefix ? $prefix . '/' . $start : $start;
-			foreach ( Server::candidates( $request ) as [ $type, $path ] ) {
-				if ( $type === $post_type && $path === $start ) {
-					$own = true;
-					break;
-				}
-				$list[]                 = [ $type, $path ];
-				$asks[ $type ][ $path ] = true;
-			}
-			if ( [] !== $list || ! $own ) {
-				$before[ $start ] = [ $list, $own ];
-			}
-		}
-		$resolved = [];
-		foreach ( $asks as $type => $by_path ) {
-			$other             = [];
-			$resolved[ $type ] = self::run( array_map( 'strval', array_keys( $by_path ) ), (string) $type, $other, false );
-		}
-		foreach ( $before as $start => [ $list, $own ] ) {
-			$target = $own ? $found[ $start ] : 0;
-			foreach ( $list as [ $type, $path ] ) {
-				$first = $resolved[ $type ][ $path ] ?? self::UNKNOWN;
-				if ( 0 !== $first ) {
-					// The server redirects there first, or may: not here.
-					$target = $first > 0 ? $first : 0;
-					break;
-				}
-			}
-			$found[ $start ] = $target;
-		}
+		$ours    = self::run( self::within_room( $paths, $post_type, $out ), $post_type, $facts, true, $held, $answers );
+		$found   = self::tried_first( $ours, $post_type );
 
 		$chains = [];
 		$chosen = [];
@@ -173,6 +120,121 @@ final class Batch_Resolver {
 		}
 		$temporary = self::temporary( $chains, $held ) + $urls;
 		return $out;
+	}
+
+	/**
+	 * The paths the server looks up: those within the type's room
+	 * (Server::room()). The server refuses a longer request before it looks
+	 * anything up, so each of those is answered 0 here.
+	 *
+	 * @param string[]          $paths     Normalized old paths.
+	 * @param string            $post_type Post type name.
+	 * @param array<string,int> $out       Answers by path; 0 is added for each path past the room.
+	 * @return string[] The paths within it, once each.
+	 */
+	private static function within_room( array $paths, string $post_type, array &$out ): array {
+		$room   = Server::room( $post_type );
+		$within = [];
+		foreach ( $paths as $path ) {
+			$path = (string) $path;
+			if ( substr_count( $path, '/' ) + 1 > $room ) {
+				$out[ $path ] = 0;
+				continue;
+			}
+			$within[ $path ] = true;
+		}
+		return array_map( 'strval', array_keys( $within ) );
+	}
+
+	/**
+	 * What each path the type's records answer leads to once the types the
+	 * server tries before this one have had their turn: a post of another
+	 * type when one of those redirects there, 0 when one may, or else this
+	 * type's own answer.
+	 *
+	 * @param array<string,int> $found     This type's answers, by path.
+	 * @param string            $post_type Post type name.
+	 * @return array<string,int> The answers, by path.
+	 */
+	private static function tried_first( array $found, string $post_type ): array {
+		[ $before, $asks ] = self::tried_before( $found, $post_type );
+		$resolved          = [];
+		foreach ( $asks as $type => $by_path ) {
+			$other             = [];
+			$resolved[ $type ] = self::run( array_map( 'strval', array_keys( $by_path ) ), (string) $type, $other, false );
+		}
+		foreach ( $before as $start => [ $list, $own ] ) {
+			$found[ $start ] = self::first_of( $list, $resolved, $own ? $found[ $start ] : 0 );
+		}
+		return $found;
+	}
+
+	/**
+	 * The candidates the server tries before this type's own, for each path
+	 * that leads to a post or URL, and every path of each other type to ask.
+	 *
+	 * @param array<string,int> $found     This type's answers, by path.
+	 * @param string            $post_type Post type name.
+	 * @return array{0:array<string,array{0:array<int,array{0:string,1:string}>,1:bool}>,1:array<string,array<string,true>>} The candidates before, and whether this type's own comes after them, by path; the paths to ask by type.
+	 */
+	private static function tried_before( array $found, string $post_type ): array {
+		$before = [];
+		$asks   = [];
+		foreach ( $found as $start => $target ) {
+			if ( $target < 0 && self::URL !== $target ) {
+				continue;
+			}
+			$start          = (string) $start;
+			[ $list, $own ] = self::candidates_before( $post_type, $start );
+			foreach ( $list as [ $type, $path ] ) {
+				$asks[ $type ][ $path ] = true;
+			}
+			if ( [] !== $list || ! $own ) {
+				$before[ $start ] = [ $list, $own ];
+			}
+		}
+		return [ $before, $asks ];
+	}
+
+	/**
+	 * The type and path candidates the server tries for a request before
+	 * this type's own (Server::candidates()), and whether this type's own is
+	 * among them.
+	 *
+	 * @param string $post_type Post type name.
+	 * @param string $start     Normalized old path.
+	 * @return array{0:array<int,array{0:string,1:string}>,1:bool}
+	 */
+	private static function candidates_before( string $post_type, string $start ): array {
+		$list = [];
+		foreach ( Server::candidates( Rules::request_path( $post_type, $start ) ) as [ $type, $path ] ) {
+			if ( $type === $post_type && $path === $start ) {
+				return [ $list, true ];
+			}
+			$list[] = [ $type, $path ];
+		}
+		return [ $list, false ];
+	}
+
+	/**
+	 * What a path leads to when the server tries other candidates first: the
+	 * first of them that leads anywhere decides, as a post of that type, or
+	 * 0 when it may; when none does, the answer given.
+	 *
+	 * @param array<int,array{0:string,1:string}> $tried    The candidates tried first, in order.
+	 * @param array<string,array<string,int>>     $resolved What each leads to, by type and path.
+	 * @param int                                 $target   This type's answer, or 0 when it is not tried.
+	 * @return int
+	 */
+	private static function first_of( array $tried, array $resolved, int $target ): int {
+		foreach ( $tried as [ $type, $path ] ) {
+			$first = $resolved[ $type ][ $path ] ?? self::UNKNOWN;
+			if ( 0 !== $first ) {
+				// The server redirects there first, or may: not here.
+				return $first > 0 ? $first : 0;
+			}
+		}
+		return $target;
 	}
 
 	/**
@@ -215,10 +277,12 @@ final class Batch_Resolver {
 	 * @return array<string,int> Post ID by path; 0 for none, NOT_404 when something is shown there, URL for a URL target, UNKNOWN when it cannot be told.
 	 */
 	private static function run( array $paths, string $post_type, array &$facts, bool $requests, ?array &$held = null, ?array &$answers = null ): array {
-		$held    = [];
-		$answers = [];
 		$view    = new Prefetched_View( $post_type, $facts );
-		$out     = [];
+		$result  = [
+			'out'     => [],
+			'held'    => [],
+			'answers' => [],
+		];
 		$pending = [];
 		foreach ( $paths as $path ) {
 			$pending[ $path ] = $path;
@@ -230,74 +294,134 @@ final class Batch_Resolver {
 
 		$budget = self::FALLBACKS;
 		for ( $wave = 0; [] !== $pending && $wave < 2 * ( Rules::MAX_ROUNDS + 2 ); $wave++ ) {
-			$needs = $view->take_needs();
-			if ( [] !== $needs['facts'] ) {
-				$facts += self::ledger_facts( $needs['facts'], $post_type );
-			}
-			$found = [];
-			if ( [] !== $needs['requests'] || [] !== $needs['candidates'] ) {
-				[ $at, $there, $routes, $shown ] = self::lookup( $needs['requests'], $needs['candidates'], $post_type, $budget );
-				$view->add_lookups( $needs['requests'], $at, $needs['candidates'], $there, $routes, $shown );
-				$found = array_filter( array_merge( array_values( $at ), array_values( $there ) ), static fn( int $id ): bool => $id > 0 );
-			}
-			// The live posts that hold a prefix of the path each run rewrites next, and the posts found, with the pages above them.
-			$live = [];
-			foreach ( $pending as $current ) {
-				foreach ( self::prefixes( [ $current ] ) as $prefix ) {
-					if ( ( $facts[ $prefix ]['live'] ?? 0 ) > 0 ) {
-						$live[] = $facts[ $prefix ]['live'];
-					}
-				}
-			}
-			self::prime_with_ancestors( array_values( array_unique( array_merge( $live, $found ) ) ) );
-
+			self::read_needs( $view, $post_type, $facts, $budget, $pending );
 			$next = [];
 			foreach ( array_keys( $pending ) as $start ) {
-				$start     = (string) $start;
-				$trace     = [];
-				$temporary = false;
-				$code      = Overrides::CODE_AUTOMATIC;
-				$view->begin();
-				try {
-					// Only a 404 reaches the resolver.
-					$target = ! $requests || $view->is_404( $start, $post_type ) ? Rules::resolve( $view, $post_type, $start, $temporary, $trace, $code ) : null;
-					if ( null !== $target && ! $view->guessed() ) {
-						$url           = is_string( $target ) ? $target : '';
-						$out[ $start ] = '' !== $url ? self::URL : (int) $target->ID;
-						if ( '' !== $url || Overrides::CODE_AUTOMATIC !== $code ) {
-							$answers[ $start ] = [
-								'url'  => $url,
-								'code' => $code,
-							];
-						}
-						if ( $temporary ) {
-							$held[ $start ] = true;
-						}
-						continue;
-					}
-					if ( null === $target ) {
-						$out[ $start ] = $view->knows( $start ) && ! $view->is_404( $start, $post_type ) ? self::NOT_404 : 0;
-						continue;
-					}
-				} catch ( OutOfBoundsException $unread ) {
-					// The facts it asked for are read next; it runs again then.
-					unset( $unread );
-				} catch ( UnexpectedValueException $unknown ) {
-					// Which of the posts at a rewritten path core finds is not known: that ends it.
-					unset( $unknown );
-					$out[ $start ] = self::UNKNOWN;
-					continue;
+				$again = self::run_one( $view, (string) $start, $post_type, $requests, $result );
+				if ( null !== $again ) {
+					$next[ (string) $start ] = $again;
 				}
-				$view->keep();
-				$next[ $start ] = [] !== $trace ? (string) $trace[ count( $trace ) - 1 ][2] : $start;
 			}
 			$pending = $next;
 		}
 
 		foreach ( array_keys( $pending ) as $start ) {
-			$out[ (string) $start ] = self::UNKNOWN;
+			$result['out'][ (string) $start ] = self::UNKNOWN;
 		}
-		return $out;
+		$held    = $result['held'];
+		$answers = $result['answers'];
+		return $result['out'];
+	}
+
+	/**
+	 * Reads what the last wave of runs asked for: ledger facts in one query,
+	 * the request and candidate lookups in one more, and primes the live
+	 * posts that hold a prefix of the path each run rewrites next and the
+	 * posts found, with the pages above them.
+	 *
+	 * @param Prefetched_View                                                    $view      The runs' view.
+	 * @param string                                                             $post_type Post type name.
+	 * @param array<string,array{live:int,held:bool,newest:bool,trashed:int[]}> $facts     Ledger facts read so far, by path, shared with the view; more are added.
+	 * @param int                                                                $budget    How many more times core may be asked; lowered.
+	 * @param array<string,string>                                               $pending   The path each run rewrites next, by the path it started from.
+	 */
+	private static function read_needs( Prefetched_View $view, string $post_type, array &$facts, int &$budget, array $pending ): void {
+		$needs = $view->take_needs();
+		if ( [] !== $needs['facts'] ) {
+			$facts += self::ledger_facts( $needs['facts'], $post_type );
+		}
+		$found = [];
+		if ( [] !== $needs['requests'] || [] !== $needs['candidates'] ) {
+			[ $at, $there, $routes, $shown ] = self::lookup( $needs['requests'], $needs['candidates'], $post_type, $budget );
+			$view->add_lookups( $needs['requests'], $at, $needs['candidates'], $there, $routes, $shown );
+			$found = array_filter( array_merge( array_values( $at ), array_values( $there ) ), static fn( int $id ): bool => $id > 0 );
+		}
+		self::prime_with_ancestors( array_values( array_unique( array_merge( self::live_holders( $pending, $facts ), $found ) ) ) );
+	}
+
+	/**
+	 * The live posts the ledger has holding a prefix of each path.
+	 *
+	 * @param array<string,string>                                               $pending The path each run rewrites next.
+	 * @param array<string,array{live:int,held:bool,newest:bool,trashed:int[]}> $facts   Ledger facts read so far, by path.
+	 * @return int[]
+	 */
+	private static function live_holders( array $pending, array $facts ): array {
+		$live = [];
+		foreach ( $pending as $current ) {
+			foreach ( self::prefixes( [ $current ] ) as $prefix ) {
+				if ( ( $facts[ $prefix ]['live'] ?? 0 ) > 0 ) {
+					$live[] = $facts[ $prefix ]['live'];
+				}
+			}
+		}
+		return $live;
+	}
+
+	/**
+	 * One run of the rules for one path, on the facts read so far. A run
+	 * that is decided adds its answer to $result; one that asked for a fact
+	 * not read yet, or answered a request lookup it has not read yet, goes on
+	 * in the next wave from the path it rewrote last.
+	 *
+	 * @param Prefetched_View     $view      The runs' view.
+	 * @param string              $start     The path the run started from.
+	 * @param string              $post_type Post type name.
+	 * @param bool                $requests  Whether the path is a request that must be a 404 first.
+	 * @param array<string,array> $result    Answers, temporary paths and chosen overrides so far, by path: out, held and answers, as run() returns and sets them.
+	 * @return string|null The path the run goes on from, or null once it is decided.
+	 */
+	private static function run_one( Prefetched_View $view, string $start, string $post_type, bool $requests, array &$result ): ?string {
+		$trace     = [];
+		$temporary = false;
+		$code      = Overrides::CODE_AUTOMATIC;
+		$view->begin();
+		try {
+			// Only a 404 reaches the resolver.
+			$target = ! $requests || $view->is_404( $start, $post_type ) ? Rules::resolve( $view, $post_type, $start, $temporary, $trace, $code ) : null;
+			if ( null === $target ) {
+				$result['out'][ $start ] = $view->knows( $start ) && ! $view->is_404( $start, $post_type ) ? self::NOT_404 : 0;
+				return null;
+			}
+			if ( ! $view->guessed() ) {
+				self::answer( $result, $start, $target, $code, $temporary );
+				return null;
+			}
+		} catch ( OutOfBoundsException $unread ) {
+			// The facts it asked for are read next; it runs again then.
+			unset( $unread );
+		} catch ( UnexpectedValueException $unknown ) {
+			// Which of the posts at a rewritten path core finds is not known: that ends it.
+			unset( $unknown );
+			$result['out'][ $start ] = self::UNKNOWN;
+			return null;
+		}
+		$view->keep();
+		return [] !== $trace ? (string) $trace[ count( $trace ) - 1 ][2] : $start;
+	}
+
+	/**
+	 * Adds a run's answer: the post or URL it leads to, the URL target and
+	 * code it chose where it has either, and whether it is temporary.
+	 *
+	 * @param array<string,array> $result    Answers so far; see run_one().
+	 * @param string              $start     The path the run started from.
+	 * @param WP_Post|string      $target    The post, or the URL of a URL target.
+	 * @param int                 $code      The code chosen, or Overrides::CODE_AUTOMATIC.
+	 * @param bool                $temporary Whether a prefix the rules used is held by a page in the trash.
+	 */
+	private static function answer( array &$result, string $start, WP_Post|string $target, int $code, bool $temporary ): void {
+		$url                     = is_string( $target ) ? $target : '';
+		$result['out'][ $start ] = '' !== $url ? self::URL : (int) $target->ID;
+		if ( '' !== $url || Overrides::CODE_AUTOMATIC !== $code ) {
+			$result['answers'][ $start ] = [
+				'url'  => $url,
+				'code' => $code,
+			];
+		}
+		if ( $temporary ) {
+			$result['held'][ $start ] = true;
+		}
 	}
 
 	/**
@@ -336,9 +460,33 @@ final class Batch_Resolver {
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- $placeholders holds only %s, two per path listed or prefix of one (its entry and its override), bounded by the count cap; a range on the meta_key index.
 		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT pm.meta_key, pm.post_id, pm.meta_value, p.post_status FROM {$wpdb->postmeta} pm INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id WHERE pm.meta_key IN ( {$placeholders} ) AND p.post_type = %s ORDER BY pm.meta_id DESC", ...array_merge( array_keys( $keys ), array_keys( $targets ), [ $post_type ] ) ), ARRAY_A );
 
-		$seen      = [];
 		$overrides = [];
-		foreach ( (array) $rows as $row ) {
+		$out       = self::fold_rows( $out, (array) $rows, $keys, $targets, $overrides );
+		foreach ( $overrides as $path => $by_holder ) {
+			$live = $out[ $path ]['live'];
+			if ( $live > 0 && isset( $by_holder[ $live ] ) ) {
+				$out[ $path ]['target'] = Overrides::from_store( $by_holder[ $live ] );
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * Folds the ledger's rows, newest first, into each path's facts: the
+	 * newest holder not in the trash, whether one in the trash holds it,
+	 * whether the newest entry is one, and which do. Override rows are set
+	 * aside by path and holder.
+	 *
+	 * @param array<string,array<string,mixed>> $out       Blank facts by path.
+	 * @param array<int,array<string,string>>   $rows      Rows, newest first.
+	 * @param array<string,string>              $keys      Path by entry key.
+	 * @param array<string,string>              $targets   Path by override key.
+	 * @param array<string,array<int,mixed>>    $overrides Set to the stored overrides, by path and holder.
+	 * @return array<string,array<string,mixed>> Facts by path.
+	 */
+	private static function fold_rows( array $out, array $rows, array $keys, array $targets, array &$overrides ): array {
+		$seen = [];
+		foreach ( $rows as $row ) {
 			if ( isset( $targets[ (string) $row['meta_key'] ] ) ) {
 				$overrides[ $targets[ (string) $row['meta_key'] ] ][ (int) $row['post_id'] ] = maybe_unserialize( (string) $row['meta_value'] );
 				continue;
@@ -356,12 +504,6 @@ final class Batch_Resolver {
 				$out[ $path ]['trashed'][] = (int) $row['post_id'];
 			} elseif ( 0 === $out[ $path ]['live'] ) {
 				$out[ $path ]['live'] = (int) $row['post_id'];
-			}
-		}
-		foreach ( $overrides as $path => $by_holder ) {
-			$live = $out[ $path ]['live'];
-			if ( $live > 0 && isset( $by_holder[ $live ] ) ) {
-				$out[ $path ]['target'] = Overrides::from_store( $by_holder[ $live ] );
 			}
 		}
 		return $out;
@@ -459,20 +601,60 @@ final class Batch_Resolver {
 	 * @return array{0:array<string,int>,1:array<string,int>,2:array<string,array{0:bool,1:string,2:string}>,3:array<string,array<string,bool>>} Post ID by path for each, a path no post uses now absent; each request path's route; and whether what the routes ask for is there, by kind and slug.
 	 */
 	private static function lookup( array $paths, array $candidates, string $post_type, int &$budget, bool $route = true ): array {
-		global $wpdb;
+		[ $routes, $asked ] = $route ? self::routes( $paths, $post_type ) : [ [], [] ];
+		$names              = self::names( array_merge( $paths, $candidates ), $asked );
+		if ( [] === $names ) {
+			return [ [], [], $routes, [] ];
+		}
 
+		$rows  = self::named_rows( $names, self::types_read( $paths, $asked, $post_type ) );
+		$named = [];
+		foreach ( $rows as $id => $row ) {
+			$named[ (string) $row->post_name ][ (int) $id ] = $row;
+		}
+		[ $at, $unsure_at ]       = self::match( $paths, $rows, $named, $post_type, true );
+		[ $there, $unsure_there ] = self::match( $candidates, $rows, $named, $post_type, false );
+		// As a request a path is looked up for the type and attachments, as a candidate for the type alone.
+		$at    = self::ask_core( $unsure_at, $at, $post_type, $budget );
+		$there = self::ask_core( $unsure_there, $there, [ $post_type ], $budget );
+
+		$shown = self::shown_posts( $asked, $named );
+		self::prime_found( array_merge( array_values( $at ), array_values( $there ) ), $shown );
+		return [ $at, $there, $routes, self::viewable( $shown ) + self::terms( $asked ) ];
+	}
+
+	/**
+	 * How the rewrite rules route each request path (Rules::route()), and
+	 * the slugs those routes ask for, by kind.
+	 *
+	 * @param string[] $paths     Normalized paths, looked up as a request is.
+	 * @param string   $post_type Post type name.
+	 * @return array{0:array<string,array{0:bool,1:string,2:string}>,1:array<string,array<string,true>>} Routes by path, and slugs by kind.
+	 */
+	private static function routes( array $paths, string $post_type ): array {
 		$routes = [];
 		$asked  = [];
-		foreach ( $route ? array_unique( array_map( 'strval', $paths ) ) : [] as $path ) {
+		foreach ( array_unique( array_map( 'strval', $paths ) ) as $path ) {
 			$routes[ $path ]   = Rules::route( $post_type, $path );
 			[ , $kind, $slug ] = $routes[ $path ];
 			if ( '' !== $slug ) {
 				$asked[ $kind ][ $slug ] = true;
 			}
 		}
+		return [ $routes, $asked ];
+	}
 
+	/**
+	 * The slugs to read: every segment of the paths, and the slugs of the
+	 * blog posts and attachments the routes ask for.
+	 *
+	 * @param string[]                         $paths Normalized paths.
+	 * @param array<string,array<string,true>> $asked Slugs by kind.
+	 * @return string[]
+	 */
+	private static function names( array $paths, array $asked ): array {
 		$names = [];
-		foreach ( array_merge( $paths, $candidates ) as $path ) {
+		foreach ( $paths as $path ) {
 			foreach ( explode( '/', (string) $path ) as $name ) {
 				$names[ $name ] = true;
 			}
@@ -481,49 +663,79 @@ final class Batch_Resolver {
 			$names += $asked[ $kind ] ?? [];
 		}
 		unset( $names[''] );
-		if ( [] === $names ) {
-			return [ [], [], $routes, [] ];
-		}
+		return array_map( 'strval', array_keys( $names ) );
+	}
 
-		$names        = array_map( 'strval', array_keys( $names ) );
+	/**
+	 * The post types the rows are read for: the type, with attachments and,
+	 * when a route asks for a blog post, posts, where requests are looked up.
+	 *
+	 * @param string[]                         $paths     Normalized paths, looked up as a request is.
+	 * @param array<string,array<string,true>> $asked     Slugs by kind.
+	 * @param string                           $post_type Post type name.
+	 * @return string[]
+	 */
+	private static function types_read( array $paths, array $asked, string $post_type ): array {
+		if ( [] === $paths ) {
+			return [ $post_type ];
+		}
+		return isset( $asked[ Rules::KIND_POST ] ) ? [ $post_type, 'attachment', 'post' ] : [ $post_type, 'attachment' ];
+	}
+
+	/**
+	 * The rows of the types read whose slug is one of the names, by ID, in
+	 * the order core's query reads them on the post_name index.
+	 *
+	 * @param string[] $names Slugs.
+	 * @param string[] $types Post types.
+	 * @return array<int,object> Rows by ID.
+	 */
+	private static function named_rows( array $names, array $types ): array {
+		global $wpdb;
+
 		$placeholders = implode( ',', array_fill( 0, count( $names ), '%s' ) );
-		$types        = [] !== $paths ? ( isset( $asked[ Rules::KIND_POST ] ) ? [ $post_type, 'attachment', 'post' ] : [ $post_type, 'attachment' ] ) : [ $post_type ];
 		$type_list    = implode( ',', array_fill( 0, count( $types ), '%s' ) );
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- $placeholders and $type_list hold only %s, one per segment of the paths and slug a rule asks for and one per post type; core's get_page_by_path() query for every path at once, on the post_name index.
 		$rows = (array) $wpdb->get_results( $wpdb->prepare( "SELECT ID, post_name, post_parent, post_type FROM {$wpdb->posts} WHERE post_name IN ( {$placeholders} ) AND post_type IN ( {$type_list} )", ...array_merge( $names, $types ) ), OBJECT_K );
 		// Core's own query reads one slug's rows by ID on the post_name index, and its loop keeps the first or the last.
 		ksort( $rows );
+		return $rows;
+	}
 
-		$named = [];
-		foreach ( $rows as $id => $row ) {
-			$named[ (string) $row->post_name ][ (int) $id ] = $row;
-		}
-		[ $at, $unsure_at ]       = self::match( $paths, $rows, $named, $post_type, true );
-		[ $there, $unsure_there ] = self::match( $candidates, $rows, $named, $post_type, false );
-		foreach ( $unsure_at as $path ) {
+	/**
+	 * Core's own get_page_by_path() for the paths where the row order decides
+	 * between two posts at one full path, at most $budget times; past that
+	 * the path counts as UNKNOWN.
+	 *
+	 * @param string[]          $unsure    Paths to ask about.
+	 * @param array<string,int> $found     Post ID by path so far.
+	 * @param string|string[]   $post_type The type, which core reads with attachments, or the types alone.
+	 * @param int               $budget    How many more times core may be asked; lowered.
+	 * @return array<string,int> Post ID by path; a path no post uses now is absent.
+	 */
+	private static function ask_core( array $unsure, array $found, string|array $post_type, int &$budget ): array {
+		foreach ( $unsure as $path ) {
 			if ( $budget-- > 0 ) {
 				$post = get_page_by_path( $path, OBJECT, $post_type );
-				unset( $at[ $path ] );
+				unset( $found[ $path ] );
 				if ( $post instanceof WP_Post ) {
-					$at[ $path ] = (int) $post->ID;
+					$found[ $path ] = (int) $post->ID;
 				}
 			} else {
-				$at[ $path ] = self::UNKNOWN;
+				$found[ $path ] = self::UNKNOWN;
 			}
 		}
-		foreach ( $unsure_there as $path ) {
-			if ( $budget-- > 0 ) {
-				$post = get_page_by_path( $path, OBJECT, [ $post_type ] );
-				unset( $there[ $path ] );
-				if ( $post instanceof WP_Post ) {
-					$there[ $path ] = (int) $post->ID;
-				}
-			} else {
-				$there[ $path ] = self::UNKNOWN;
-			}
-		}
+		return $found;
+	}
 
-		// The blog posts and attachments the rules ask for, by slug.
+	/**
+	 * The blog posts and attachments the routes ask for, by kind and slug.
+	 *
+	 * @param array<string,array<string,true>>  $asked Slugs by kind.
+	 * @param array<string,array<int,object>>   $named Rows by slug, by ID within a slug.
+	 * @return array<string,array<string,int[]>> Post IDs by kind and slug.
+	 */
+	private static function shown_posts( array $asked, array $named ): array {
 		$shown = [];
 		foreach ( self::KIND_TYPES as $kind => $type ) {
 			foreach ( array_keys( $asked[ $kind ] ?? [] ) as $slug ) {
@@ -535,12 +747,22 @@ final class Batch_Resolver {
 				}
 			}
 		}
+		return $shown;
+	}
 
-		$ids = array_values( array_unique( array_filter( array_merge( array_values( $at ), array_values( $there ) ), static fn( int $id ): bool => $id > 0 ) ) );
+	/**
+	 * Primes the posts found at the paths, and the blog posts and attachments
+	 * the routes ask for with the pages above them: an attachment is viewable
+	 * as its parent is.
+	 *
+	 * @param int[]                             $found Post IDs found at the paths, UNKNOWN or 0 included.
+	 * @param array<string,array<string,int[]>> $shown From shown_posts().
+	 */
+	private static function prime_found( array $found, array $shown ): void {
+		$ids = array_values( array_unique( array_filter( $found, static fn( int $id ): bool => $id > 0 ) ) );
 		if ( [] !== $ids ) {
 			_prime_post_caches( $ids, false, false );
 		}
-		// An attachment is viewable as its parent is.
 		$others = [];
 		foreach ( $shown as $by_slug ) {
 			foreach ( $by_slug as $list ) {
@@ -548,14 +770,22 @@ final class Batch_Resolver {
 			}
 		}
 		self::prime_with_ancestors( array_values( array_unique( $others ) ) );
+	}
 
-		$there_now = [];
+	/**
+	 * Whether anyone can view one of the posts the routes ask for, by kind and slug.
+	 *
+	 * @param array<string,array<string,int[]>> $shown From shown_posts().
+	 * @return array<string,array<string,bool>>
+	 */
+	private static function viewable( array $shown ): array {
+		$out = [];
 		foreach ( $shown as $kind => $by_slug ) {
 			foreach ( $by_slug as $slug => $list ) {
-				$there_now[ $kind ][ $slug ] = [] !== array_filter( $list, 'is_post_publicly_viewable' );
+				$out[ $kind ][ $slug ] = [] !== array_filter( $list, 'is_post_publicly_viewable' );
 			}
 		}
-		return [ $at, $there, $routes, $there_now + self::terms( $asked ) ];
+		return $out;
 	}
 
 	/**
@@ -614,39 +844,8 @@ final class Batch_Resolver {
 		$unsure = [];
 		$types  = $attachments ? [ $post_type, 'attachment' ] : [ $post_type ];
 		foreach ( array_unique( array_map( 'strval', $paths ) ) as $path ) {
-			$segments = explode( '/', $path );
-			$reversed = array_reverse( $segments );
-			$found    = 0;
-			$matches  = [];
-			foreach ( $named[ $reversed[0] ] ?? [] as $page ) {
-				if ( ! in_array( (string) $page->post_type, $types, true ) ) {
-					continue;
-				}
-				$count = 0;
-				$up    = $page;
-				while ( 0 !== (int) $up->post_parent ) {
-					$parent = $rows[ (int) $up->post_parent ] ?? null;
-					// Core only climbs through rows of the path's own slugs and types.
-					if ( null === $parent || ! in_array( (string) $parent->post_name, $segments, true ) || ! in_array( (string) $parent->post_type, $types, true ) ) {
-						break;
-					}
-					++$count;
-					if ( ! isset( $reversed[ $count ] ) || (string) $parent->post_name !== $reversed[ $count ] ) {
-						break;
-					}
-					$up = $parent;
-				}
-				if ( 0 === (int) $up->post_parent && count( $reversed ) === $count + 1 && (string) $up->post_name === $reversed[ $count ] ) {
-					$matches[ (string) $page->post_type ][] = (int) $page->ID;
-				}
-			}
-			// As a request the first post of the type wins, or else the last attachment; as a candidate the last match.
-			// Either way two of those leave it to the order.
-			$deciding = $attachments && isset( $matches[ $post_type ] ) ? $matches[ $post_type ] : array_merge( [], ...array_values( $matches ) );
-			if ( [] !== $deciding ) {
-				$found = $attachments && isset( $matches[ $post_type ] ) ? $deciding[0] : (int) end( $deciding );
-			}
-			if ( count( $deciding ) > 1 ) {
+			[ $found, $several ] = self::decide( self::full_matches( $path, $rows, $named, $types ), $post_type, $attachments );
+			if ( $several ) {
 				$unsure[] = $path;
 			}
 			if ( $found > 0 ) {
@@ -654,6 +853,78 @@ final class Batch_Resolver {
 			}
 		}
 		return [ $out, $unsure ];
+	}
+
+	/**
+	 * The posts at a full path, by type, in the order the rows were read: each
+	 * row with the path's last slug whose parents, climbed as core climbs
+	 * them, spell the rest of it up to the top level.
+	 *
+	 * @param string                          $path  Normalized path.
+	 * @param array<int,object>               $rows  Rows by ID.
+	 * @param array<string,array<int,object>> $named The same rows by slug, by ID within a slug.
+	 * @param string[]                        $types The post types that take part.
+	 * @return array<string,int[]> Post IDs by type.
+	 */
+	private static function full_matches( string $path, array $rows, array $named, array $types ): array {
+		$segments = explode( '/', $path );
+		$matches  = [];
+		foreach ( $named[ (string) end( $segments ) ] ?? [] as $page ) {
+			if ( in_array( (string) $page->post_type, $types, true ) && self::climbs_to_top( $page, $rows, $segments, $types ) ) {
+				$matches[ (string) $page->post_type ][] = (int) $page->ID;
+			}
+		}
+		return $matches;
+	}
+
+	/**
+	 * Whether a row's parents spell its path up to the top level, climbed as
+	 * get_page_by_path() climbs them: only through rows of the path's own
+	 * slugs and types.
+	 *
+	 * @param object            $page     The row with the path's last slug.
+	 * @param array<int,object> $rows     Rows by ID.
+	 * @param string[]          $segments The path's segments.
+	 * @param string[]          $types    The post types that take part.
+	 * @return bool
+	 */
+	private static function climbs_to_top( object $page, array $rows, array $segments, array $types ): bool {
+		$reversed = array_reverse( $segments );
+		$count    = 0;
+		$up       = $page;
+		while ( 0 !== (int) $up->post_parent ) {
+			$parent = $rows[ (int) $up->post_parent ] ?? null;
+			// Core only climbs through rows of the path's own slugs and types.
+			if ( null === $parent || ! in_array( (string) $parent->post_name, $segments, true ) || ! in_array( (string) $parent->post_type, $types, true ) ) {
+				break;
+			}
+			++$count;
+			if ( ! isset( $reversed[ $count ] ) || (string) $parent->post_name !== $reversed[ $count ] ) {
+				break;
+			}
+			$up = $parent;
+		}
+		return 0 === (int) $up->post_parent && count( $reversed ) === $count + 1 && (string) $up->post_name === $reversed[ $count ];
+	}
+
+	/**
+	 * Which of the posts at a full path core's loop keeps: as a request the
+	 * first post of the type, or else the last attachment; as a candidate the
+	 * last match. Either way two of those leave it to the order.
+	 *
+	 * @param array<string,int[]> $matches     Post IDs by type, from full_matches().
+	 * @param string              $post_type   Post type name.
+	 * @param bool                $attachments Whether the path is looked up as a request.
+	 * @return array{0:int,1:bool} The post kept, 0 for none, and whether the order decides.
+	 */
+	private static function decide( array $matches, string $post_type, bool $attachments ): array {
+		$first    = $attachments && isset( $matches[ $post_type ] );
+		$deciding = $first ? $matches[ $post_type ] : array_merge( [], ...array_values( $matches ) );
+		$found    = 0;
+		if ( [] !== $deciding ) {
+			$found = $first ? $deciding[0] : (int) end( $deciding );
+		}
+		return [ $found, count( $deciding ) > 1 ];
 	}
 
 	/**
