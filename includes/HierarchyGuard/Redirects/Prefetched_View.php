@@ -245,7 +245,7 @@ final class Prefetched_View implements Ledger_View {
 			return false;
 		}
 		// A path with no route read is taken as showing something.
-		return Rules::is_404( $this->routes[ $path ] ?? [ false, 'other', '' ], $there > 0 ? $this->post( $there ) : null, fn( string $kind, string $slug ): bool => $this->shown[ $kind ][ $slug ] ?? false );
+		return Rules::is_404( $this->routes[ $path ] ?? [ false, Rules::KIND_OTHER, '' ], $there > 0 ? $this->post( $there ) : null, fn( string $kind, string $slug ): bool => $this->shown[ $kind ][ $slug ] ?? false );
 	}
 
 	/**

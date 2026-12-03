@@ -19,6 +19,7 @@ use Yoast\PHPUnitPolyfills\TestCases\TestCase;
 /**
  * @covers \HierarchyGuard\Redirects\Prefetched_View
  * @covers \HierarchyGuard\Redirects\Batch_Resolver
+ * @covers \HierarchyGuard\Redirects\Rules
  */
 final class BatchResolverTest extends TestCase {
 
@@ -56,6 +57,35 @@ final class BatchResolverTest extends TestCase {
 
 		$this->assertSame( [ Rules::ROOT, null, Rules::ROOT, null ], $found );
 		$this->assertSame( 1, $reads );
+	}
+
+	public function test_every_route_kind_has_its_own_answer_to_whether_a_request_is_a_404(): void {
+		$kinds   = array_filter( ( new \ReflectionClass( Rules::class ) )->getConstants(), static fn( string $name ): bool => str_starts_with( $name, 'KIND_' ), ARRAY_FILTER_USE_KEY );
+		$exists  = static fn( string $kind, string $slug ): bool => 'there' === $slug;
+		$answers = [];
+		foreach ( $kinds as $name => $kind ) {
+			$answers[ $name ] = [ $kind, Rules::is_404( [ false, $kind, 'there' ], null, $exists ), Rules::is_404( [ false, $kind, 'gone' ], null, $exists ) ];
+		}
+
+		$this->assertSame(
+			[
+				'KIND_OWN'        => [ 'own', true, true ],
+				'KIND_POST'       => [ 'post', false, true ],
+				'KIND_ATTACHMENT' => [ 'attachment', false, true ],
+				'KIND_CATEGORY'   => [ 'category', false, true ],
+				'KIND_TAG'        => [ 'tag', false, true ],
+				'KIND_NONE'       => [ 'none', true, true ],
+				'KIND_OTHER'      => [ 'other', false, false ],
+			],
+			$answers,
+			'Its value, then whether a request is a 404 when what the rule asks for is there, and when it is gone. With no post at the path a type\'s own rule shows nothing.'
+		);
+	}
+
+	public function test_a_route_kind_the_404_model_does_not_know_fails_loudly(): void {
+		$this->expectException( \UnhandledMatchError::class );
+
+		Rules::is_404( [ false, 'feed', '' ], null, static fn(): bool => true );
 	}
 
 	public function test_a_path_shown_and_a_path_not_looked_up_are_told_apart(): void {

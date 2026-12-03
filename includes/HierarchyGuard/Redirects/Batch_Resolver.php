@@ -57,6 +57,22 @@ final class Batch_Resolver {
 	public const FALLBACKS = 20;
 
 	/**
+	 * The post type the route kinds that ask for a post read, by kind.
+	 */
+	private const KIND_TYPES = [
+		Rules::KIND_POST       => 'post',
+		Rules::KIND_ATTACHMENT => 'attachment',
+	];
+
+	/**
+	 * The taxonomy the route kinds that ask for an archive read, by kind.
+	 */
+	private const KIND_TAXONOMIES = [
+		Rules::KIND_CATEGORY => 'category',
+		Rules::KIND_TAG      => 'post_tag',
+	];
+
+	/**
 	 * The page each path is redirected to, for every path at once, as far as
 	 * a model of the server can tell it: the request must be a 404 by
 	 * Rules::is_404(), and Rules::resolve() must lead to the page, on facts
@@ -461,7 +477,7 @@ final class Batch_Resolver {
 				$names[ $name ] = true;
 			}
 		}
-		foreach ( [ 'post', 'attachment' ] as $kind ) {
+		foreach ( array_keys( self::KIND_TYPES ) as $kind ) {
 			$names += $asked[ $kind ] ?? [];
 		}
 		unset( $names[''] );
@@ -471,7 +487,7 @@ final class Batch_Resolver {
 
 		$names        = array_map( 'strval', array_keys( $names ) );
 		$placeholders = implode( ',', array_fill( 0, count( $names ), '%s' ) );
-		$types        = [] !== $paths ? ( isset( $asked['post'] ) ? [ $post_type, 'attachment', 'post' ] : [ $post_type, 'attachment' ] ) : [ $post_type ];
+		$types        = [] !== $paths ? ( isset( $asked[ Rules::KIND_POST ] ) ? [ $post_type, 'attachment', 'post' ] : [ $post_type, 'attachment' ] ) : [ $post_type ];
 		$type_list    = implode( ',', array_fill( 0, count( $types ), '%s' ) );
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- $placeholders and $type_list hold only %s, one per segment of the paths and slug a rule asks for and one per post type; core's get_page_by_path() query for every path at once, on the post_name index.
 		$rows = (array) $wpdb->get_results( $wpdb->prepare( "SELECT ID, post_name, post_parent, post_type FROM {$wpdb->posts} WHERE post_name IN ( {$placeholders} ) AND post_type IN ( {$type_list} )", ...array_merge( $names, $types ) ), OBJECT_K );
@@ -509,11 +525,11 @@ final class Batch_Resolver {
 
 		// The blog posts and attachments the rules ask for, by slug.
 		$shown = [];
-		foreach ( [ 'post', 'attachment' ] as $kind ) {
+		foreach ( self::KIND_TYPES as $kind => $type ) {
 			foreach ( array_keys( $asked[ $kind ] ?? [] ) as $slug ) {
 				$shown[ $kind ][ (string) $slug ] = [];
 				foreach ( $named[ (string) $slug ] ?? [] as $id => $row ) {
-					if ( $kind === (string) $row->post_type ) {
+					if ( $type === (string) $row->post_type ) {
 						$shown[ $kind ][ (string) $slug ][] = (int) $id;
 					}
 				}
@@ -551,10 +567,7 @@ final class Batch_Resolver {
 	 * @return array<string,array<string,bool>> By kind and slug.
 	 */
 	private static function terms( array $asked ): array {
-		$taxonomies = [
-			'category' => 'category',
-			'tag'      => 'post_tag',
-		];
+		$taxonomies = self::KIND_TAXONOMIES;
 		$out        = [];
 		$slugs      = [];
 		foreach ( $taxonomies as $kind => $taxonomy ) {

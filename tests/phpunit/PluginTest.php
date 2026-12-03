@@ -352,20 +352,16 @@ final class PluginTest extends WP_UnitTestCase {
 				"Pairs_Blocks::trash_blocks 'trash'"       => 1,
 				// Core's trash status, for the slug core gives a page it trashes.
 				"Paths::trashed_slug 'trash'"              => 1,
-				// The route kind other.
-				"Prefetched_View::is_404 'other'"          => 1,
 				// Each redirect plugin's active field.
 				"Providers::all 'active'"                  => 7,
 				"Records::page_reason 'trash'"             => 1,
 				"Records::reachable 'trash'"               => 1,
 				"Request::core_bulk 'trash'"               => 1,
 				"Request::loop 'trash'"                    => 1,
-				// The route kinds none and other.
-				"Rules::is_404 'none'"                     => 1,
-				"Rules::kind 'other'"                      => 1,
+				// The route kinds none and other, a closed set of their own, which share their values with the unresolved reason and the origin.
+				"Rules::KIND_NONE 'none'"                  => 1,
+				"Rules::KIND_OTHER 'other'"                => 1,
 				"Rules::rewrite_once 'trash'"              => 1,
-				"Rules::route 'none'"                      => 1,
-				"Rules::route 'other'"                     => 1,
 				// Core's key for a plugin's Settings link.
 				"Settings_Page::action_links 'settings'"   => 1,
 				"Subtree::NOT_LIVE 'trash'"                => 1,

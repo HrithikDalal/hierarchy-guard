@@ -35,6 +35,20 @@ final class Rules {
 	public const ROOT = 0;
 
 	/**
+	 * The kinds of rule route() finds, by what the rule's query asks for:
+	 * the post of the type at the path, a blog post, an attachment, a
+	 * category or tag archive by its slug, no rule at all, or a rule the
+	 * 404 model does not look into.
+	 */
+	public const KIND_OWN        = 'own';
+	public const KIND_POST       = 'post';
+	public const KIND_ATTACHMENT = 'attachment';
+	public const KIND_CATEGORY   = 'category';
+	public const KIND_TAG        = 'tag';
+	public const KIND_NONE       = 'none';
+	public const KIND_OTHER      = 'other';
+
+	/**
 	 * The publicly viewable post an old path now leads to, the URL a record's
 	 * URL target sends it to, or null. A record with a URL target answers
 	 * its exact old path and ends the rounds. The code chosen on the first
@@ -202,17 +216,17 @@ final class Rules {
 	 * matches when a page with a status it shows is at the path: whether one
 	 * is there is the request lookup's to tell, so that rule is noted and the
 	 * rules after it are walked on. The rule found is named by what its query
-	 * asks for:
+	 * asks for, one of the KIND_ constants:
 	 *
-	 * - `own`: the post of the type at the path: the page rule with no check,
-	 *   or the type's own rule;
-	 * - `post`: a blog post, by its slug alone: a category or a date the rule
-	 *   names as well does not change which post the query finds, or only
-	 *   narrows it;
-	 * - `attachment`: an attachment, by its slug;
-	 * - `category`, `tag`: the archive of a category or tag, by its slug;
-	 * - `none`: no rule matches, so the request is a 404;
-	 * - `other`: any other rule, as another type's, a taxonomy's, an
+	 * - KIND_OWN: the post of the type at the path: the page rule with no
+	 *   check, or the type's own rule;
+	 * - KIND_POST: a blog post, by its slug alone: a category or a date the
+	 *   rule names as well does not change which post the query finds, or
+	 *   only narrows it;
+	 * - KIND_ATTACHMENT: an attachment, by its slug;
+	 * - KIND_CATEGORY, KIND_TAG: the archive of a category or tag, by its slug;
+	 * - KIND_NONE: no rule matches, so the request is a 404;
+	 * - KIND_OTHER: any other rule, as another type's, a taxonomy's, an
 	 *   author's, a date's, a feed's, a verbose page rule for part of the path
 	 *   or one this type cannot answer for. What it shows is not looked into.
 	 *
@@ -223,7 +237,7 @@ final class Rules {
 	public static function route( string $post_type, string $path ): array {
 		global $wp_rewrite;
 
-		$other = [ false, 'other', '' ];
+		$other = [ false, self::KIND_OTHER, '' ];
 		$rules = $wp_rewrite instanceof WP_Rewrite ? $wp_rewrite->wp_rewrite_rules() : [];
 		if ( ! is_array( $rules ) || [] === $rules ) {
 			// With no rules WordPress reads no permalink at all.
@@ -254,7 +268,7 @@ final class Rules {
 			}
 			return array_merge( [ $page ], self::kind( self::vars( (string) $query, $matches ), $post_type, $path ) );
 		}
-		return [ $page, 'none', '' ];
+		return [ $page, self::KIND_NONE, '' ];
 	}
 
 	/**
@@ -264,30 +278,26 @@ final class Rules {
 	 * page rule and a type's own rule find it: it is shown when anyone can
 	 * view it. A verbose page rule passes over it when its status does not
 	 * let it match, and the next rule decides. A rule this model does not
-	 * look into is taken to show something.
+	 * look into (KIND_OTHER) is taken to show something. A kind that is not
+	 * one of the KIND_ constants fails loudly rather than reading as either.
 	 *
 	 * @param array{0:bool,1:string,2:string} $route  From route().
 	 * @param WP_Post|null                    $at     The post at the path, as the page rule finds it.
-	 * @param callable                        $exists Whether what a rule asks for is there: fn( string $kind, string $slug ): bool, for a kind of `post`, `attachment`, `category` or `tag`, a post anyone can view or a term.
+	 * @param callable                        $exists Whether what a rule asks for is there: fn( string $kind, string $slug ): bool, for KIND_POST, KIND_ATTACHMENT, KIND_CATEGORY or KIND_TAG, a post anyone can view or a term.
 	 * @return bool
+	 * @throws \UnhandledMatchError For a kind that is none of the KIND_ constants.
 	 */
 	public static function is_404( array $route, ?WP_Post $at, callable $exists ): bool {
 		[ $page, $kind, $slug ] = $route;
 		if ( $page && $at instanceof WP_Post && self::page_rule_matches( $at ) ) {
 			return ! is_post_publicly_viewable( $at );
 		}
-		switch ( $kind ) {
-			case 'own':
-				return ! ( $at instanceof WP_Post && is_post_publicly_viewable( $at ) );
-			case 'none':
-				return true;
-			case 'post':
-			case 'attachment':
-			case 'category':
-			case 'tag':
-				return ! $exists( $kind, $slug );
-		}
-		return false;
+		return match ( $kind ) {
+			self::KIND_OWN   => ! ( $at instanceof WP_Post && is_post_publicly_viewable( $at ) ),
+			self::KIND_NONE  => true,
+			self::KIND_POST, self::KIND_ATTACHMENT, self::KIND_CATEGORY, self::KIND_TAG => ! $exists( $kind, $slug ),
+			self::KIND_OTHER => false,
+		};
 	}
 
 	/**
@@ -315,30 +325,30 @@ final class Rules {
 	private static function kind( array $vars, string $post_type, string $path ): array {
 		$keys  = array_keys( $vars );
 		$only  = static fn( string ...$allowed ): bool => [] === array_diff( $keys, $allowed );
-		$other = [ 'other', '' ];
+		$other = [ self::KIND_OTHER, '' ];
 		if ( isset( $vars['pagename'] ) ) {
 			// The page rule with no verbose check, or a hierarchical type's own rule when the type has no query variable.
 			$type = $vars['post_type'] ?? 'page';
 			$own  = $type === $post_type && $only( 'pagename', 'post_type' );
-			return $own && $path === $vars['pagename'] ? [ 'own', '' ] : $other;
+			return $own && $path === $vars['pagename'] ? [ self::KIND_OWN, '' ] : $other;
 		}
 		$object = 'page' !== $post_type ? get_post_type_object( $post_type ) : null;
 		$var    = null !== $object && is_string( $object->query_var ) ? $object->query_var : '';
 		if ( '' !== $var && isset( $vars[ $var ] ) ) {
-			return $only( $var ) && $path === $vars[ $var ] ? [ 'own', '' ] : $other;
+			return $only( $var ) && $path === $vars[ $var ] ? [ self::KIND_OWN, '' ] : $other;
 		}
 		if ( isset( $vars['attachment'] ) ) {
-			return $only( 'attachment' ) ? [ 'attachment', $vars['attachment'] ] : $other;
+			return $only( 'attachment' ) ? [ self::KIND_ATTACHMENT, $vars['attachment'] ] : $other;
 		}
 		if ( isset( $vars['name'] ) ) {
-			return $only( 'name', 'category_name', 'year', 'monthnum', 'day', 'hour', 'minute', 'second', 'author_name' ) ? [ 'post', $vars['name'] ] : $other;
+			return $only( 'name', 'category_name', 'year', 'monthnum', 'day', 'hour', 'minute', 'second', 'author_name' ) ? [ self::KIND_POST, $vars['name'] ] : $other;
 		}
 		if ( isset( $vars['category_name'] ) ) {
 			// The query reads a category path by its last slug.
-			return $only( 'category_name' ) ? [ 'category', wp_basename( $vars['category_name'] ) ] : $other;
+			return $only( 'category_name' ) ? [ self::KIND_CATEGORY, wp_basename( $vars['category_name'] ) ] : $other;
 		}
 		if ( isset( $vars['tag'] ) ) {
-			return $only( 'tag' ) ? [ 'tag', $vars['tag'] ] : $other;
+			return $only( 'tag' ) ? [ self::KIND_TAG, $vars['tag'] ] : $other;
 		}
 		return $other;
 	}
