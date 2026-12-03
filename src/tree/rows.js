@@ -443,8 +443,8 @@ export function childRow( template, child, context ) {
 			);
 		}
 		const column = Array.from( source.classList )
-			.find( ( name ) => name.startsWith( 'column-' ) )
-			?.slice( 'column-'.length );
+			.find( ( name ) => name.startsWith( contract.CORE_COLUMN ) )
+			?.slice( contract.CORE_COLUMN.length );
 		if ( 'title' === column && source.hasAttribute( 'aria-label' ) ) {
 			// WordPress 7.1 names the row by its title alone, or "no title".
 			cell.setAttribute(
@@ -476,7 +476,7 @@ export function statusRow( template, parent, level ) {
 	row.dataset.level = String( level );
 	const cell = el( doc, 'td', 'colspanchange' );
 	cell.colSpan = Array.from( template.children ).filter(
-		( source ) => ! source.classList.contains( 'hidden' )
+		( source ) => ! source.classList.contains( contract.CORE_HIDDEN_COLUMN )
 	).length;
 	row.appendChild( cell );
 	return { row, cell };
