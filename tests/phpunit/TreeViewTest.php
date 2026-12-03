@@ -299,7 +299,7 @@ final class TreeViewTest extends WP_UnitTestCase {
 
 		$_GET = [ 'post_type' => 'page' ];
 		$this->assertSame( '<a href="' . esc_url( Tree_View::url( 'page' ) ) . '">Tree</a>', $this->tree->views( [] )['hierarchy_guard_tree'] );
-		$this->assertStringContainsString( 'post_type=page&#038;hierarchy_guard_view=tree', esc_url( Tree_View::url( 'page' ) ) );
+		$this->assertSame( admin_url( 'edit.php?post_type=page&hierarchy_guard_view=tree' ), Tree_View::url( 'page' ) );
 	}
 
 	public function test_loading_the_tree_hooks_its_pieces_into_core_s_list(): void {
