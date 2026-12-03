@@ -24,9 +24,10 @@ if ( ! defined( 'ABSPATH' ) ) {
 /**
  * The block sources: one per page a save moved or renamed, one per root of a
  * trash change that is still in the trash. A block names its old path, its
- * head, the page its new URLs start under, the first-level pages its walk
- * starts from, and whether reading those stopped at the count cap. Once the page a save moved, or a trashed parent whose subpages
- * moved up, is deleted for good, the change has no blocks: its list is gone.
+ * head, the path its new URLs start under, the first-level pages its walk
+ * starts from, and whether reading those stopped at the count cap. Once the
+ * page a save moved, or a trashed parent whose subpages moved up, is deleted
+ * for good, the change has no blocks: its list is gone.
  */
 final class Pairs_Blocks {
 
@@ -94,8 +95,6 @@ final class Pairs_Blocks {
 				'base'     => Paths::uri( $post ),
 				'from'     => $id,
 				'children' => [],
-				// The save recorded the old path on the page, so the resolver leads it there.
-				'target'   => $id,
 				'capped'   => false,
 			];
 		}
@@ -202,7 +201,6 @@ final class Pairs_Blocks {
 			'from'     => 0,
 			// The markers keep each subpage's slug from before the move.
 			'children' => $children,
-			'target'   => $to,
 			// The moved markers are read one past the cap, before the subpages in the trash since are left out.
 			'capped'   => $capped,
 		];

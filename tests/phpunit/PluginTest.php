@@ -346,8 +346,6 @@ final class PluginTest extends WP_UnitTestCase {
 				// Core's author-other row class.
 				"Overview::row_classes 'other'"            => 1,
 				"Overview::trash_link 'trash'"             => 1,
-				// The dropped pairs' blocks under the Trash, an array key.
-				"Pairs::dropped 'trashed'"                 => 1,
 				"Pairs_Blocks::live_target 'trash'"        => 1,
 				"Pairs_Blocks::trash_blocks 'trash'"       => 1,
 				// Core's trash status, for the slug core gives a page it trashes.

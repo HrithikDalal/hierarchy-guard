@@ -327,7 +327,6 @@ final class PairsTest extends WP_UnitTestCase {
 						'status'  => 'publish',
 					],
 				],
-				'target'   => $this->ids['company'],
 				'capped'   => false,
 			],
 		];
@@ -502,6 +501,21 @@ final class PairsTest extends WP_UnitTestCase {
 		);
 	}
 
+	public function test_a_saved_page_s_old_url_another_page_s_record_sends_to_a_url_is_listed_with_that_url(): void {
+		$change = $this->rename( $this->ids['about'], 'about-us' );
+		// Afterwards, a page takes /company/about/ and leaves it, and an administrator sends its record to a URL.
+		$taker = $this->page( 'about', $this->ids['company'] );
+		$this->rename( $taker, 'about-y' );
+		$records = new Records( new Ledger() );
+		$this->assertTrue( $records->save( Records::id( $taker, 'page', 'company/about' ), 'https://example.org/y/', null ) );
+
+		$collected = $this->pairs->collect_change( $change );
+
+		$this->assertSame( [ '/company/about/ -> https://example.org/y/' ], $this->lines( $collected ), 'The server sends the old URL to the URL the other record holds.' );
+		$this->assertSame( [], $this->pairs->page( $collected, 1, 20 )['unresolved'] );
+		$this->assertSame( 'https://example.org/y/', $this->target_on_request( 'company/about' )['url'] ?? '' );
+	}
+
 	public function test_trashes_and_saves_list_pairs_and_restores_do_not(): void {
 		$this->assertTrue( Pairs_Blocks::lists_pairs( Change_Log::ACTION_TRASH ) );
 		$this->assertTrue( Pairs_Blocks::lists_pairs( Change_Log::ACTION_SAVE ) );
@@ -616,10 +630,10 @@ final class PairsTest extends WP_UnitTestCase {
 
 		$this->assertSame(
 			[
-				'company/about/team' => $this->ids['company'],
-				'company/about'      => $this->ids['company'],
+				'company/about/team' => 'company',
+				'company/about'      => 'company',
 			],
-			array_column( Pairs_Blocks::change_blocks( $change ), 'target', 'old' ),
+			array_column( Pairs_Blocks::change_blocks( $change ), 'base', 'old' ),
 			'Team\'s subpage moved up under About, and About\'s trash moved it on under Company.'
 		);
 		$this->assertSame( $this->ids['company'], Trash_Handler::moves_under( get_post( $this->ids['about'] ) ), 'Where the Trash moves About\'s subpages.' );
@@ -1008,7 +1022,6 @@ final class PairsTest extends WP_UnitTestCase {
 					'base'     => 'company/about-us',
 					'from'     => $this->ids['about'],
 					'children' => [],
-					'target'   => $this->ids['about'],
 					'capped'   => false,
 				],
 			],
