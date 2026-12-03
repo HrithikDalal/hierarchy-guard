@@ -85,11 +85,11 @@ final class Pairs {
 	 * A block is skipped when its old path has no URL (plain permalinks, or a
 	 * type without a permastruct), or when it leads where it already is; when
 	 * its pages now sit under the trash, only its own old path is checked. A
-	 * block whose old path a live page
-	 * uses now is unresolved, as the served check finds: redirect plugins
-	 * redirect before WordPress looks, so listing it would hide that page.
-	 * Its old subpage paths no published page uses are still listed, as the
-	 * resolver serves them.
+	 * block whose old path WordPress shows something at now, a page, a blog
+	 * post, an attachment or an archive, is unresolved, as the served check
+	 * finds: redirect plugins redirect before WordPress looks, so listing it
+	 * would hide what is shown there. Its old subpage paths no published page
+	 * uses are still listed, as the resolver serves them.
 	 *
 	 * Each first-level page is listed at its old segment under the block's old
 	 * path, and the pages below it at their current slugs. Last, every pair,
@@ -116,7 +116,7 @@ final class Pairs {
 		// listed, in one query.
 		$heads  = array_map( static fn( array $block ): string => (string) $block['old'], $open );
 		$facts  = Batch_Resolver::ledger_facts( Batch_Resolver::prefixes( array_merge( array_column( $listing['pairs'], 'old' ), $heads ) ), $post_type );
-		$unsent = self::unsent_reasons( $open, $listing, $post_type, Batch_Resolver::holders( $heads, $facts ) );
+		$unsent = self::unsent_reasons( $open, $listing, Batch_Resolver::holders( $heads, $facts ) );
 
 		return [
 			'post_type'  => $post_type,
@@ -228,30 +228,24 @@ final class Pairs {
 	}
 
 	/**
-	 * The row each block's own old path gets if the server sends it nowhere,
-	 * by block index: in use when a page anyone can view is at it now, as
-	 * the server then shows that page; else the block's own reason when its
-	 * head has no page of the change to lead to (a trash, or a page not
+	 * The row each block's own old path gets if the server sends it nowhere
+	 * and shows nothing there, by block index: the block's own reason when
+	 * its head has no page of the change to lead to (a trash, or a page not
 	 * published now); else in the trash when the newest live page that held
 	 * it sits under the trash, as the resolver passes over that holder; else
 	 * nothing served. Only unserved() reads it, after the served check.
 	 *
-	 * @param array<int,array<string,mixed>>           $open      Blocks by index.
-	 * @param array<string,mixed>                      $listing   From listing().
-	 * @param string                                   $post_type Post type name.
-	 * @param array<string,array{id:int,trashed:bool}> $holders   From Batch_Resolver::holders(), for the blocks' own old paths.
+	 * @param array<int,array<string,mixed>>           $open    Blocks by index.
+	 * @param array<string,mixed>                      $listing From listing().
+	 * @param array<string,array{id:int,trashed:bool}> $holders From Batch_Resolver::holders(), for the blocks' own old paths.
 	 * @return array<int,string> One of the REASON_ constants, by block index.
 	 */
-	private static function unsent_reasons( array $open, array $listing, string $post_type, array $holders ): array {
-		$owners = Batch_Resolver::owners( array_map( static fn( array $block ): string => (string) $block['old'], $open ), $post_type );
-		$out    = [];
+	private static function unsent_reasons( array $open, array $listing, array $holders ): array {
+		$out = [];
 		foreach ( array_keys( $listing['heads'] ) as $i ) {
 			$index = $listing['block_of'][ $i ];
 			$old   = $listing['pairs'][ $i ]['old'];
-			$owner = $owners[ $old ] ?? 0;
-			if ( $owner > 0 && is_post_publicly_viewable( $owner ) ) {
-				$out[ $index ] = self::REASON_IN_USE;
-			} elseif ( 0 === $listing['pairs'][ $i ]['id'] ) {
+			if ( 0 === $listing['pairs'][ $i ]['id'] ) {
 				$out[ $index ] = (string) $open[ $index ]['reason'];
 			} else {
 				$out[ $index ] = ( $holders[ $old ]['trashed'] ?? false ) ? self::REASON_TRASH : self::REASON_NONE;
@@ -269,11 +263,13 @@ final class Pairs {
 	 * the old path by the 404 model, rewritten round by round to that page,
 	 * with no type the server tries first taking it. A published page at the
 	 * old path, as under a hidden page there now, is reached before any
-	 * redirect. What the resolver does not serve is not listed; a block's own
-	 * old path it serves elsewhere, or that something else is shown at, is in
-	 * use, and one
-	 * it serves nowhere leads nowhere, or is in the trash when the newest live
-	 * page that held it sits under the trash. A pair the server answers with a
+	 * redirect. What the resolver does not serve is not listed. A block's own
+	 * old path it serves elsewhere, or that something is shown at, is in use.
+	 * One it serves nowhere with nothing shown there gets the block's own
+	 * reason when it has no page of the change to lead to; else it is in the
+	 * trash when the newest live page that held it sits under the trash, or
+	 * it leads nowhere. The served check alone tells these apart: it looks
+	 * every request up. A pair the server answers with a
 	 * 302, as a restore from the trash could still undo it, is temporary. A
 	 * pair the server sends to a URL target, whichever record holds it, is
 	 * listed with that URL, and a code chosen on that record decides whether

@@ -77,8 +77,10 @@ final class Batch_Resolver {
 	 * a model of the server can tell it: the request must be a 404 by
 	 * Rules::is_404(), and Rules::resolve() must lead to the page, on facts
 	 * read ahead. Where the model cannot tell for sure, the path is not
-	 * served. A path with more segments than the server's cap is not served.
-	 * The server tries a type whose rewrite prefix starts the request before
+	 * served. A path with more segments than the server's cap is not served,
+	 * though whether something is shown there is still told. Every request is
+	 * looked up before it is answered, so NOT_404 is exact: a path the rules
+	 * lead nowhere is looked up too. The server tries a type whose rewrite prefix starts the request before
 	 * this one, longest prefix first, so a path one of those resolves is that
 	 * post's. A path redirected to a post of this type is temporary when the
 	 * server would answer it with a 302: a restore from the trash could still
@@ -91,13 +93,13 @@ final class Batch_Resolver {
 	 * @param array<string,array{live:int,held:bool,newest:bool,trashed:int[],target?:array{url:string,code:int}|null}> $facts     Ledger facts read so far, by path; more are added, for every path.
 	 * @param array<string,true>|null                 $temporary Set to the paths redirected by this type's records that are temporary.
 	 * @param array<string,array{url:string,code:int}>|null $chosen Set to the URL target and the chosen code of each path this type's records answer with an override.
-	 * @return array<string,int> Post ID by path, a post of another type when the server tries that type first; 0 for none, NOT_404 when something is known to be shown there, URL for a URL target.
+	 * @return array<string,int> Post ID by path, a post of another type when the server tries that type first; 0 for none, NOT_404 when something is shown there, URL for a URL target.
 	 */
 	public static function served( array $paths, string $post_type, array &$facts, ?array &$temporary = null, ?array &$chosen = null ): array {
 		$out     = [];
 		$held    = [];
 		$answers = [];
-		$ours    = self::run( self::within_room( $paths, $post_type, $out ), $post_type, $facts, true, $held, $answers );
+		$ours    = self::within_room( self::run( $paths, $post_type, $facts, true, $held, $answers ), $post_type, $out );
 		$found   = self::tried_first( $ours, $post_type );
 
 		$chains = [];
@@ -123,26 +125,27 @@ final class Batch_Resolver {
 	}
 
 	/**
-	 * The paths the server looks up: those not too deep for the type's room
-	 * (Server::too_deep()). The server refuses a deeper request before it
-	 * looks anything up, so each of those is answered 0 here.
+	 * The answers for the paths the server may redirect: those not too deep
+	 * for the type's room (Server::too_deep()). The server redirects no
+	 * deeper request, so each of those is answered NOT_404 when something
+	 * is shown there, else 0, and goes no further.
 	 *
-	 * @param string[]          $paths     Normalized old paths.
+	 * @param array<string,int> $ours      This type's answers, by path.
 	 * @param string            $post_type Post type name.
-	 * @param array<string,int> $out       Answers by path; 0 is added for each path past the room.
-	 * @return string[] The paths within it, once each.
+	 * @param array<string,int> $out       Answers by path; one is added for each path past the room.
+	 * @return array<string,int> The answers for the paths within it.
 	 */
-	private static function within_room( array $paths, string $post_type, array &$out ): array {
+	private static function within_room( array $ours, string $post_type, array &$out ): array {
 		$within = [];
-		foreach ( $paths as $path ) {
+		foreach ( $ours as $path => $target ) {
 			$path = (string) $path;
 			if ( Server::too_deep( $post_type, $path ) ) {
-				$out[ $path ] = 0;
+				$out[ $path ] = self::NOT_404 === $target ? self::NOT_404 : 0;
 				continue;
 			}
-			$within[ $path ] = true;
+			$within[ $path ] = $target;
 		}
-		return array_map( 'strval', array_keys( $within ) );
+		return $within;
 	}
 
 	/**
@@ -378,6 +381,11 @@ final class Batch_Resolver {
 		try {
 			// Only a 404 reaches the resolver.
 			$target = ! $requests || $view->is_404( $start, $post_type ) ? Rules::resolve( $view, $post_type, $start, $temporary, $trace, $code ) : null;
+			if ( null === $target && $requests && ! $view->knows( $start ) ) {
+				// Something may be shown there: the request is looked up before it is answered.
+				$view->keep();
+				return $start;
+			}
 			if ( null === $target ) {
 				$result['out'][ $start ] = $view->knows( $start ) && ! $view->is_404( $start, $post_type ) ? self::NOT_404 : 0;
 				return null;
@@ -564,21 +572,6 @@ final class Batch_Resolver {
 	}
 
 	/**
-	 * The post at each path now, the way get_page_by_path() finds it, for every
-	 * path in one query: rows whose slug is one of the path's segments, matched
-	 * from the last segment up through their parents to the top level, a post
-	 * of the type winning over an attachment. The posts found are primed.
-	 *
-	 * @param string[] $paths     Normalized paths.
-	 * @param string   $post_type Post type name.
-	 * @return array<string,int> Post ID by path, UNKNOWN past the fallbacks; a path no post uses now is absent.
-	 */
-	public static function owners( array $paths, string $post_type ): array {
-		$budget = self::FALLBACKS;
-		return self::lookup( $paths, [], $post_type, $budget, false )[0];
-	}
-
-	/**
 	 * get_page_by_path() for many paths in one query, two ways: as the main
 	 * query looks a request up, for the type and attachments with the first
 	 * post of the type winning; and as the resolver looks a candidate up, for
@@ -596,11 +589,10 @@ final class Batch_Resolver {
 	 * @param string[] $candidates Normalized paths, looked up as the resolver does.
 	 * @param string   $post_type  Post type name.
 	 * @param int      $budget     How many more times core may be asked; lowered.
-	 * @param bool     $route      Whether the request paths are routed, as a 404 check needs.
 	 * @return array{0:array<string,int>,1:array<string,int>,2:array<string,array{0:bool,1:string,2:string}>,3:array<string,array<string,bool>>} Post ID by path for each, a path no post uses now absent; each request path's route; and whether what the routes ask for is there, by kind and slug.
 	 */
-	private static function lookup( array $paths, array $candidates, string $post_type, int &$budget, bool $route = true ): array {
-		[ $routes, $asked ] = $route ? self::routes( $paths, $post_type ) : [ [], [] ];
+	private static function lookup( array $paths, array $candidates, string $post_type, int &$budget ): array {
+		[ $routes, $asked ] = self::routes( $paths, $post_type );
 		$names              = self::names( array_merge( $paths, $candidates ), $asked );
 		if ( [] === $names ) {
 			return [ [], [], $routes, [] ];
