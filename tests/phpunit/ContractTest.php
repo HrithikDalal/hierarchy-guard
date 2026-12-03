@@ -140,11 +140,28 @@ final class ContractTest extends WP_UnitTestCase {
 			'CORE_BULK_ACTION_BOTTOM' => '//select[@name="' . Contract::CORE_BULK_ACTION_BOTTOM . '"]',
 			'CORE_BULK_TRASH'         => '//select[@name="' . Contract::CORE_BULK_ACTION . '" or @name="' . Contract::CORE_BULK_ACTION_BOTTOM . '"]/option[@value="' . Contract::CORE_BULK_TRASH . '"]',
 			'CORE_FILTER'             => '//input[@type="submit"][@name="' . Contract::CORE_FILTER . '"]',
+			// The checkbox column's select-all boxes, in the head and the foot.
+			'CORE_CHECK_COLUMN'       => '//*[' . $class( Contract::CORE_CHECK_COLUMN ) . ']/input[@type="checkbox"][starts-with(@id, "' . Contract::CORE_SELECT_ALL . '")]',
+			'CORE_SELECT_ALL'         => '//input[@id="' . Contract::CORE_SELECT_ALL . '1" or @id="' . Contract::CORE_SELECT_ALL . '2"]',
 		];
 		foreach ( $around as $name => $query ) {
 			$found[ $name ] = ( new DOMXPath( $whole ) )->query( $query )->length;
 		}
 		$queries += $around;
+
+		// Names only core's Quick Edit script makes: found in its source, as each is written there.
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Core's own script file.
+		$script  = (string) file_get_contents( ABSPATH . 'wp-admin/js/inline-edit-post.js' );
+		$written = [
+			// The × button of each page in Bulk Edit's list.
+			'CORE_BULK_REMOVE' => '/class="[^"]*\b' . preg_quote( Contract::CORE_BULK_REMOVE, '/' ) . '\b[^"]*"/',
+			// The method that opens Bulk Edit, and the call to it on Apply.
+			'CORE_SET_BULK'    => '/\b' . preg_quote( Contract::CORE_SET_BULK, '/' ) . '\s*(?::\s*function\b|\(\))/',
+		];
+		foreach ( $written as $name => $pattern ) {
+			$found[ $name ] = (int) preg_match_all( $pattern, $script );
+		}
+		$queries += $written;
 
 		$this->assertSame(
 			[
@@ -167,6 +184,10 @@ final class ContractTest extends WP_UnitTestCase {
 				'CORE_BULK_ACTION_BOTTOM' => 1,
 				'CORE_BULK_TRASH'         => 2,
 				'CORE_FILTER'             => 1,
+				'CORE_CHECK_COLUMN'       => 2,
+				'CORE_SELECT_ALL'         => 2,
+				'CORE_BULK_REMOVE'        => 1,
+				'CORE_SET_BULK'           => 2,
 			],
 			$found,
 			'Each name the scripts read from core\'s markup, found where they read it; the row actions are Edit, Quick Edit, Trash, View and View subpages, with a separator after all but the last.'

@@ -167,6 +167,17 @@ final class Contract {
 	public const CORE_FILTER             = 'filter_action';
 
 	/**
+	 * Core's names the Bulk Edit warning reads: the rows' checkbox column
+	 * and its select-all boxes (an id prefix before 1 or 2), and, from
+	 * core's inline-edit-post.js, the × button that takes a page out of the
+	 * selection and the setBulk() that opens the form.
+	 */
+	public const CORE_CHECK_COLUMN = 'check-column';
+	public const CORE_SELECT_ALL   = 'cb-select-all-';
+	public const CORE_BULK_REMOVE  = 'ntdelbutton';
+	public const CORE_SET_BULK     = 'setBulk';
+
+	/**
 	 * Data attributes, each named by a DATA_ constant, escaped.
 	 *
 	 * @param array<string,int|string> $values Values, by attribute name.

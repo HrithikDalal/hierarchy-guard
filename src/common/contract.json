@@ -85,5 +85,9 @@
 	"CORE_BULK_ACTION": "action",
 	"CORE_BULK_ACTION_BOTTOM": "action2",
 	"CORE_BULK_TRASH": "trash",
-	"CORE_FILTER": "filter_action"
+	"CORE_FILTER": "filter_action",
+	"CORE_CHECK_COLUMN": "check-column",
+	"CORE_SELECT_ALL": "cb-select-all-",
+	"CORE_BULK_REMOVE": "ntdelbutton",
+	"CORE_SET_BULK": "setBulk"
 }

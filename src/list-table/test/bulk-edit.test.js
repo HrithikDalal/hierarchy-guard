@@ -2,7 +2,7 @@
 /**
  * The Bulk Edit warning before a new parent changes subpage URLs.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock( '@wordpress/a11y', () => ( { speak: vi.fn() } ) );
 
@@ -50,6 +50,60 @@ function choose( value ) {
 }
 
 const box = () => window.document.getElementById( 'hierarchy-guard-bulk-edit' );
+
+/**
+ * The listeners a test's bindBulkEdit() added, removed after it, as the
+ * screen binds once.
+ *
+ * @type {Array<Array>}
+ */
+let bound = [];
+
+/**
+ * Binds the warning as the screen does once the DOM is ready, on a window
+ * with core's Quick Edit object, whose setBulk() opens Bulk Edit.
+ *
+ * @return {{setBulk: () => void}} Core's object, as bindBulkEdit() left it.
+ */
+function bind() {
+	const inline = { setBulk: vi.fn() };
+	const win = {
+		document: window.document,
+		inlineEditPost: inline,
+		addEventListener: ( ...args ) => {
+			bound.push( [ window, ...args ] );
+			window.addEventListener( ...args );
+		},
+	};
+	const add = window.document.addEventListener.bind( window.document );
+	vi.spyOn( window.document, 'addEventListener' ).mockImplementation(
+		( ...args ) => {
+			bound.push( [ window.document, ...args ] );
+			add( ...args );
+		}
+	);
+	bindBulkEdit( win );
+	return inline;
+}
+
+afterEach( () => {
+	vi.restoreAllMocks();
+	bound.forEach( ( [ target, ...args ] ) =>
+		target.removeEventListener( ...args )
+	);
+	bound = [];
+} );
+
+/**
+ * The page coming back: from the back/forward cache when persisted.
+ *
+ * @param {boolean} persisted Whether it came from the cache.
+ */
+function pageshow( persisted ) {
+	const event = new window.Event( 'pageshow' );
+	Object.defineProperty( event, 'persisted', { value: persisted } );
+	window.dispatchEvent( event );
+}
 
 describe( 'the Bulk Edit warning', () => {
 	beforeEach( () => {
@@ -162,8 +216,8 @@ describe( 'the Bulk Edit warning', () => {
 		expect( box().textContent ).toContain( 'under 1 of them' );
 	} );
 
-	it( 'counts again when core removes a page from the selection with its × button', async () => {
-		bindBulkEdit( window.document );
+	it( 'counts again when core removes a page from the selection with its × button', () => {
+		bind();
 		choose( '7' );
 		const button = window.document.getElementById( '_5' );
 		// What core's own handler on the button does before the click reaches the document.
@@ -175,13 +229,12 @@ describe( 'the Bulk Edit warning', () => {
 		button.dispatchEvent(
 			new window.MouseEvent( 'click', { bubbles: true } )
 		);
-		await new Promise( ( resolve ) => window.setTimeout( resolve, 0 ) );
 
 		expect( box().textContent ).toContain( 'under 1 of them' );
 	} );
 
 	it( 'counts again when a row is ticked while Bulk Edit is open', () => {
-		bindBulkEdit( window.document );
+		bind();
 		choose( '7' );
 		const row = window.document.querySelector( 'input[value="4"]' );
 		row.checked = true;
@@ -192,7 +245,7 @@ describe( 'the Bulk Edit warning', () => {
 	} );
 
 	it( 'counts again when every row is ticked with the select-all box', () => {
-		bindBulkEdit( window.document );
+		bind();
 		choose( '7' );
 		const all = window.document.getElementById( 'cb-select-all-1' );
 		// What core's own handler on the box does before its change event.
@@ -217,5 +270,53 @@ describe( 'the Bulk Edit warning', () => {
 		choose( '0' );
 		expect( speak ).toHaveBeenCalledTimes( 2 );
 		expect( box().textContent ).toContain( 'under 1 of them' );
+	} );
+
+	it( 'shows the warning when Bulk Edit opens on a parent and ticks the browser kept, and says it', () => {
+		const field = window.document.querySelector(
+			'select[name="post_parent"]'
+		);
+		const inline = bind();
+		// A reload in a browser that restores fields: Company is still chosen, the pages still ticked.
+		field.value = '7';
+		speak.mockClear();
+
+		inline.setBulk();
+
+		expect( box().hidden ).toBe( false );
+		expect( box().textContent ).toContain( 'under 2 of them' );
+		expect( field.getAttribute( 'aria-describedby' ) ).toBe(
+			'hierarchy-guard-bulk-edit'
+		);
+		expect( speak ).toHaveBeenCalledTimes( 1 );
+	} );
+
+	it( 'reads the form once the page loads, saying nothing while Bulk Edit is closed', () => {
+		window.document.querySelector( 'select[name="post_parent"]' ).value =
+			'7';
+
+		const inline = bind();
+
+		expect( box().textContent ).toContain( 'under 2 of them' );
+		expect( speak ).not.toHaveBeenCalled();
+
+		inline.setBulk();
+		expect( speak ).toHaveBeenCalledTimes( 1 );
+	} );
+
+	it( 'reads the form again when the page is shown again, from the back/forward cache or not', () => {
+		bind();
+		const field = window.document.querySelector(
+			'select[name="post_parent"]'
+		);
+
+		field.value = '7';
+		pageshow( true );
+		expect( box().textContent ).toContain( 'under 2 of them' );
+
+		field.value = '-1';
+		pageshow( false );
+		expect( box().hidden ).toBe( true );
+		expect( speak ).not.toHaveBeenCalled();
 	} );
 } );
