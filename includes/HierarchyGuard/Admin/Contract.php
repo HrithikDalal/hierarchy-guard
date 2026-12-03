@@ -88,8 +88,8 @@ final class Contract {
 	/**
 	 * Data attributes: a row's facts on its Hierarchy cell, its own trash
 	 * policy among them, the Tree view's settings, the classic editor box's
-	 * counts and the page's saved slug and parent, the URLs notice's change, and the questions a Delete on the
-	 * Redirects tab asks.
+	 * counts and the page's saved slug and parent, the URLs notice's
+	 * change, and the questions a Delete on the Redirects tab asks.
 	 */
 	public const DATA_ID          = 'data-id';
 	public const DATA_CHILDREN    = 'data-children';
@@ -155,9 +155,10 @@ final class Contract {
 	public const CORE_ACTION_SEPARATOR = ' | ';
 
 	/**
-	 * Core's names around the rows that the trash guard reads: the rows'
-	 * table body, the top and bottom bulk action selectors, the bulk Trash
-	 * among their options, and the Filter button, which runs no action.
+	 * Core's names around the rows that the trash guard and the Redirects
+	 * tab read, and their servers too: the rows' table body, the top and
+	 * bottom bulk action selectors, the bulk Trash among their options, and
+	 * the Filter button, which runs no action.
 	 * WP_List_Table::current_action() reads the top selector only; the
 	 * Redirects tab's table reads the bottom one after it.
 	 */
