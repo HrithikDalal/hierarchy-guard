@@ -91,6 +91,7 @@
 	"CORE_SELECT_ALL": "cb-select-all-",
 	"CORE_BULK_REMOVE": "ntdelbutton",
 	"CORE_SET_BULK": "setBulk",
+	"CORE_OPEN_EDITOR": "inline-editor",
 	"CORE_QUICK_EDIT": "edit",
 	"CORE_GET_ID": "getId",
 	"CORE_QUICK_EDIT_ROW": "edit-",

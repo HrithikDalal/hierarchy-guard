@@ -171,12 +171,14 @@ final class Contract {
 	 * Core's names the Bulk Edit warning reads: the rows' checkbox column
 	 * and its select-all boxes (an id prefix before 1 or 2), and, from
 	 * core's inline-edit-post.js, the × button that takes a page out of the
-	 * selection and the setBulk() that opens the form.
+	 * selection, the setBulk() that opens the form, and the class core's
+	 * script gives the inline editor it opens.
 	 */
 	public const CORE_CHECK_COLUMN = 'check-column';
 	public const CORE_SELECT_ALL   = 'cb-select-all-';
 	public const CORE_BULK_REMOVE  = 'ntdelbutton';
 	public const CORE_SET_BULK     = 'setBulk';
+	public const CORE_OPEN_EDITOR  = 'inline-editor';
 
 	/**
 	 * Core's names in inline-edit-post.js the Quick Edit warning reads: the
