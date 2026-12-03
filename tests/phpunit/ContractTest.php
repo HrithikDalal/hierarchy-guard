@@ -83,8 +83,16 @@ final class ContractTest extends WP_UnitTestCase {
 		$GLOBALS['post'] = get_post( $about ); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- The list's loop leaves its last row there.
 		$table->inline_edit();
 		$html = (string) ob_get_clean();
-		set_current_screen( 'front' );
 		unset( $GLOBALS['post'] );
+
+		// The whole table as edit.php prints it: the bulk selectors above and below the rows, Filter, and the rows' body.
+		$_GET['post_type'] = 'page';
+		$table->prepare_items();
+		ob_start();
+		$table->display();
+		$listing = (string) ob_get_clean();
+		unset( $_GET['post_type'] );
+		set_current_screen( 'front' );
 
 		$doc = new DOMDocument();
 		libxml_use_internal_errors( true );
@@ -121,22 +129,44 @@ final class ContractTest extends WP_UnitTestCase {
 			$found[ $name ] = $xpath->query( $query )->length;
 		}
 
+		$whole = new DOMDocument();
+		libxml_use_internal_errors( true );
+		$whole->loadHTML( '<?xml encoding="utf-8"?><div>' . $listing . '</div>' );
+		libxml_clear_errors();
+		$around = [
+			// The rows' body, the bulk selectors and the bulk Trash in each, and Filter.
+			'CORE_LIST'               => '//tbody[@id="' . Contract::CORE_LIST . '"]/tr[@id="' . Contract::CORE_ROW_ID . $about . '"]',
+			'CORE_BULK_ACTION'        => '//select[@name="' . Contract::CORE_BULK_ACTION . '"]',
+			'CORE_BULK_ACTION_BOTTOM' => '//select[@name="' . Contract::CORE_BULK_ACTION_BOTTOM . '"]',
+			'CORE_BULK_TRASH'         => '//select[@name="' . Contract::CORE_BULK_ACTION . '" or @name="' . Contract::CORE_BULK_ACTION_BOTTOM . '"]/option[@value="' . Contract::CORE_BULK_TRASH . '"]',
+			'CORE_FILTER'             => '//input[@type="submit"][@name="' . Contract::CORE_FILTER . '"]',
+		];
+		foreach ( $around as $name => $query ) {
+			$found[ $name ] = ( new DOMXPath( $whole ) )->query( $query )->length;
+		}
+		$queries += $around;
+
 		$this->assertSame(
 			[
-				'CORE_ROW_ID'           => 1,
-				'CORE_ROW_BOX'          => 1,
-				'CORE_TITLE_COLUMN'     => 1,
-				'CORE_ROW_TITLE'        => 1,
-				'CORE_COLUMN_NAME'      => 4,
-				'CORE_BULK_EDIT'        => 1,
-				'CORE_SLUG_FIELD'       => 1,
-				'CORE_PARENT_FIELD'     => 1,
-				'CORE_SAVE_BAR'         => 2,
-				'CORE_INLINE_DATA'      => 1,
-				'CORE_TITLE_DATA'       => 1,
-				'CORE_ROW_ACTIONS'      => 5,
-				'CORE_TRASH_ACTION'     => 1,
-				'CORE_ACTION_SEPARATOR' => 4,
+				'CORE_ROW_ID'             => 1,
+				'CORE_ROW_BOX'            => 1,
+				'CORE_TITLE_COLUMN'       => 1,
+				'CORE_ROW_TITLE'          => 1,
+				'CORE_COLUMN_NAME'        => 4,
+				'CORE_BULK_EDIT'          => 1,
+				'CORE_SLUG_FIELD'         => 1,
+				'CORE_PARENT_FIELD'       => 1,
+				'CORE_SAVE_BAR'           => 2,
+				'CORE_INLINE_DATA'        => 1,
+				'CORE_TITLE_DATA'         => 1,
+				'CORE_ROW_ACTIONS'        => 5,
+				'CORE_TRASH_ACTION'       => 1,
+				'CORE_ACTION_SEPARATOR'   => 4,
+				'CORE_LIST'               => 1,
+				'CORE_BULK_ACTION'        => 1,
+				'CORE_BULK_ACTION_BOTTOM' => 1,
+				'CORE_BULK_TRASH'         => 2,
+				'CORE_FILTER'             => 1,
 			],
 			$found,
 			'Each name the scripts read from core\'s markup, found where they read it; the row actions are Edit, Quick Edit, Trash, View and View subpages, with a separator after all but the last.'

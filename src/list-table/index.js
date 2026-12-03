@@ -10,13 +10,7 @@ import RedirectsModal from '../common/redirects-modal';
 import bindBulkEdit from './bulk-edit';
 import bindQuickEdit from './quick-edit';
 import TrashDialog from './trash-dialog';
-import {
-	choiceField,
-	linkWithChoice,
-	rowFacts,
-	rowTitle,
-} from './trash-choice';
-import config from '../common/config';
+import bindTrashGuard from './trash-guard';
 import contract from '../common/contract.json';
 import '../common/modal.scss';
 import './list-table.scss';
@@ -37,102 +31,6 @@ function arrangeHeader() {
 	if ( urls && message ) {
 		message.after( urls );
 	}
-}
-
-/**
- * Asks before the row action trashes a page with subpages.
- */
-function bindRowTrash() {
-	window.document.addEventListener( 'click', ( event ) => {
-		const link = event.target.closest(
-			`#the-list .${ contract.CORE_ROW_ACTIONS } .${ contract.CORE_TRASH_ACTION } a`
-		);
-		if ( ! link || event.defaultPrevented ) {
-			return;
-		}
-		const row = link.closest( 'tr' );
-		const id = row
-			? Number( row.id.replace( contract.CORE_ROW_ID, '' ) )
-			: 0;
-		const facts = id ? rowFacts( window.document, id ) : null;
-		if ( ! facts || ! facts.children ) {
-			return;
-		}
-		event.preventDefault();
-		open( ( close ) => (
-			<TrashDialog
-				ids={ [ id ] }
-				selected={ 1 }
-				withChildren={ 1 }
-				title={ rowTitle( window.document, id ) }
-				children={ facts.children }
-				capped={ facts.capped }
-				policy={ facts.policy }
-				onCancel={ close }
-				onConfirm={ ( policy ) => {
-					window.location.href = linkWithChoice( link.href, policy );
-				} }
-			/>
-		) );
-	} );
-}
-
-/**
- * Asks before the bulk action trashes pages with subpages.
- */
-function bindBulkTrash() {
-	const form = window.document.getElementById( 'posts-filter' );
-	if ( ! form ) {
-		return;
-	}
-	form.addEventListener( 'submit', ( event ) => {
-		// Only the Apply buttons run a bulk action; Filter and Search submit the same form.
-		const submitter = event.submitter;
-		if (
-			! submitter ||
-			! [ 'doaction', 'doaction2' ].includes( submitter.id )
-		) {
-			return;
-		}
-		const action = form.querySelector( 'select[name="action"]' );
-		if ( ! action || 'trash' !== action.value ) {
-			return;
-		}
-		const selected = Array.from(
-			form.querySelectorAll(
-				`input[name="${ contract.CORE_ROW_BOX }"]:checked`
-			)
-		).map( ( box ) => Number( box.value ) );
-		const parents = selected.filter( ( id ) => {
-			const facts = rowFacts( window.document, id );
-			return !! facts && facts.children > 0;
-		} );
-		if ( ! parents.length ) {
-			return;
-		}
-		event.preventDefault();
-		// One selected page is stated as its row says; several, by the site's policy until the preview arrives.
-		const one =
-			1 === selected.length
-				? rowFacts( window.document, selected[ 0 ] )
-				: null;
-		open( ( close ) => (
-			<TrashDialog
-				ids={ parents }
-				selected={ selected.length }
-				withChildren={ parents.length }
-				title={ one ? rowTitle( window.document, selected[ 0 ] ) : '' }
-				children={ one ? one.children : 0 }
-				capped={ !! one && one.capped }
-				policy={ one ? one.policy : config.policy }
-				onCancel={ close }
-				onConfirm={ ( policy ) => {
-					form.appendChild( choiceField( window.document, policy ) );
-					form.submit();
-				} }
-			/>
-		) );
-	} );
 }
 
 /**
@@ -172,8 +70,9 @@ function bindNudge() {
 
 domReady( () => {
 	arrangeHeader();
-	bindRowTrash();
-	bindBulkTrash();
+	bindTrashGuard( window, ( dialog ) =>
+		open( ( close ) => <TrashDialog { ...dialog } onCancel={ close } /> )
+	);
 	bindViewRedirects();
 	bindNudge();
 	bindQuickEdit();

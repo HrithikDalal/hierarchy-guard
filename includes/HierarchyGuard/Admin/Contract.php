@@ -154,6 +154,19 @@ final class Contract {
 	public const CORE_ACTION_SEPARATOR = ' | ';
 
 	/**
+	 * Core's names around the rows that the trash guard reads: the rows'
+	 * table body, the top and bottom bulk action selectors, the bulk Trash
+	 * among their options, and the Filter button, which runs no action.
+	 * WP_List_Table::current_action() reads the top selector only; the
+	 * Redirects tab's table reads the bottom one after it.
+	 */
+	public const CORE_LIST               = 'the-list';
+	public const CORE_BULK_ACTION        = 'action';
+	public const CORE_BULK_ACTION_BOTTOM = 'action2';
+	public const CORE_BULK_TRASH         = 'trash';
+	public const CORE_FILTER             = 'filter_action';
+
+	/**
 	 * Data attributes, each named by a DATA_ constant, escaped.
 	 *
 	 * @param array<string,int|string> $values Values, by attribute name.

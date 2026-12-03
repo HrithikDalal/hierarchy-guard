@@ -80,5 +80,10 @@
 	"CORE_TITLE_DATA": "post_title",
 	"CORE_ROW_ACTIONS": "row-actions",
 	"CORE_TRASH_ACTION": "trash",
-	"CORE_ACTION_SEPARATOR": " | "
+	"CORE_ACTION_SEPARATOR": " | ",
+	"CORE_LIST": "the-list",
+	"CORE_BULK_ACTION": "action",
+	"CORE_BULK_ACTION_BOTTOM": "action2",
+	"CORE_BULK_TRASH": "trash",
+	"CORE_FILTER": "filter_action"
 }
