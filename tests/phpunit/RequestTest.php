@@ -58,7 +58,7 @@ final class RequestTest extends WP_UnitTestCase {
 	 * the Trash when core's loop starts. Where core's get_post() reads a
 	 * value differently by version, the last list is what the loop acts on
 	 * when get_post() reads letters after a number as that number's post,
-	 * as WordPress before 7.0 does.
+	 * as WordPress before 7.1 does.
 	 *
 	 * @return array<string,array{mixed,string,mixed,string[],string[],string[]|null}>
 	 */
@@ -97,7 +97,7 @@ final class RequestTest extends WP_UnitTestCase {
 	 * @param string[]|null $lenient  What the loop acts on where get_post() reads "12abc" as post 12; null where it makes no difference.
 	 */
 	public function test_a_crafted_selection_names_only_the_pages_core_acts_on( $action, string $field, $value, array $expected, array $trashed = [], ?array $lenient = null ): void {
-		// Core decides what counts as a post, and its answer for "12abc" changed in 7.0: ask it, rather than a version string.
+		// Core decides what counts as a post, and its answer for "12abc" changed in 7.1: ask it, rather than a version string.
 		if ( null !== $lenient && get_post( $this->ids['team'] . 'abc' ) instanceof \WP_Post ) {
 			$expected = $lenient;
 		}
@@ -124,10 +124,12 @@ final class RequestTest extends WP_UnitTestCase {
 	}
 
 	public function test_an_empty_value_is_read_as_core_reads_it_through_get_post(): void {
-		// Core's get_post() reads an empty value as the current global post, so its loop would act on it.
+		// Core's get_post() reads an empty value as the current global post, and its untrash restores that post.
+		$this->trash_raw( $this->ids['history'] );
+		$this->trash_raw( $this->ids['about'] );
 		$GLOBALS['post']    = get_post( $this->ids['history'] );
 		$GLOBALS['pagenow'] = 'edit.php';
-		$_REQUEST['action'] = 'trash';
+		$_REQUEST['action'] = 'untrash';
 		$_REQUEST['post']   = [ '0', (string) $this->ids['about'] ];
 
 		try {
