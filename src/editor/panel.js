@@ -18,6 +18,7 @@ import { afterSave, loadSequence } from '../common/change-notice';
 import config from '../common/config';
 import { countsLine, subpagesLabel, viewAllLabel } from '../common/copy';
 import { loadingText, speakLoading, waiting } from '../common/loading';
+import { needsHierarchy, saveStep } from './state';
 import { warningOf } from './warning';
 import RedirectsModal from '../common/redirects-modal';
 
@@ -321,15 +322,14 @@ function useSaveNotice( {
 	const savingUrl = useRef( false );
 
 	useEffect( () => {
-		if ( saving && ! autosaving ) {
-			savingUrl.current = savingUrl.current || urlEdited;
-			return;
-		}
-		if ( saving || ! savingUrl.current ) {
-			return;
-		}
-		savingUrl.current = false;
-		if ( ! saved ) {
+		const step = saveStep( savingUrl.current, {
+			saving,
+			autosaving,
+			saved,
+			urlEdited,
+		} );
+		savingUrl.current = step.marked;
+		if ( ! step.announce ) {
 			return;
 		}
 		// Without a baseline, any latest change on the page is new to this session.
@@ -439,8 +439,7 @@ export default function HierarchyPlugin() {
 	const edited = useEditedPost();
 	const supported = config.postTypes.includes( edited.postType );
 	// Load once something shows the data: the panel, or the warning before a save.
-	const needed =
-		supported && !! edited.postId && ( edited.opened || edited.urlEdited );
+	const needed = needsHierarchy( supported, edited );
 	const { data, error, load, baseline } = useHierarchy(
 		edited.postId,
 		needed,
