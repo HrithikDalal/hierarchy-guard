@@ -1659,6 +1659,127 @@ final class PairsTest extends WP_UnitTestCase {
 		$this->assertSame( '', $this->served_on_request( 'company/services' ) );
 	}
 
+	/**
+	 * What a logged-out request for a path shows, on a real main query: the
+	 * type and slug of the post shown there, or an empty string for a 404.
+	 *
+	 * @param string $path Normalized path.
+	 * @return string
+	 */
+	private function shown_on_request( string $path ): string {
+		$user = get_current_user_id();
+		wp_set_current_user( 0 );
+		$this->go_to( Paths::url( 'page', $path ) );
+		$shown = get_queried_object();
+		$out   = ! is_404() && $shown instanceof \WP_Post ? $shown->post_type . ' ' . $shown->post_name : '';
+		wp_set_current_user( $user );
+		return $out;
+	}
+
+	/**
+	 * A change's list, its unresolved rows, and what a request for one old path shows.
+	 *
+	 * @param array<string,mixed> $change A change.
+	 * @param string              $path   Normalized old path asked about.
+	 * @return array{lines:string[],unresolved:array<int,array{old:string,reason:string}>,shown:string}
+	 */
+	private function listed_and_shown( array $change, string $path ): array {
+		$collected = $this->pairs->collect_change( $change );
+		return [
+			'lines'      => $this->lines( $collected ),
+			'unresolved' => $this->pairs->page( $collected, 1, 100 )['unresolved'],
+			'shown'      => $this->shown_on_request( $path ),
+		];
+	}
+
+	public function test_a_blog_post_shown_at_the_old_url_of_a_saved_page_now_in_the_trash_reads_in_use(): void {
+		$studio = $this->page( 'studio' );
+		$change = $this->save( $this->ids['company'], [ 'post_parent' => $studio ] );
+		self::factory()->post->create(
+			[
+				'post_type'   => 'post',
+				'post_name'   => 'company',
+				'post_status' => 'publish',
+			]
+		);
+		Harness::new_request();
+		wp_trash_post( $this->ids['company'] );
+
+		$this->assertSame(
+			[
+				'lines'      => [],
+				'unresolved' => [
+					[
+						'old'    => '/company/',
+						'reason' => 'in_use',
+					],
+				],
+				'shown'      => 'post company',
+			],
+			$this->listed_and_shown( $change, 'company' ),
+			'WordPress shows the blog post at the old URL, so the row says it is in use, not that the page is not published.'
+		);
+	}
+
+	public function test_an_attachment_shown_at_the_old_url_of_a_saved_page_now_in_the_trash_reads_in_use(): void {
+		$studio   = $this->page( 'studio' );
+		$services = $this->page( 'services', $this->ids['company'] );
+		$change   = $this->save(
+			$services,
+			[
+				'post_parent' => $this->ids['team'],
+				'post_name'   => 'offers',
+			]
+		);
+		// WordPress serves /anything/services/ as this attachment, wherever it is attached.
+		self::factory()->attachment->create(
+			[
+				'post_name'      => 'services',
+				'post_title'     => 'services',
+				'post_parent'    => $studio,
+				'post_mime_type' => 'image/jpeg',
+				'file'           => 'services.jpg',
+			]
+		);
+		Harness::new_request();
+		wp_trash_post( $services );
+
+		$this->assertSame(
+			[
+				'lines'      => [],
+				'unresolved' => [
+					[
+						'old'    => '/company/services/',
+						'reason' => 'in_use',
+					],
+				],
+				'shown'      => 'attachment services',
+			],
+			$this->listed_and_shown( $change, 'company/services' )
+		);
+	}
+
+	public function test_a_page_now_at_an_old_url_deeper_than_the_server_s_segment_cap_reads_in_use(): void {
+		add_filter( 'hierarchy_guard_max_segments', static fn(): int => 3 );
+		$change = $this->rename( $this->ids['leadership'], 'leaders' );
+		$this->page( 'leadership', $this->ids['team'] );
+
+		$this->assertSame(
+			[
+				'lines'      => [],
+				'unresolved' => [
+					[
+						'old'    => '/company/about/team/leadership/',
+						'reason' => 'in_use',
+					],
+				],
+				'shown'      => 'page leadership',
+			],
+			$this->listed_and_shown( $change, 'company/about/team/leadership' ),
+			'The server redirects nothing that deep, but WordPress shows the new page there.'
+		);
+	}
+
 	public function test_an_old_url_deeper_than_the_server_s_segment_cap_is_not_listed(): void {
 		add_filter( 'hierarchy_guard_max_segments', static fn(): int => 3 );
 
