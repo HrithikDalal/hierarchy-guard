@@ -20,6 +20,7 @@ use HierarchyGuard\Paths;
 use HierarchyGuard\Post_Types;
 use HierarchyGuard\Redirects\Live_View;
 use HierarchyGuard\Redirects\Pairs;
+use HierarchyGuard\Redirects\Records;
 use HierarchyGuard\Redirects\Resolver;
 use HierarchyGuard\Redirects\Rules;
 use HierarchyGuard\Redirects\Server;
@@ -52,6 +53,12 @@ use WP_UnitTestCase;
  * - A trash lists what it changed, while its pages are in the Trash: every
  *   published page under them, at the URL it had right before the trash,
  *   unless the server would not redirect that URL to it.
+ * - Overrides: a step may send the record of one of the changes' own old
+ *   URLs to a URL, as the Redirects tab's Edit does (Records::save()). Then,
+ *   and at the end of such a history, every change made so far is collected
+ *   again: every pair it lists, page or URL, is what a request gets, and
+ *   each of its own old URLs a request is sent to a URL for is listed with
+ *   that URL.
  * - Gone: at the end, the latest change's list is gone exactly when a page
  *   it lists redirects for was deleted for good: a save's page, or a trashed
  *   parent that moved subpages up.
@@ -156,6 +163,20 @@ final class PairsFuzzTest extends WP_UnitTestCase {
 	 * @var array<string,true>
 	 */
 	private array $checked = [];
+
+	/**
+	 * Every change checked so far, by ID, for the override checks.
+	 *
+	 * @var array<string,array<string,mixed>>
+	 */
+	private array $seen = [];
+
+	/**
+	 * Whether the history sent a record to a URL.
+	 *
+	 * @var bool
+	 */
+	private bool $overridden = false;
 
 	/**
 	 * What the checks found, step by step.
@@ -282,9 +303,13 @@ final class PairsFuzzTest extends WP_UnitTestCase {
 			$actors = $this->actors;
 			$this->remember();
 			$this->failures = array_merge( $this->failures, $this->check_change(), $this->check_taken( $actors ), $this->check_last_holders() );
+			if ( str_starts_with( (string) end( $this->steps ), 'override ' ) ) {
+				$this->failures = array_merge( $this->failures, $this->check_heads() );
+			}
 		}
 
-		$this->assertSame( [], array_merge( $this->failures, $this->violations() ), $this->story( $seed ) );
+		$end = $this->overridden ? $this->check_heads() : [];
+		$this->assertSame( [], array_merge( $this->failures, $end, $this->violations() ), $this->story( $seed ) );
 	}
 
 	/**
@@ -294,7 +319,7 @@ final class PairsFuzzTest extends WP_UnitTestCase {
 	 */
 	private function act(): string {
 		for ( $try = 0; $try < 50; $try++ ) {
-			$roll = mt_rand( 1, 132 );
+			$roll = mt_rand( 1, 140 );
 			if ( $roll <= 24 ) {
 				$line = $this->rename();
 			} elseif ( $roll <= 48 ) {
@@ -319,8 +344,10 @@ final class PairsFuzzTest extends WP_UnitTestCase {
 				$line = $this->twin();
 			} elseif ( $roll <= 128 ) {
 				$line = $this->blog_post();
-			} else {
+			} elseif ( $roll <= 132 ) {
 				$line = $this->attachment();
+			} else {
+				$line = $this->override();
 			}
 			if ( null !== $line ) {
 				return $line;
@@ -686,6 +713,7 @@ final class PairsFuzzTest extends WP_UnitTestCase {
 			return [];
 		}
 		$this->checked[ (string) $change['id'] ] = true;
+		$this->seen[ (string) $change['id'] ]    = $change;
 
 		$name      = sprintf( 'the %s of step %d', $change['action'], $this->step );
 		$collected = $this->pairs->collect_change( $change );
@@ -758,6 +786,92 @@ final class PairsFuzzTest extends WP_UnitTestCase {
 	}
 
 	/**
+	 * Sends the record of one of the changes' own old URLs to a URL, as the
+	 * Redirects tab's Edit does.
+	 *
+	 * @return string|null What it did, or null when no change has an old URL a record holds.
+	 */
+	private function override(): ?string {
+		$ledger     = new Ledger();
+		$candidates = [];
+		foreach ( $this->head_paths() as $path ) {
+			$holder = $ledger->find( 'page', $path );
+			if ( null !== $holder ) {
+				$candidates[ $path ] = $holder;
+			}
+		}
+		if ( [] === $candidates ) {
+			return null;
+		}
+		$paths = array_keys( $candidates );
+		$path  = (string) $paths[ mt_rand( 0, count( $paths ) - 1 ) ];
+		$url   = 'https://elsewhere.test/' . $this->seed . '-' . $this->step . '/';
+		if ( true !== ( new Records( $ledger ) )->save( Records::id( (int) $candidates[ $path ], 'page', $path ), $url, null ) ) {
+			return null;
+		}
+		$this->overridden = true;
+		return sprintf( 'override /%s/ -> %s', $path, $url );
+	}
+
+	/**
+	 * Every change's own old URLs: each root's path from just before it.
+	 *
+	 * @param array<string,mixed>|null $change One change, or null for every change seen.
+	 * @return string[] Normalized paths, sorted.
+	 */
+	private function head_paths( ?array $change = null ): array {
+		$out = [];
+		foreach ( null !== $change ? [ $change ] : $this->seen as $one ) {
+			foreach ( (array) $one['roots'] as $root ) {
+				$path = Paths::normalize( (string) ( $root['path'] ?? '' ) );
+				if ( '' !== $path ) {
+					$out[ $path ] = true;
+				}
+			}
+		}
+		$out = array_map( 'strval', array_keys( $out ) );
+		sort( $out );
+		return $out;
+	}
+
+	/**
+	 * Every change made so far, collected again after a record was sent to
+	 * a URL: every pair it lists is what a request gets, and each of its own
+	 * old URLs a request is sent to a URL for is listed with that URL.
+	 *
+	 * @return string[] One line per failure.
+	 */
+	private function check_heads(): array {
+		$out   = [];
+		$lists = [];
+		foreach ( $this->seen as $id => $change ) {
+			$collected = $this->pairs->collect_change( $change );
+			if ( $collected['gone'] ) {
+				continue;
+			}
+			$lists[ 'the ' . $change['action'] . ' ' . $id ] = [ $change, $collected ];
+		}
+		$out = $this->check_pairs( array_map( static fn( array $both ): array => $both[1], $lists ) );
+
+		$user = get_current_user_id();
+		wp_set_current_user( 0 );
+		$server = new Server( new Resolver( new Ledger() ) );
+		foreach ( $lists as $name => [ $change, $collected ] ) {
+			$listed = array_column( $collected['pairs'], 'url', 'old' );
+			foreach ( $this->head_paths( $change ) as $path ) {
+				++self::$requests;
+				$got = $this->request( $server, $path );
+				$this->tally( 'own old URLs asked after an override' );
+				if ( str_starts_with( $got, 'https://elsewhere.test/' ) && ( $listed[ $path ] ?? '' ) !== $got ) {
+					$out[] = sprintf( 'O: %s lacks /%s/ -> %s, which a request for it gets', $name, $path, $got );
+				}
+			}
+		}
+		wp_set_current_user( $user );
+		return $out;
+	}
+
+	/**
 	 * Adds to a count of the report.
 	 *
 	 * @param string $key What is counted.
@@ -816,13 +930,18 @@ final class PairsFuzzTest extends WP_UnitTestCase {
 	 * @return string[]
 	 */
 	private function check_pairs( array $lists ): array {
-		$resolver = new Resolver( new Ledger() );
-		$out      = [];
-		$asked    = [];
-		$codes    = [];
+		$resolver   = new Resolver( new Ledger() );
+		$out        = [];
+		$asked      = [];
+		$asked_urls = [];
+		$codes      = [];
 
 		foreach ( $lists as $name => $collected ) {
 			foreach ( $collected['pairs'] as $pair ) {
+				if ( '' !== ( $pair['url'] ?? '' ) ) {
+					$asked_urls[ $pair['old'] ][ $pair['url'] ] = $name;
+					continue;
+				}
 				$served = $this->served( $resolver, $pair['old'] );
 				if ( $served !== $pair['id'] ) {
 					$out[] = sprintf( 'A: %s lists /%s/ -> %s, the site serves %s [%s]', $name, $pair['old'], $this->name( $pair['id'] ), $this->name( $served ), $this->describe( $pair['old'] ) );
@@ -831,7 +950,7 @@ final class PairsFuzzTest extends WP_UnitTestCase {
 				$codes[ $pair['old'] ][ $pair['id'] ] = ! empty( $pair['temporary'] ) ? 302 : 301;
 			}
 		}
-		if ( [] === $asked ) {
+		if ( [] === $asked && [] === $asked_urls ) {
 			return $out;
 		}
 
@@ -839,6 +958,16 @@ final class PairsFuzzTest extends WP_UnitTestCase {
 		$user = get_current_user_id();
 		wp_set_current_user( 0 );
 		$server = new Server( new Resolver( new Ledger() ) );
+		foreach ( $asked_urls as $old => $urls ) {
+			$got = $this->request( $server, (string) $old );
+			foreach ( $urls as $url => $name ) {
+				++self::$requests;
+				if ( $url !== $got ) {
+					$out[] = sprintf( 'A: %s lists /%s/ -> %s, a request for it gets %s', $name, $old, $url, '' !== $got ? $got : 'no redirect' );
+				}
+				$this->tally( 'URL pairs served' );
+			}
+		}
 		foreach ( $asked as $old => $ids ) {
 			$got = $this->request( $server, (string) $old, $status );
 			foreach ( $ids as $id => $name ) {
@@ -862,13 +991,17 @@ final class PairsFuzzTest extends WP_UnitTestCase {
 	 * @param Server   $server Server.
 	 * @param string   $path   Normalized path.
 	 * @param int|null $status Set to the redirect's status, 0 for none.
-	 * @return string The target relative to the home URL, or an empty string for none.
+	 * @return string The target relative to the home URL, a URL on another site as it is, or an empty string for none.
 	 */
 	private function request( Server $server, string $path, ?int &$status = null ): string {
 		$this->go_to( Paths::url( 'page', $path ) );
 		$target = $server->target_for_current_request();
 		$status = null === $target ? 0 : (int) $target['status'];
-		return null === $target ? '' : Paths::relative( $target['url'] );
+		if ( null === $target ) {
+			return '';
+		}
+		// A URL target on another site stays absolute, so it is told apart from a path here.
+		return str_starts_with( $target['url'], home_url( '/' ) ) ? Paths::relative( $target['url'] ) : $target['url'];
 	}
 
 	/**
