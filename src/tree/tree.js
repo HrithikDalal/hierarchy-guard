@@ -116,6 +116,76 @@ function titleOf( row ) {
 }
 
 /**
+ * The tree row a key was pressed on, when the tree handles it: on the row
+ * itself, its toggle or its status row, without Alt, Control or Command,
+ * which are the browser's (Alt+Left is Back).
+ *
+ * @param {KeyboardEvent}           event The key.
+ * @param {HTMLTableSectionElement} body  The tree's body.
+ * @return {HTMLTableRowElement|null} Row.
+ */
+function keyRow( event, body ) {
+	if ( event.altKey || event.ctrlKey || event.metaKey ) {
+		return null;
+	}
+	const row = event.target.closest( 'tr' );
+	if ( ! row || row.parentNode !== body ) {
+		return null;
+	}
+	const on =
+		event.target === row ||
+		event.target.classList.contains( contract.CLASS_TOGGLE ) ||
+		!! event.target.closest( '.hierarchy-guard-status' );
+	return on ? row : null;
+}
+
+/**
+ * What a key does on a tree row, as a tree grid's keys do: Down and Up move
+ * to the next and previous rows, Home and End to the first and last; Right
+ * opens a closed row or moves into an open one's first subpage; Left
+ * closes an open row or moves to its parent. Right to left, the arrows
+ * swap, as the toggle's arrow does.
+ *
+ * @param {string}      key        The key.
+ * @param {boolean}     rtl        Whether the page reads right to left.
+ * @param {string|null} expanded   The row's aria-expanded: 'true', 'false', or null without subpages.
+ * @param {boolean}     childBelow Whether the next row is one of its subpages.
+ * @return {string} The action: next, previous, first, last, expand, child, collapse, parent or stay; '' for a key the tree leaves alone.
+ */
+export function keyAction( key, rtl, expanded, childBelow ) {
+	const mirrored = { ArrowLeft: 'ArrowRight', ArrowRight: 'ArrowLeft' };
+	const pressed = rtl && mirrored[ key ] ? mirrored[ key ] : key;
+	const plain = {
+		ArrowDown: 'next',
+		ArrowUp: 'previous',
+		Home: 'first',
+		End: 'last',
+	};
+	return plain[ pressed ] || sideways( pressed, expanded, childBelow );
+}
+
+/**
+ * What Right and Left do on a tree row, as read left to right.
+ *
+ * @param {string}      key        The key, the arrows already swapped right to left.
+ * @param {string|null} expanded   The row's aria-expanded.
+ * @param {boolean}     childBelow Whether the next row is one of its subpages.
+ * @return {string} The action, or '' for another key.
+ */
+function sideways( key, expanded, childBelow ) {
+	if ( 'ArrowRight' === key ) {
+		if ( 'false' === expanded ) {
+			return 'expand';
+		}
+		return 'true' === expanded && childBelow ? 'child' : 'stay';
+	}
+	if ( 'ArrowLeft' === key ) {
+		return 'true' === expanded ? 'collapse' : 'parent';
+	}
+	return '';
+}
+
+/**
  * Sets up the Tree view on a list table.
  *
  * @param {Object}                                        args               Arguments.
@@ -436,6 +506,88 @@ export function createTree( { body, data, cap, fetchChildren } ) {
 	};
 
 	/**
+	 * Takes the toggle off a row.
+	 *
+	 * @param {HTMLTableRowElement} row The row.
+	 * @return {boolean} Whether the toggle had the keyboard.
+	 */
+	const dropToggle = ( row ) => {
+		const button = row.querySelector( `button.${ contract.CLASS_TOGGLE }` );
+		const had = !! button && button === doc.activeElement;
+		if ( button ) {
+			button.remove();
+		}
+		row.removeAttribute( 'aria-expanded' );
+		return had;
+	};
+
+	/**
+	 * Takes "View subpages" out of a row's actions, as it would lead to an
+	 * empty subtree, with the separator before it when it was the last
+	 * action, as core leaves none after the last.
+	 *
+	 * @param {HTMLTableRowElement} row The row.
+	 */
+	const dropSubpagesAction = ( row ) => {
+		const subpages = row.querySelector(
+			`.${ contract.CORE_ROW_ACTIONS } .${ contract.ACTION_SUBPAGES }`
+		);
+		if ( ! subpages ) {
+			return;
+		}
+		const before = subpages.previousElementSibling;
+		const separator = before && before.lastChild;
+		if (
+			! subpages.nextElementSibling &&
+			separator &&
+			separator.nodeType === separator.TEXT_NODE &&
+			contract.CORE_ACTION_SEPARATOR.trim() ===
+				separator.textContent.trim()
+		) {
+			separator.remove();
+		}
+		subpages.remove();
+	};
+
+	/**
+	 * Writes a Hierarchy cell as the server prints it for a page without
+	 * subpages: its data, and "No subpages".
+	 *
+	 * @param {HTMLElement|null} cell The cell, if the row has one.
+	 */
+	const emptyCell = ( cell ) => {
+		if ( ! cell ) {
+			return;
+		}
+		cell.dataset.children = '0';
+		cell.dataset.capped = '0';
+		delete cell.dataset.open;
+		const dash = doc.createElement( 'span' );
+		dash.setAttribute( 'aria-hidden', 'true' );
+		dash.textContent = '—';
+		const text = doc.createElement( 'span' );
+		text.className = 'screen-reader-text';
+		text.textContent = __( 'No subpages', 'hierarchy-guard' );
+		cell.replaceChildren( dash, text );
+	};
+
+	/**
+	 * Gives a row the keyboard, or the tab stop, that a row removed under it
+	 * or its own toggle held.
+	 *
+	 * @param {HTMLTableRowElement} row      The row.
+	 * @param {boolean}             hadFocus Whether the keyboard was lost.
+	 * @param {boolean}             hadStop  Whether the tab stop was lost.
+	 */
+	const restoreFocus = ( row, hadFocus, hadStop ) => {
+		if ( hadFocus ) {
+			focus( row );
+		} else if ( hadStop ) {
+			setTabStop( row );
+		}
+	};
+
+	/**
 	 * Shows a row whose subpages have all gone since the screen loaded as a
 	 * page without any: no toggle, no "View subpages", and the cell's "No
 	 * subpages" as the server prints it.
@@ -445,48 +597,10 @@ export function createTree( { body, data, cap, fetchChildren } ) {
 	 * @param {boolean}             hadStop  Whether a row removed under it was the one Tab reached.
 	 */
 	const showEmpty = ( row, hadFocus, hadStop ) => {
-		const button = row.querySelector( `button.${ contract.CLASS_TOGGLE }` );
-		const lost = hadFocus || ( !! button && button === doc.activeElement );
-		if ( button ) {
-			button.remove();
-		}
-		row.removeAttribute( 'aria-expanded' );
-		const cell = row.querySelector( `.${ contract.CLASS_CELL }` );
-		// "View subpages" would lead to an empty subtree; core leaves no separator after the last action.
-		const subpages = row.querySelector(
-			`.${ contract.CORE_ROW_ACTIONS } .${ contract.ACTION_SUBPAGES }`
-		);
-		if ( subpages ) {
-			const before = subpages.previousElementSibling;
-			const separator = before && before.lastChild;
-			if (
-				! subpages.nextElementSibling &&
-				separator &&
-				separator.nodeType === separator.TEXT_NODE &&
-				contract.CORE_ACTION_SEPARATOR.trim() ===
-					separator.textContent.trim()
-			) {
-				separator.remove();
-			}
-			subpages.remove();
-		}
-		if ( cell ) {
-			cell.dataset.children = '0';
-			cell.dataset.capped = '0';
-			delete cell.dataset.open;
-			const dash = doc.createElement( 'span' );
-			dash.setAttribute( 'aria-hidden', 'true' );
-			dash.textContent = '—';
-			const text = doc.createElement( 'span' );
-			text.className = 'screen-reader-text';
-			text.textContent = __( 'No subpages', 'hierarchy-guard' );
-			cell.replaceChildren( dash, text );
-		}
-		if ( lost ) {
-			focus( row );
-		} else if ( hadStop ) {
-			setTabStop( row );
-		}
+		const lost = dropToggle( row ) || hadFocus;
+		dropSubpagesAction( row );
+		emptyCell( row.querySelector( `.${ contract.CLASS_CELL }` ) );
+		restoreFocus( row, lost, hadStop );
 	};
 
 	/**
@@ -507,24 +621,52 @@ export function createTree( { body, data, cap, fetchChildren } ) {
 		const hadFocus = status.row.contains( doc.activeElement );
 		const hadStop = '0' === status.row.getAttribute( 'tabindex' );
 		status.row.remove();
-		const children = result.children || [];
 		const total = result.children_total || 0;
 		if ( 1 === page && ! total ) {
 			showEmpty( row, hadFocus, hadStop );
 			return;
 		}
 		recount( row, total, result.children_capped );
-		// None left past the rows shown: subpages were deleted since, and the list just ends.
-		const noneLeft =
-			! children.length && total <= ( page - 1 ) * contract.TREE_PER_PAGE;
+		const first = insertRows( row, page, result );
+		const notice = noteHidden( row, page, result, first );
+		addMore(
+			row,
+			page + 1,
+			result.children_total,
+			result.children_capped,
+			result.has_more
+		);
+		if ( result.has_more || result.children_capped ) {
+			// Said only when some are held back; a row opened in full needs no count.
+			speak(
+				treeShownLine(
+					shownUnder( row ),
+					result.children_total,
+					result.children_capped
+				),
+				'polite'
+			);
+		}
+		restoreFocus( first || notice || row, moveFocus || hadFocus, hadStop );
+	};
+
+	/**
+	 * Puts a loaded page's subpages under a row, after those already shown;
+	 * a subpage already listed under the row is not listed again.
+	 *
+	 * @param {HTMLTableRowElement} row    The opened row.
+	 * @param {number}              page   Page of its subpages, from 1.
+	 * @param {Object}              result The route's answer.
+	 * @return {HTMLTableRowElement|null} The first row put, or null.
+	 */
+	const insertRows = ( row, page, result ) => {
 		const listed = new Set(
 			descendantsOf( row ).map( ( other ) => other.id )
 		);
-
 		const id = idOf( row );
 		let anchor = lastOf( row );
 		let first = null;
-		children.forEach( ( child ) => {
+		( result.children || [] ).forEach( ( child ) => {
 			if ( listed.has( `${ contract.CORE_ROW_ID }${ child.id }` ) ) {
 				// Already shown: a page added since moved it onto this page too.
 				return;
@@ -552,34 +694,33 @@ export function createTree( { body, data, cap, fetchChildren } ) {
 			anchor = node;
 			first = first || node;
 		} );
-		// Subpages exist, but none on this page the user may read: a row says so, once, until a page brings some.
-		const notice = first || noneLeft ? null : addHidden( row );
-		if ( first && noticeOf( row ) ) {
-			noticeOf( row ).remove();
+		return first;
+	};
+
+	/**
+	 * Says, once, under a row whose subpages exist but none on this page the
+	 * user may read, that some can't be shown, until a page brings some.
+	 * None left past the rows shown means subpages were deleted since, and
+	 * the list just ends.
+	 *
+	 * @param {HTMLTableRowElement}      row    The opened row.
+	 * @param {number}                   page   Page of its subpages, from 1.
+	 * @param {Object}                   result The route's answer.
+	 * @param {HTMLTableRowElement|null} first  The first row the page put.
+	 * @return {HTMLTableRowElement|null} The notice row, when one was added.
+	 */
+	const noteHidden = ( row, page, result, first ) => {
+		if ( first ) {
+			if ( noticeOf( row ) ) {
+				noticeOf( row ).remove();
+			}
+			return null;
 		}
-		addMore(
-			row,
-			page + 1,
-			result.children_total,
-			result.children_capped,
-			result.has_more
-		);
-		if ( result.has_more || result.children_capped ) {
-			// Said only when some are held back; a row opened in full needs no count.
-			speak(
-				treeShownLine(
-					shownUnder( row ),
-					result.children_total,
-					result.children_capped
-				),
-				'polite'
-			);
-		}
-		if ( moveFocus || hadFocus ) {
-			focus( first || notice || row );
-		} else if ( hadStop ) {
-			setTabStop( first || notice || row );
-		}
+		const noneLeft =
+			! ( result.children || [] ).length &&
+			( result.children_total || 0 ) <=
+				( page - 1 ) * contract.TREE_PER_PAGE;
+		return noneLeft ? null : addHidden( row );
 	};
 
 	/**
@@ -794,62 +935,35 @@ export function createTree( { body, data, cap, fetchChildren } ) {
 		}
 	} );
 
+	// What each key's action does to the row it was pressed on.
+	const moves = {
+		next: ( row ) => focus( row.nextElementSibling ),
+		previous: ( row ) => focus( row.previousElementSibling ),
+		first: () => focus( rows()[ 0 ] ),
+		last: () => focus( rows()[ rows().length - 1 ] ),
+		expand,
+		child: ( row ) => focus( row.nextElementSibling ),
+		collapse,
+		parent: ( row ) => focus( parentOf( row ) ),
+		stay: () => {},
+	};
+
 	body.addEventListener( 'keydown', ( event ) => {
-		const row = event.target.closest( 'tr' );
-		if (
-			// Alt+Left is the browser's Back; Control and Command keys are the browser's too.
-			event.altKey ||
-			event.ctrlKey ||
-			event.metaKey ||
-			! row ||
-			row.parentNode !== body ||
-			( event.target !== row &&
-				! event.target.classList.contains( contract.CLASS_TOGGLE ) &&
-				! event.target.closest( '.hierarchy-guard-status' ) )
-		) {
+		const row = keyRow( event, body );
+		if ( ! row ) {
 			return;
 		}
-		const expanded = row.getAttribute( 'aria-expanded' );
-		// Right to left, the arrows swap, as the toggle's arrow does.
-		const mirrored = { ArrowLeft: 'ArrowRight', ArrowRight: 'ArrowLeft' };
-		const key =
-			isRTL() && mirrored[ event.key ]
-				? mirrored[ event.key ]
-				: event.key;
-		switch ( key ) {
-			case 'ArrowDown':
-				focus( row.nextElementSibling );
-				break;
-			case 'ArrowUp':
-				focus( row.previousElementSibling );
-				break;
-			case 'Home':
-				focus( rows()[ 0 ] );
-				break;
-			case 'End':
-				focus( rows()[ rows().length - 1 ] );
-				break;
-			case 'ArrowRight':
-				if ( 'false' === expanded ) {
-					expand( row );
-				} else if (
-					'true' === expanded &&
-					row.nextElementSibling &&
-					levelOf( row.nextElementSibling ) > levelOf( row )
-				) {
-					focus( row.nextElementSibling );
-				}
-				break;
-			case 'ArrowLeft':
-				if ( 'true' === expanded ) {
-					collapse( row );
-				} else {
-					focus( parentOf( row ) );
-				}
-				break;
-			default:
-				return;
+		const next = row.nextElementSibling;
+		const action = keyAction(
+			event.key,
+			isRTL(),
+			row.getAttribute( 'aria-expanded' ),
+			!! next && levelOf( next ) > levelOf( row )
+		);
+		if ( ! action ) {
+			return;
 		}
+		moves[ action ]( row );
 		event.preventDefault();
 	} );
 
