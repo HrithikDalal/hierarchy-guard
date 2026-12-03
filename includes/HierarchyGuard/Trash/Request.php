@@ -136,7 +136,8 @@ final class Request {
 		$ids = [];
 		foreach ( $values as $value ) {
 			// Core's loop reaches each value through get_post(), in its capability check and its trash or restore, so
-			// what counts as a post, and which one, is core's to say: its answer for "12abc" or 0 differs by version.
+			// what counts as a post, and which one, is core's to say: its answer for "12abc" differs by version, and it
+			// reads 0 as the global post.
 			$post = get_post( $value );
 			if ( ! $post instanceof WP_Post || ! current_user_can( 'delete_post', $value ) ) {
 				break;
@@ -198,7 +199,7 @@ final class Request {
 		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized,WordPress.Security.ValidatedSanitizedInput.MissingUnslash -- Only compared with the selection read last, to tell whether it changed; it is sanitized below.
 		$raw = (array) $_REQUEST['post'];
 		if ( null === self::$bulk || $raw !== self::$bulk['raw'] ) {
-			// Read as bulk_edit_posts() reads it, through intval(): a negative ID names no page, so only IDs above 0 are kept.
+			// Through intval(), as bulk_edit_posts() reads it, after sanitizing: a negative ID names no page, so only IDs above 0 are kept.
 			$ids        = array_values( array_unique( array_filter( array_map( 'intval', array_map( 'sanitize_text_field', (array) wp_unslash( $raw ) ) ), static fn( int $id ): bool => $id > 0 ) ) );
 			self::$bulk = [
 				'raw' => $raw,
