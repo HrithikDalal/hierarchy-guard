@@ -150,6 +150,10 @@ function useCopyAll( source, setError ) {
 	};
 
 	const copyAll = () => {
+		// The button stays focusable while busy, so a press then does nothing.
+		if ( copy.busy ) {
+			return;
+		}
 		setCopy( { busy: true, done: '', text: '' } );
 		fetchPairs( source, 1, config.cap )
 			.then( ( all ) => {
@@ -339,7 +343,8 @@ function Actions( { source, data, served, provider, copy, copyAll } ) {
 						variant="tertiary"
 						onClick={ copyAll }
 						isBusy={ copy.busy }
-						disabled={ copy.busy }
+						// Not disabled: a disabled button would drop the keyboard out of the modal while it copies.
+						aria-disabled={ copy.busy || undefined }
 					>
 						{ copy.done || __( 'Copy as text', 'hierarchy-guard' ) }
 					</Button>
