@@ -24,6 +24,7 @@ use HierarchyGuard\Redirects\Server;
 use HierarchyGuard\Root_List;
 use HierarchyGuard\Settings;
 use HierarchyGuard\Trash\Change_Log;
+use HierarchyGuard\Trash\Markers;
 use HierarchyGuard\Trash\Trash_Handler;
 use WP_UnitTestCase;
 
@@ -543,6 +544,72 @@ final class PairsTest extends WP_UnitTestCase {
 		);
 		$this->assertSame( $this->ids['company'], Trash_Handler::moves_under( get_post( $this->ids['about'] ) ), 'Where the Trash moves About\'s subpages.' );
 		$this->assertSame( $this->ids['company'], (int) get_post_field( 'post_parent', $this->ids['leadership'] ) );
+	}
+
+	public function test_a_subpage_two_roots_moved_is_listed_from_the_root_it_left_whatever_order_its_markers_are_read_in(): void {
+		global $wpdb;
+		// b's marker is written first, and in the first round its key sorts first too, so the row of the root the kid did not leave comes back first whether the markers are read as written or by key.
+		$rounds = [
+			'b sorts first' => true,
+			'b sorts last'  => false,
+		];
+		foreach ( $rounds as $order => $b_first ) {
+			$slug   = $b_first ? 'f' : 'l';
+			$sorted = [ $this->page( $slug . '-1' ), $this->page( $slug . '-2' ) ];
+			usort( $sorted, static fn( int $x, int $y ): int => strcmp( Markers::moved_key( $x ), Markers::moved_key( $y ) ) );
+			[ $b, $a ] = $b_first ? $sorted : array_reverse( $sorted );
+			$wpdb->update(
+				$wpdb->posts,
+				[
+					'post_name'   => $slug . '-b',
+					'post_parent' => $this->ids['company'],
+				],
+				[ 'ID' => $b ]
+			);
+			$wpdb->update(
+				$wpdb->posts,
+				[
+					'post_name'   => $slug . '-a',
+					'post_parent' => $b,
+				],
+				[ 'ID' => $a ]
+			);
+			clean_post_cache( $a );
+			clean_post_cache( $b );
+			$kid = $this->page( $slug . '-kid', $a );
+			$wpdb->update( $wpdb->posts, [ 'post_parent' => $this->ids['company'] ], [ 'ID' => $kid ] );
+			clean_post_cache( $kid );
+			$old = 'company/' . $slug . '-b/' . $slug . '-a/' . $slug . '-kid';
+			( new Ledger() )->record( $kid, $old );
+			$this->trash_raw( $a );
+			$this->trash_raw( $b );
+			// A trash of a, then b, in one bulk action: b's marker is written first here.
+			$now = time();
+			Markers::add( $kid, Markers::moved_key( $b ), Markers::encode_moved( $this->ids['company'], $slug . '-kid', $slug . '-kid', $now ) );
+			Markers::add( $kid, Markers::moved_key( $a ), Markers::encode_moved( $b, $slug . '-kid', $slug . '-kid', $now ) );
+			$root   = static fn( int $id, string $path, int $to ): array => [
+				'root'   => $id,
+				'policy' => 'reparent',
+				'path'   => $path,
+				'to'     => $to,
+				'counts' => [ 'moved' => 1 ],
+			];
+			$change = [
+				'id'        => $order,
+				'updated'   => $now,
+				'action'    => Change_Log::ACTION_TRASH,
+				'post_type' => 'page',
+				'roots'     => [
+					$a => $root( $a, 'company/' . $slug . '-b/' . $slug . '-a', $b ),
+					$b => $root( $b, 'company/' . $slug . '-b', $this->ids['company'] ),
+				],
+			];
+
+			$collected = $this->pairs->collect_change( $change );
+
+			$this->assertSame( [ '/' . $old . '/ -> /company/' . $slug . '-kid/' ], $this->lines( $collected ), $order . ': the kid left a, whose move took it up to b.' );
+			$this->assert_the_resolver_agrees( $collected );
+		}
 	}
 
 	public function test_an_old_subpage_url_a_live_page_uses_under_a_hidden_page_is_not_listed(): void {
