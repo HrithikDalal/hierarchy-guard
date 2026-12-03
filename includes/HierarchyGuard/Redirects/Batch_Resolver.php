@@ -79,7 +79,7 @@ final class Batch_Resolver {
 	 */
 	public static function served( array $paths, string $post_type, array &$facts, ?array &$temporary = null, ?array &$chosen = null ): array {
 		$prefix = Server::prefix( $post_type );
-		$room   = self::room( $post_type );
+		$room   = Server::room( $post_type );
 		$out    = [];
 		$within = [];
 		foreach ( $paths as $path ) {
@@ -177,18 +177,6 @@ final class Batch_Resolver {
 			}
 		}
 		return $out;
-	}
-
-	/**
-	 * The most segments an old path of a type may have for the server to
-	 * look it up: its cap, less the segments of the type's rewrite prefix.
-	 *
-	 * @param string $post_type Post type name.
-	 * @return int
-	 */
-	public static function room( string $post_type ): int {
-		$prefix = Server::prefix( $post_type );
-		return Server::max_segments() - ( '' !== $prefix ? substr_count( $prefix, '/' ) + 1 : 0 );
 	}
 
 	/**

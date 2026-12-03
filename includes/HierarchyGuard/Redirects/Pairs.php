@@ -472,7 +472,7 @@ final class Pairs {
 		$tops    = [];
 		$froms   = [];
 		$visited = 0;
-		$room    = Batch_Resolver::room( $type );
+		$room    = Server::room( $type );
 		// How many levels below its old path each block's pages may sit.
 		$levels = [];
 		foreach ( $blocks as $index => $block ) {

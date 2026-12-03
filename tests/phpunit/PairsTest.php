@@ -1198,6 +1198,53 @@ final class PairsTest extends WP_UnitTestCase {
 		$this->assertSame( '', $this->served_on_request( 'company/about/team/leadership' ) );
 	}
 
+	public function test_a_custom_type_s_old_url_deeper_than_the_server_s_segment_cap_with_its_prefix_is_not_listed(): void {
+		global $wp_rewrite;
+		register_post_type(
+			'hg_docs',
+			[
+				'public'       => true,
+				'hierarchical' => true,
+				'rewrite'      => [ 'slug' => 'docs' ],
+			]
+		);
+		Post_Types::reset();
+		$wp_rewrite->flush_rules();
+		$guide   = self::factory()->post->create(
+			[
+				'post_type' => 'hg_docs',
+				'post_name' => 'guide',
+			]
+		);
+		$install = self::factory()->post->create(
+			[
+				'post_type'   => 'hg_docs',
+				'post_name'   => 'install',
+				'post_parent' => $guide,
+			]
+		);
+		self::factory()->post->create(
+			[
+				'post_type'   => 'hg_docs',
+				'post_name'   => 'step',
+				'post_parent' => $install,
+			]
+		);
+		$change = $this->rename( $guide, 'handbook' );
+		add_filter( 'hierarchy_guard_max_segments', static fn(): int => 3 );
+
+		$this->assertSame(
+			[
+				'/docs/guide/ -> /docs/handbook/',
+				'/docs/guide/install/ -> /docs/handbook/install/',
+			],
+			$this->lines( $this->pairs->collect_change( $change ) ),
+			'The prefix counts toward the cap: /docs/guide/install/step/ is four segments.'
+		);
+		$this->assertSame( '/docs/handbook/install/', $this->served_on_request( 'docs/guide/install' ) );
+		$this->assertSame( '', $this->served_on_request( 'docs/guide/install/step' ), 'The server refuses a request of four segments.' );
+	}
+
 	public function test_an_old_url_whose_newer_holder_nobody_can_view_leads_nowhere(): void {
 		$change = $this->rename( $this->ids['about'], 'about-us' );
 		$other  = $this->page( 'about', $this->ids['company'] );
