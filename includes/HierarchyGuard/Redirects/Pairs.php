@@ -90,9 +90,8 @@ final class Pairs {
 	 * published page uses are still listed, as the resolver serves them.
 	 *
 	 * Each first-level page is listed at its old segment under the block's old
-	 * path, and the pages below it at their current slugs. An old path the
-	 * ledger gives to another live post leads to that post, so it is dropped
-	 * here. When the newest live holder of a block's own old path is another
+	 * path, and the pages below it at their current slugs. When the newest
+	 * live holder of a block's own old path is another
 	 * page outside the trash, that old path is unresolved; its subpage paths
 	 * may have records of their own, which the resolver reads first, so they
 	 * go to the served check. Last, each pair is checked against what the
@@ -253,14 +252,15 @@ final class Pairs {
 	}
 
 	/**
-	 * The pairs the ledger gives to another post.
+	 * The blocks whose own old path the ledger gives to another post, and the
+	 * pairs dropped for it.
 	 *
 	 * The resolver rewrites an old path through the newest live post that
-	 * holds its longest known prefix. When that post for a block's own old path
-	 * is another page outside the trash, the block leads there: it is void.
-	 * When that post sits under
-	 * the trash the resolver passes over it to a shorter prefix, so the served
-	 * check decides, and an old path that leads nowhere is in the trash.
+	 * holds its longest known prefix. When that post for a block's own old
+	 * path is another page outside the trash, the block's head leads there:
+	 * it is void. When that post sits under the trash the resolver passes
+	 * over it to a shorter prefix, so the served check decides, and an old
+	 * path that leads nowhere is in the trash.
 	 *
 	 * @param array<int,array<string,mixed>>           $open    Blocks by index.
 	 * @param array<string,mixed>                      $listing From listing().
@@ -272,7 +272,7 @@ final class Pairs {
 		return [
 			'void'    => $void,
 			'trashed' => $trashed,
-			'dropped' => self::dropped_pairs( $listing, $holders, $void ),
+			'dropped' => self::dropped_pairs( $listing, $void ),
 		];
 	}
 
@@ -302,24 +302,20 @@ final class Pairs {
 	}
 
 	/**
-	 * The pairs to drop: those of a void block, and those whose old path
-	 * another live post holds, which leads to that post. A holder under the
-	 * trash holds nothing for the resolver. Only a void block's own old path
-	 * is dropped: its subpage paths, like a pair below a dropped one, are
-	 * left to the served check, as their own paths may have records the
-	 * server reads first.
+	 * The pairs to drop before the served check: the own old path of each
+	 * void block, which leads to the page that holds it now and is listed as
+	 * unresolved. Every other pair is the served check's to decide, whoever
+	 * holds its old path: its own path may have a record the server reads
+	 * first, or the record there may send it to a URL.
 	 *
-	 * @param array<string,mixed>                      $listing From listing().
-	 * @param array<string,array{id:int,trashed:bool}> $holders From Batch_Resolver::holders().
-	 * @param array<int,true>                          $voided  Void blocks, by index.
+	 * @param array<string,mixed> $listing From listing().
+	 * @param array<int,true>     $voided  Void blocks, by index.
 	 * @return array<int,true> Pairs by index.
 	 */
-	private static function dropped_pairs( array $listing, array $holders, array $voided ): array {
+	private static function dropped_pairs( array $listing, array $voided ): array {
 		$dropped = [];
-		foreach ( $listing['pairs'] as $i => $pair ) {
-			$found  = $holders[ $pair['old'] ] ?? null;
-			$holder = null !== $found && ! $found['trashed'] ? $found['id'] : 0;
-			if ( ( isset( $voided[ $listing['block_of'][ $i ] ?? -1 ] ) && isset( $listing['heads'][ $i ] ) ) || ( $holder > 0 && $holder !== $pair['id'] ) ) {
+		foreach ( array_keys( $listing['heads'] ) as $i ) {
+			if ( isset( $voided[ $listing['block_of'][ $i ] ] ) ) {
 				$dropped[ $i ] = true;
 			}
 		}

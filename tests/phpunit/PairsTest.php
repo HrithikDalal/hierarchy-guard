@@ -19,6 +19,7 @@ use HierarchyGuard\Redirects\Batch_Resolver;
 use HierarchyGuard\Redirects\Pairs;
 use HierarchyGuard\Redirects\Pairs_Blocks;
 use HierarchyGuard\Redirects\Providers;
+use HierarchyGuard\Redirects\Records;
 use HierarchyGuard\Redirects\Resolver;
 use HierarchyGuard\Redirects\Server;
 use HierarchyGuard\Root_List;
@@ -460,6 +461,45 @@ final class PairsTest extends WP_UnitTestCase {
 			$this->pairs->page( $collected, 1, 20 )['unresolved']
 		);
 		$this->assert_the_resolver_agrees( $collected );
+	}
+
+	public function test_an_old_subpage_url_another_page_s_record_sends_to_a_url_is_listed_with_that_url(): void {
+		$change = $this->rename( $this->ids['about'], 'about-us' );
+		// Afterwards, pages take /company/about/ and /company/about/team/ and leave them.
+		$taker = $this->page( 'about', $this->ids['company'] );
+		$team2 = $this->page( 'team', $taker );
+		$this->rename( $team2, 'team2' );
+		$this->rename( $taker, 'about-y' );
+		$records = new Records( new Ledger() );
+		$this->assertTrue( $records->save( Records::id( $team2, 'page', 'company/about/team' ), 'https://example.org/x/', null ), 'An administrator sends the record to a URL.' );
+
+		$collected = $this->pairs->collect_change( $change );
+		$served    = [];
+		foreach ( [ 'company/about', 'company/about/history', 'company/about/team', 'company/about/team/leadership' ] as $old ) {
+			$served[ $old ] = $this->target_on_request( $old )['url'] ?? '';
+		}
+
+		$this->assertSame( [ '/company/about/team/ -> https://example.org/x/' ], $this->lines( $collected ), 'The server sends the old URL to the URL the other record holds.' );
+		$this->assertSame(
+			[
+				[
+					'old'    => '/company/about/',
+					'reason' => 'in_use',
+				],
+			],
+			$this->pairs->page( $collected, 1, 20 )['unresolved'],
+			'The block\'s own old URL leads to the page that took it.'
+		);
+		$this->assertSame(
+			[
+				'company/about'                 => home_url( '/company/about-y/' ),
+				'company/about/history'         => '',
+				'company/about/team'            => 'https://example.org/x/',
+				'company/about/team/leadership' => '',
+			],
+			$served,
+			'What the server sends for each old URL of the block.'
+		);
 	}
 
 	public function test_trashes_and_saves_list_pairs_and_restores_do_not(): void {
