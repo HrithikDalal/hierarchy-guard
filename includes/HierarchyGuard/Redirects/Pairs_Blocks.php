@@ -23,8 +23,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 /**
  * The block sources: one per page a save moved or renamed, one per root of a
  * trash change that is still in the trash. A block names its old path, its
- * head, the page its new URLs start under, and the first-level pages its walk
- * starts from. Once the page a save moved, or a trashed parent whose subpages
+ * head, the page its new URLs start under, the first-level pages its walk
+ * starts from, and whether reading those stopped at the count cap. Once the page a save moved, or a trashed parent whose subpages
  * moved up, is deleted for good, the change has no blocks: its list is gone.
  */
 final class Pairs_Blocks {
@@ -95,6 +95,7 @@ final class Pairs_Blocks {
 				'children' => [],
 				// The save recorded the old path on the page, so the resolver leads it there.
 				'target'   => $id,
+				'capped'   => false,
 			];
 		}
 		return $blocks;
@@ -140,8 +141,9 @@ final class Pairs_Blocks {
 				return [];
 			}
 		}
-		$roots = array_filter( $roots, static fn( int $root_id ): bool => 'trash' === ( $statuses[ $root_id ] ?? '' ), ARRAY_FILTER_USE_KEY );
-		$moved = self::moved_children( array_keys( $roots ), $type );
+		$roots      = array_filter( $roots, static fn( int $root_id ): bool => 'trash' === ( $statuses[ $root_id ] ?? '' ), ARRAY_FILTER_USE_KEY );
+		$overflowed = false;
+		$moved      = self::moved_children( array_keys( $roots ), $type, $overflowed );
 
 		$blocks  = [];
 		$targets = [];
@@ -158,6 +160,8 @@ final class Pairs_Blocks {
 				// The markers keep each subpage's slug from before the move.
 				'children' => $moved[ $root_id ] ?? [],
 				'target'   => $to,
+				// The subpages are read one past the cap, before those in the trash since are left out.
+				'capped'   => $overflowed,
 			];
 		}
 
@@ -187,15 +191,19 @@ final class Pairs_Blocks {
 
 	/**
 	 * Subpages the trash moved up, by root, with the slug each had under it.
-	 * A subpage in the trash since is left out.
+	 * A subpage in the trash since is left out. The moved markers are read
+	 * one past the count cap; when that many are found, more may have moved
+	 * than were read.
 	 *
-	 * @param int[]  $root_ids Roots in the trash.
-	 * @param string $type     Post type name.
+	 * @param int[]  $root_ids   Roots in the trash.
+	 * @param string $type       Post type name.
+	 * @param bool   $overflowed Set to whether the markers read reached one past the count cap.
 	 * @return array<int,array<int,array{id:int,parent:int,segment:string,slug:string,status:string}>>
 	 */
-	private static function moved_children( array $root_ids, string $type ): array {
+	private static function moved_children( array $root_ids, string $type, bool &$overflowed ): array {
 		global $wpdb;
 
+		$overflowed = false;
 		if ( [] === $root_ids ) {
 			return [];
 		}
@@ -205,10 +213,11 @@ final class Pairs_Blocks {
 		}
 		$placeholders = implode( ',', array_fill( 0, count( $keys ), '%s' ) );
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- Range on the meta_key index, one placeholder per key, bounded by LIMIT.
-		$markers = $wpdb->get_results( $wpdb->prepare( "SELECT meta_key, post_id, meta_value FROM {$wpdb->postmeta} WHERE meta_key IN ( {$placeholders} ) LIMIT %d", ...array_merge( array_keys( $keys ), [ Subtree::count_cap() + 1 ] ) ), ARRAY_A );
+		$markers    = (array) $wpdb->get_results( $wpdb->prepare( "SELECT meta_key, post_id, meta_value FROM {$wpdb->postmeta} WHERE meta_key IN ( {$placeholders} ) LIMIT %d", ...array_merge( array_keys( $keys ), [ Subtree::count_cap() + 1 ] ) ), ARRAY_A );
+		$overflowed = count( $markers ) > Subtree::count_cap();
 
 		$found = [];
-		foreach ( (array) $markers as $marker ) {
+		foreach ( $markers as $marker ) {
 			$found[ (int) $marker['post_id'] ][ $keys[ (string) $marker['meta_key'] ] ] = Markers::decode_moved( (string) $marker['meta_value'] );
 		}
 		if ( [] === $found ) {

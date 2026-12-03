@@ -119,7 +119,7 @@ final class Pairs {
 			'post_type'  => $post_type,
 			'pairs'      => self::served_only( $open, $listing, $gone, $post_type, $facts, $unresolved ),
 			'unresolved' => $unresolved,
-			'capped'     => $listing['capped'] || $tree['capped'],
+			'capped'     => $listing['capped'] || $tree['capped'] || in_array( true, array_column( $blocks, 'capped' ), true ),
 		];
 	}
 

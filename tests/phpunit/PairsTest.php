@@ -313,6 +313,7 @@ final class PairsTest extends WP_UnitTestCase {
 					],
 				],
 				'target'   => $this->ids['company'],
+				'capped'   => false,
 			],
 		];
 	}
@@ -772,6 +773,7 @@ final class PairsTest extends WP_UnitTestCase {
 					'from'     => $this->ids['about'],
 					'children' => [],
 					'target'   => $this->ids['about'],
+					'capped'   => false,
 				],
 			],
 			Pairs_Blocks::change_blocks( $change ),
@@ -968,6 +970,42 @@ final class PairsTest extends WP_UnitTestCase {
 				'capped' => true,
 			],
 			$this->pairs->count( $this->pairs->collect_change( $change ) )
+		);
+	}
+
+	public function test_a_trash_whose_moved_subpages_pass_the_count_cap_is_capped_though_one_is_in_the_trash_since(): void {
+		$docs = $this->page( 'docs', $this->ids['company'] );
+		$kids = [];
+		foreach ( [ 'a', 'b', 'c', 'd' ] as $slug ) {
+			$kids[ $slug ] = $this->page( $slug, $docs );
+		}
+		wp_trash_post( $docs );
+		$change = $this->log->latest( $this->admin );
+		$this->trash_raw( $kids['d'] );
+		$four = static fn(): int => 4;
+		add_filter( 'hierarchy_guard_count_cap', $four );
+
+		$this->assertSame(
+			[
+				'count'  => 3,
+				'capped' => false,
+			],
+			$this->pairs->count( $this->pairs->collect_change( $change ) ),
+			'Four moved subpages are read whole under a cap of four.'
+		);
+
+		remove_filter( 'hierarchy_guard_count_cap', $four );
+		add_filter( 'hierarchy_guard_count_cap', static fn(): int => 3 );
+		// The cached list does not know of the cap.
+		wp_cache_flush();
+
+		$this->assertSame(
+			[
+				'count'  => 3,
+				'capped' => true,
+			],
+			$this->pairs->count( $this->pairs->collect_change( $change ) ),
+			'The moved subpages are read one past the cap of three, so more may have moved than were read, whatever is in the Trash since.'
 		);
 	}
 
