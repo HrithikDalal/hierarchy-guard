@@ -476,7 +476,11 @@ final class Pairs {
 
 	/**
 	 * How many levels below its old path each block's pages may sit: the
-	 * server's room for the type (Server::room()) less its old path's segments.
+	 * server's room for the type (Server::room()) less its old path's
+	 * segments. This bounds how deep the walk reads; it is not a copy of
+	 * Server::too_deep(), which the served check still applies to every pair.
+	 * It counts segments as too_deep() does, and must keep doing so, or the
+	 * walk would stop short of pairs the server serves.
 	 *
 	 * @param array<int,array<string,mixed>> $blocks Blocks to walk, by index.
 	 * @param string                         $type   Post type name.
