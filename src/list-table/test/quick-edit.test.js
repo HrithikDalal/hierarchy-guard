@@ -65,7 +65,13 @@ describe( 'which rows the Quick Edit warning watches', () => {
 		expect( quickEditFields( window.document, 6 ) ).toBeNull();
 	} );
 
-	it( 'reads the subpages from the Hierarchy cell, past the cap too', () => {
+	it( 'reads the direct subpages from the Hierarchy cell as a lower bound of those at every level', () => {
+		render();
+		expect(
+			cellDescendants(
+				window.document.querySelector( '.hierarchy-guard-cell' )
+			)
+		).toEqual( { count: 4, capped: true } );
 		render( 'data-children="1000" data-capped="1" data-urls-change="1"' );
 		expect(
 			cellDescendants(
@@ -211,7 +217,7 @@ describe( 'Quick Edit on the screen', () => {
 
 		expect( box().hidden ).toBe( false );
 		expect( box().textContent ).toBe(
-			'Saving will change the URLs of this page and of its 4 subpages. After you save, you’ll see the redirects to add.'
+			'Saving will change the URLs of this page and of its 4+ subpages. After you save, you’ll see the redirects to add.'
 		);
 		expect(
 			window.document
