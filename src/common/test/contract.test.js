@@ -90,8 +90,6 @@ describe( 'the contract', () => {
 				() => true
 			)
 		).toEqual( {
-			// The classic editor's own Slug field, whose id is its name.
-			'classic/index.js post_name': 1,
 			// The module of the Bulk Edit warning, named for core's form.
 			'list-table/index.js bulk-edit': 1,
 		} );

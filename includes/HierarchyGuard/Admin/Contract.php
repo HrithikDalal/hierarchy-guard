@@ -88,7 +88,7 @@ final class Contract {
 	/**
 	 * Data attributes: a row's facts on its Hierarchy cell, its own trash
 	 * policy among them, the Tree view's settings, the classic editor box's
-	 * counts, the URLs notice's change, and the questions a Delete on the
+	 * counts and the page's saved slug and parent, the URLs notice's change, and the questions a Delete on the
 	 * Redirects tab asks.
 	 */
 	public const DATA_ID          = 'data-id';
@@ -97,6 +97,7 @@ final class Contract {
 	public const DATA_POLICY      = 'data-policy';
 	public const DATA_LEVEL       = 'data-level';
 	public const DATA_PARENT      = 'data-parent';
+	public const DATA_SLUG        = 'data-slug';
 	public const DATA_PAGE        = 'data-page';
 	public const DATA_POSITION    = 'data-position';
 	public const DATA_SETSIZE     = 'data-setsize';
@@ -176,6 +177,14 @@ final class Contract {
 	public const CORE_SELECT_ALL   = 'cb-select-all-';
 	public const CORE_BULK_REMOVE  = 'ntdelbutton';
 	public const CORE_SET_BULK     = 'setBulk';
+
+	/**
+	 * Core's classic editor fields the confirmation compares with the saved
+	 * values the box prints: the Slug field's id, and the Parent field's,
+	 * whose "(no parent)" is empty.
+	 */
+	public const CORE_SLUG_ID   = 'post_name';
+	public const CORE_PARENT_ID = 'parent_id';
 
 	/**
 	 * Data attributes, each named by a DATA_ constant, escaped.
