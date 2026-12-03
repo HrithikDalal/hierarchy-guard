@@ -10,6 +10,7 @@ declare( strict_types=1 );
 namespace HierarchyGuard\Trash;
 
 use HierarchyGuard\Admin\Contract;
+use WP_Post;
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -134,14 +135,17 @@ final class Request {
 		_prime_post_caches( array_filter( array_map( 'intval', $values ), static fn( int $id ): bool => $id > 0 ), false, $trash );
 		$ids = [];
 		foreach ( $values as $value ) {
-			$id = (int) $value;
-			if ( $id <= 0 || ! current_user_can( 'delete_post', $value ) ) {
+			// Core's loop reaches each value through get_post(), in its capability check and its trash or restore, so
+			// what counts as a post, and which one, is core's to say: its answer for "12abc" or 0 differs by version.
+			$post = get_post( $value );
+			if ( ! $post instanceof WP_Post || ! current_user_can( 'delete_post', $value ) ) {
 				break;
 			}
 			if ( $trash && false !== wp_check_post_lock( $value ) ) {
 				continue;
 			}
-			if ( isset( $ids[ $id ] ) || ( 'trash' === get_post_status( $id ) ) === $trash ) {
+			$id = (int) $post->ID;
+			if ( isset( $ids[ $id ] ) || ( 'trash' === $post->post_status ) === $trash ) {
 				break;
 			}
 			$ids[ $id ] = $id;

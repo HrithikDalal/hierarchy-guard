@@ -54,10 +54,13 @@ final class RequestTest extends WP_UnitTestCase {
 	/**
 	 * Selections core's list never sends, each with the IDs core's loop acts
 	 * on: {slug} stands for that page's ID, and the selection goes in the
-	 * post field unless the ids field is named. The pages named last are in
-	 * the Trash when core's loop starts.
+	 * post field unless the ids field is named. The pages named next are in
+	 * the Trash when core's loop starts. Where core's get_post() reads a
+	 * value differently by version, the last list is what the loop acts on
+	 * when get_post() reads letters after a number as that number's post,
+	 * as WordPress before 7.0 does.
 	 *
-	 * @return array<string,array{mixed,string,mixed,string[],string[]}>
+	 * @return array<string,array{mixed,string,mixed,string[],string[],string[]|null}>
 	 */
 	public static function crafted_selections(): array {
 		return [
@@ -65,7 +68,7 @@ final class RequestTest extends WP_UnitTestCase {
 			'a negative ID'                  => [ 'trash', 'post', [ '{about}', '-{team}', '{history}' ], [ 'about' ] ],
 			'zero'                           => [ 'trash', 'post', [ '0', '{about}' ], [] ],
 			'letters after the number'       => [ 'trash', 'post', [ '{history}abc' ], [ 'history' ] ],
-			'letters after a number in ids'  => [ 'untrash', 'ids', '{about},{team}abc,{history}', [ 'about' ], [ 'about', 'team', 'history' ] ],
+			'letters after a number in ids'  => [ 'untrash', 'ids', '{about},{team}abc,{history}', [ 'about' ], [ 'about', 'team', 'history' ], [ 'about', 'team', 'history' ] ],
 			'a page someone else is editing' => [ 'trash', 'post', [ '{about}', '{team}', '{history}' ], [ 'about', 'history' ] ],
 			'a page the user may not trash'  => [ 'trash', 'post', [ '{about}', '{company}', '{history}' ], [ 'about' ] ],
 			'an empty selection'             => [ 'trash', 'post', [], [] ],
@@ -90,9 +93,14 @@ final class RequestTest extends WP_UnitTestCase {
 	 * @param string   $field    post or ids.
 	 * @param mixed    $value    The selection.
 	 * @param string[] $expected Slugs of the pages core's loop acts on, in order.
-	 * @param string[] $trashed  Slugs of the pages in the Trash when the loop starts.
+	 * @param string[]      $trashed  Slugs of the pages in the Trash when the loop starts.
+	 * @param string[]|null $lenient  What the loop acts on where get_post() reads "12abc" as post 12; null where it makes no difference.
 	 */
-	public function test_a_crafted_selection_names_only_the_pages_core_acts_on( $action, string $field, $value, array $expected, array $trashed = [] ): void {
+	public function test_a_crafted_selection_names_only_the_pages_core_acts_on( $action, string $field, $value, array $expected, array $trashed = [], ?array $lenient = null ): void {
+		// Core decides what counts as a post, and its answer for "12abc" changed in 7.0: ask it, rather than a version string.
+		if ( null !== $lenient && get_post( $this->ids['team'] . 'abc' ) instanceof \WP_Post ) {
+			$expected = $lenient;
+		}
 		foreach ( $trashed as $slug ) {
 			$this->trash_raw( $this->ids[ $slug ] );
 		}
@@ -113,6 +121,20 @@ final class RequestTest extends WP_UnitTestCase {
 		$_REQUEST[ $field ] = is_array( $value ) ? array_map( $replace, $value ) : $replace( $value );
 
 		$this->assertSame( array_map( static fn( string $slug ): int => $ids[ $slug ], $expected ), Request::core_ids() );
+	}
+
+	public function test_an_empty_value_is_read_as_core_reads_it_through_get_post(): void {
+		// Core's get_post() reads an empty value as the current global post, so its loop would act on it.
+		$GLOBALS['post']    = get_post( $this->ids['history'] );
+		$GLOBALS['pagenow'] = 'edit.php';
+		$_REQUEST['action'] = 'trash';
+		$_REQUEST['post']   = [ '0', (string) $this->ids['about'] ];
+
+		try {
+			$this->assertSame( [ $this->ids['history'], $this->ids['about'] ], Request::core_ids() );
+		} finally {
+			unset( $GLOBALS['post'] );
+		}
 	}
 
 	public function test_a_restore_passes_no_page_over_for_being_edited(): void {
