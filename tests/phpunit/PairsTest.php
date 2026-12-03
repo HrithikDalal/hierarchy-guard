@@ -500,7 +500,7 @@ final class PairsTest extends WP_UnitTestCase {
 	}
 
 	public function test_a_root_whose_target_went_to_the_trash_since_lists_its_subpages_where_that_trash_moved_them(): void {
-		$change = $this->team_then_about_trashed( $this->ids );
+		$change = $this->team_then_about_trashed( $this->ids, $this->ids['company'] );
 
 		$this->assertSame(
 			[
