@@ -24,6 +24,7 @@ use HierarchyGuard\Redirects\Server;
 use HierarchyGuard\Root_List;
 use HierarchyGuard\Settings;
 use HierarchyGuard\Trash\Change_Log;
+use HierarchyGuard\Trash\Trash_Handler;
 use WP_UnitTestCase;
 
 /**
@@ -454,6 +455,21 @@ final class PairsTest extends WP_UnitTestCase {
 				wp_delete_post( $id, true );
 			}
 		}
+	}
+
+	public function test_a_root_whose_target_went_to_the_trash_since_lists_its_subpages_where_that_trash_moved_them(): void {
+		$change = $this->team_then_about_trashed( $this->ids );
+
+		$this->assertSame(
+			[
+				'company/about/team' => $this->ids['company'],
+				'company/about'      => $this->ids['company'],
+			],
+			array_column( Pairs_Blocks::change_blocks( $change ), 'target', 'old' ),
+			'Team\'s subpage moved up under About, and About\'s trash moved it on under Company.'
+		);
+		$this->assertSame( $this->ids['company'], Trash_Handler::moves_under( get_post( $this->ids['about'] ) ), 'Where the Trash moves About\'s subpages.' );
+		$this->assertSame( $this->ids['company'], (int) get_post_field( 'post_parent', $this->ids['leadership'] ) );
 	}
 
 	public function test_an_old_subpage_url_a_live_page_uses_under_a_hidden_page_is_not_listed(): void {

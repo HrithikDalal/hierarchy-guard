@@ -14,6 +14,7 @@ use HierarchyGuard\Settings;
 use HierarchyGuard\Subtree;
 use HierarchyGuard\Trash\Change_Log;
 use HierarchyGuard\Trash\Markers;
+use HierarchyGuard\Trash\Trash_Handler;
 use WP_Post;
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -255,8 +256,8 @@ final class Pairs_Blocks {
 
 	/**
 	 * The page a root's subpages live under now: the one they moved up to or,
-	 * when that page went to the trash since, its nearest ancestor that did
-	 * not. When it was deleted and was itself a root of the change, its own
+	 * when that page went to the trash since, the page its trash moved them
+	 * under (Trash_Handler::moves_under()). When it was deleted and was itself a root of the change, its own
 	 * target is followed, since core moves a deleted page's children up to
 	 * its parent. A root of the change missing from the statuses was deleted,
 	 * so it is followed without a read, and each target is worked out once.
@@ -285,7 +286,7 @@ final class Pairs_Blocks {
 			}
 			$page = get_post( $to );
 			if ( $page instanceof WP_Post ) {
-				$to = 'trash' === $page->post_status ? Subtree::nearest_live_ancestor( $page ) : $to;
+				$to = 'trash' === $page->post_status ? Trash_Handler::moves_under( $page ) : $to;
 				break;
 			}
 			if ( ! isset( $all[ $to ] ) ) {
