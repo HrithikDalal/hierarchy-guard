@@ -168,15 +168,29 @@ final class Trash_Handler {
 	}
 
 	/**
-	 * The page a page's subpages move up under: its nearest live ancestor,
-	 * or, with the Trash off, its own parent, whatever that parent's status,
-	 * as core's wp_delete_post() moves them. 0 for the top level.
+	 * Where a trash or delete done now moves a page's subpages up to: where
+	 * a trash moves them (trash_moved_under()), or, with the Trash off, the
+	 * page's own parent, whatever that parent's status, as core's
+	 * wp_delete_post() moves them. 0 for the top level.
 	 *
 	 * @param WP_Post $post The page trashed or deleted.
 	 * @return int
 	 */
 	public static function moves_under( WP_Post $post ): int {
-		return self::trash_is_off() ? (int) $post->post_parent : Subtree::nearest_live_ancestor( $post );
+		return self::trash_is_off() ? (int) $post->post_parent : self::trash_moved_under( $post );
+	}
+
+	/**
+	 * Where a trash moves a page's subpages up to: its nearest live
+	 * ancestor, 0 for the top level. A page in the Trash was trashed while
+	 * the Trash was on, so this is where its subpages went, even after the
+	 * Trash is turned off; moves_under() answers where they would go now.
+	 *
+	 * @param WP_Post $post The page trashed.
+	 * @return int
+	 */
+	public static function trash_moved_under( WP_Post $post ): int {
+		return Subtree::nearest_live_ancestor( $post );
 	}
 
 	/**

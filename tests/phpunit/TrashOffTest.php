@@ -15,9 +15,11 @@ use HierarchyGuard\Admin\Settings_Page;
 use HierarchyGuard\Ledger;
 use HierarchyGuard\Overview;
 use HierarchyGuard\Post_Types;
+use HierarchyGuard\Redirects\Pairs;
 use HierarchyGuard\Redirects\Pairs_Blocks;
 use HierarchyGuard\Redirects\Providers;
 use HierarchyGuard\Redirects\Records;
+use HierarchyGuard\Redirects\Resolver;
 use HierarchyGuard\Settings;
 use HierarchyGuard\Trash\Change_Log;
 use HierarchyGuard\Trash\Trash_Handler;
@@ -86,7 +88,7 @@ final class TrashOffTest extends WP_UnitTestCase {
 	public function test_with_the_trash_turned_off_since_a_trash_s_list_finds_the_subpages_where_that_trash_moved_them(): void {
 		$this->assertSame( 0, EMPTY_TRASH_DAYS, 'Precondition: this process runs with the Trash turned off.' );
 		$ids    = $this->make_tree();
-		$change = $this->team_then_about_trashed( $ids );
+		$change = $this->team_then_about_trashed( $ids, $ids['company'] );
 
 		$this->assertSame(
 			[
@@ -98,6 +100,53 @@ final class TrashOffTest extends WP_UnitTestCase {
 		);
 		$this->assertSame( $ids['company'], Trash_Handler::moves_under( get_post( $ids['about'] ) ), 'Where the Trash moves About\'s subpages: its parent.' );
 		$this->assertSame( $ids['company'], (int) get_post_field( 'post_parent', $ids['leadership'] ) );
+	}
+
+	public function test_with_the_trash_turned_off_after_a_trash_under_a_parent_in_the_trash_the_list_has_every_pair_the_server_serves(): void {
+		$this->assertSame( 0, EMPTY_TRASH_DAYS, 'Precondition: this process runs with the Trash turned off.' );
+		$this->set_permalink_structure( '/%postname%/' );
+		$ids = $this->make_tree();
+		// Company went to the Trash first and kept its subpages, so About's trash moved them to the top level.
+		$this->trash_raw( $ids['company'] );
+		$change = $this->team_then_about_trashed( $ids, 0 );
+		$pairs  = new Pairs();
+
+		$collected = $pairs->collect_change( $change );
+		$page      = $pairs->page( $collected, 1, 100 );
+
+		$this->assertSame(
+			[
+				'company/about/team' => 0,
+				'company/about'      => 0,
+			],
+			array_column( Pairs_Blocks::change_blocks( $change ), 'target', 'old' ),
+			'Where the trash put them, not where a delete would put them now: About was trashed with the Trash on.'
+		);
+		$this->assertSame(
+			[
+				'/company/about/team/leadership/ -> /leadership/',
+				'/company/about/history/ -> /history/',
+			],
+			array_map( static fn( array $pair ): string => $pair['old'] . ' -> ' . $pair['new'], $page['pairs'] )
+		);
+		$this->assertSame(
+			[
+				[
+					'old'    => '/company/about/team/',
+					'reason' => 'trash',
+				],
+				[
+					'old'    => '/company/about/',
+					'reason' => 'trash',
+				],
+			],
+			$page['unresolved']
+		);
+		$resolver = new Resolver( new Ledger() );
+		foreach ( $collected['pairs'] as $pair ) {
+			$this->assertSame( $pair['id'], (int) ( $resolver->resolve( 'page', $pair['old'] )->ID ?? 0 ), $pair['old'] );
+		}
+		$this->set_permalink_structure( '' );
 	}
 
 	public function test_with_the_trash_off_the_note_says_what_deleting_the_page_permanently_does(): void {

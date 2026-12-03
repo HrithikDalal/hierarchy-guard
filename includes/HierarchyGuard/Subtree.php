@@ -258,8 +258,9 @@ final class Subtree {
 
 	/**
 	 * The closest live ancestor, or 0 for top level. Its one caller is
-	 * Trash_Handler::moves_under(), which owns where a trashed page's
-	 * subpages go: read that instead.
+	 * Trash_Handler::trash_moved_under(), which owns where a trash moves a
+	 * page's subpages: read that, or moves_under() for where a trash or
+	 * delete done now would move them.
 	 *
 	 * @param WP_Post $post Post object.
 	 * @return int
