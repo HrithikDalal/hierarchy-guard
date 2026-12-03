@@ -96,8 +96,9 @@ final class Pairs {
 	 * each block's own old path included, whether or not it has a page of the
 	 * change to lead to, is checked against what the resolver serves,
 	 * whoever holds its old path now. A pair sent to its page, or to a URL
-	 * target, is listed; a block's own old path sent elsewhere or nowhere is
-	 * unresolved, labelled by what the server does there (unserved()). Its
+	 * target, is listed, and so is a block's own old path sent to another
+	 * page, to that page; one sent nowhere is unresolved, labelled by what the
+	 * server does there (unserved()). Its
 	 * subpage paths may have records of their own, which the resolver reads
 	 * first.
 	 *
@@ -287,15 +288,20 @@ final class Pairs {
 		$chosen    = [];
 		$served    = Batch_Resolver::served( array_values( array_unique( array_column( $listing['pairs'], 'old' ) ) ), $post_type, $facts, $temporary, $chosen );
 		$kept      = array_diff_key( $listing['pairs'], self::unserved( $served, $listing, $unsent, $unresolved ) );
+		foreach ( $kept as $i => $pair ) {
+			// A block's own old path may be sent to another page than its own: it is listed to that one.
+			if ( $served[ $pair['old'] ] > 0 ) {
+				$kept[ $i ]['id'] = $served[ $pair['old'] ];
+			}
+		}
 		_prime_post_caches( array_filter( array_column( $kept, 'id' ) ), false, false );
 		return array_values( array_map( static fn( array $pair ): array => $pair + self::served_as( $pair, $post_type, $chosen[ $pair['old'] ] ?? [], isset( $temporary[ $pair['old'] ] ) ), $kept ) );
 	}
 
 	/**
-	 * The pairs the server does not send to their page or a URL target. A
-	 * block's own old path among them is added as unresolved, labelled by
-	 * what the server does there: in use when it sends it to another page or
-	 * shows something there; when it sends it nowhere, the row
+	 * The pairs the server does not send where the list can say. A block's
+	 * own old path among them is added as unresolved, labelled by what the
+	 * server does there: in use when it shows something there; else the row
 	 * unsent_reasons() gives it. This is the only place a row is written.
 	 *
 	 * @param array<string,int>                          $served     From Batch_Resolver::served().
@@ -308,11 +314,12 @@ final class Pairs {
 		$dropped = [];
 		foreach ( $listing['pairs'] as $i => $pair ) {
 			$target = $served[ $pair['old'] ] ?? 0;
-			if ( ( $pair['id'] > 0 && $target === $pair['id'] ) || Batch_Resolver::URL === $target ) {
+			$head   = isset( $listing['heads'][ $i ] );
+			if ( self::listable( $pair['id'], $target, $head ) ) {
 				continue;
 			}
 			$dropped[ $i ] = true;
-			if ( isset( $listing['heads'][ $i ] ) ) {
+			if ( $head ) {
 				$unresolved[] = [
 					'old'    => $pair['old'],
 					'reason' => 0 === $target ? $unsent[ $listing['block_of'][ $i ] ] : self::REASON_IN_USE,
@@ -320,6 +327,24 @@ final class Pairs {
 			}
 		}
 		return $dropped;
+	}
+
+	/**
+	 * Whether the list can say where the server sends a pair: to its page, to
+	 * a URL target, or, for a block's own old path, to any page, as when
+	 * another page took that path and left it. A subpage's old path sent to
+	 * another page is that page's to list.
+	 *
+	 * @param int  $id     The page the pair leads to, 0 for a head with none.
+	 * @param int  $target What Batch_Resolver::served() answered for its old path.
+	 * @param bool $head   Whether it is its block's own old path.
+	 * @return bool
+	 */
+	private static function listable( int $id, int $target, bool $head ): bool {
+		if ( Batch_Resolver::URL === $target ) {
+			return true;
+		}
+		return $target > 0 && ( $head || $target === $id );
 	}
 
 	/**
