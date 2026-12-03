@@ -82,17 +82,18 @@ export function quickEditFields( doc, postId ) {
 }
 
 /**
- * The subpages the row's Hierarchy cell counts, for the warning when the
- * page's own count can't be loaded: its direct subpages, at most the cap,
- * and whether it has more.
+ * The subpages the warning counts when the page's own count can't be
+ * loaded: the row's Hierarchy cell holds its direct subpages, at most the
+ * cap, which the server printed. The sentence counts subpages at every
+ * level, so the direct count is given as a lower bound, "4+".
  *
  * @param {HTMLElement} cell The row's Hierarchy cell.
- * @return {{count: number, capped: boolean}} Subpages.
+ * @return {{count: number, capped: boolean}} Subpages, at least this many.
  */
 export function cellDescendants( cell ) {
 	return {
 		count: Number( cell.dataset.children || 0 ),
-		capped: '1' === cell.dataset.capped,
+		capped: true,
 	};
 }
 
