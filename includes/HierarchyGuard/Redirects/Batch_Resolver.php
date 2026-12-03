@@ -123,9 +123,9 @@ final class Batch_Resolver {
 	}
 
 	/**
-	 * The paths the server looks up: those within the type's room
-	 * (Server::room()). The server refuses a longer request before it looks
-	 * anything up, so each of those is answered 0 here.
+	 * The paths the server looks up: those not too deep for the type's room
+	 * (Server::too_deep()). The server refuses a deeper request before it
+	 * looks anything up, so each of those is answered 0 here.
 	 *
 	 * @param string[]          $paths     Normalized old paths.
 	 * @param string            $post_type Post type name.
@@ -133,11 +133,10 @@ final class Batch_Resolver {
 	 * @return string[] The paths within it, once each.
 	 */
 	private static function within_room( array $paths, string $post_type, array &$out ): array {
-		$room   = Server::room( $post_type );
 		$within = [];
 		foreach ( $paths as $path ) {
 			$path = (string) $path;
-			if ( substr_count( $path, '/' ) + 1 > $room ) {
+			if ( Server::too_deep( $post_type, $path ) ) {
 				$out[ $path ] = 0;
 				continue;
 			}

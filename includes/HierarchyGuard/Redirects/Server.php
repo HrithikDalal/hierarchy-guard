@@ -290,7 +290,7 @@ final class Server {
 	 * @return string|null One of the REFUSAL_ constants, or null when it would be sent.
 	 */
 	public static function refusal( string $type, string $path, string $url, int $under = 0, ?Resolver $resolver = null ): ?string {
-		if ( substr_count( $path, '/' ) + 1 + $under > self::room( $type ) ) {
+		if ( self::too_deep( $type, $path, $under ) ) {
 			return self::REFUSAL_TOO_DEEP;
 		}
 		return self::url_refusal( $type, $path, $url, $resolver ) ?? self::switch_refusal();
@@ -330,6 +330,20 @@ final class Server {
 			return self::REFUSAL_OFF;
 		}
 		return Paths::pretty() ? null : self::REFUSAL_PLAIN;
+	}
+
+	/**
+	 * Whether an old path, with the segments every URL it serves has past it,
+	 * is deeper than the type's room: the server refuses such a request
+	 * before it looks anything up. No query.
+	 *
+	 * @param string $type  Post type name.
+	 * @param string $path  Normalized old path, without the type's rewrite prefix.
+	 * @param int    $under Segments every URL it serves has past the path.
+	 * @return bool
+	 */
+	public static function too_deep( string $type, string $path, int $under = 0 ): bool {
+		return substr_count( $path, '/' ) + 1 + $under > self::room( $type );
 	}
 
 	/**
