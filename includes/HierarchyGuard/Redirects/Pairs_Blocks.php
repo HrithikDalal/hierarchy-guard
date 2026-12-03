@@ -203,7 +203,7 @@ final class Pairs_Blocks {
 			// The markers keep each subpage's slug from before the move.
 			'children' => $children,
 			'target'   => $to,
-			// The subpages are read one past the cap, before those in the trash since are left out.
+			// The moved markers are read one past the cap, before the subpages in the trash since are left out.
 			'capped'   => $capped,
 		];
 	}
