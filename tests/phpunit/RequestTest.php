@@ -205,6 +205,14 @@ final class RequestTest extends WP_UnitTestCase {
 		$this->assertSame( [], Request::bulk_edit_ids(), 'Only the list screen saves a selection.' );
 	}
 
+	public function test_a_bulk_edit_reads_its_selection_as_core_does(): void {
+		$this->start_core_bulk( 'edit', [] );
+		$_REQUEST['bulk_edit'] = 'Update';
+		$_REQUEST['post']      = [ '-' . $this->ids['history'], (string) $this->ids['about'], '0', 'abc' ];
+
+		$this->assertSame( [ $this->ids['about'] ], Request::bulk_edit_ids(), 'Core reads -history as -history, which names no page.' );
+	}
+
 	public function test_a_bulk_edit_selection_is_read_once_until_it_changes(): void {
 		$this->start_core_bulk( 'edit', range( 1, 999 ) );
 		$_REQUEST['bulk_edit'] = 'Update';

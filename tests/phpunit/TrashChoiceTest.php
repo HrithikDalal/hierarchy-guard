@@ -165,6 +165,7 @@ final class TrashChoiceTest extends WP_UnitTestCase {
 			'an unknown policy'           => [ [ Trash_Choice::PARAM => 'delete_everything' ], null ],
 			'the page as a list'          => [ [ 'post' => [ '{about}' ] ], null ],
 			'another page'                => [ [ 'post' => '1' ], null ],
+			'the page as a negative ID'   => [ [ 'post' => '-{about}' ], null ],
 			'the nonce as a list'         => [ [ '_wpnonce' => [ '{nonce}' ] ], null ],
 			'the nonce left out'          => [ [ '_wpnonce' => null ], null ],
 			'the action as a list'        => [ [ 'action' => [ 'trash' ] ], null ],
@@ -194,7 +195,7 @@ final class TrashChoiceTest extends WP_UnitTestCase {
 			array_walk_recursive(
 				$wrapped,
 				static function ( &$item ) use ( $values ): void {
-					$item = $values[ $item ] ?? $item;
+					$item = is_string( $item ) ? strtr( $item, $values ) : $item;
 				}
 			);
 			$_REQUEST[ $field ] = $wrapped[0];

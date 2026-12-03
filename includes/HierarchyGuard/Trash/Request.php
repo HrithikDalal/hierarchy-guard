@@ -198,7 +198,8 @@ final class Request {
 		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized,WordPress.Security.ValidatedSanitizedInput.MissingUnslash -- Only compared with the selection read last, to tell whether it changed; it is sanitized below.
 		$raw = (array) $_REQUEST['post'];
 		if ( null === self::$bulk || $raw !== self::$bulk['raw'] ) {
-			$ids        = array_values( array_unique( array_filter( array_map( 'absint', array_map( 'sanitize_text_field', (array) wp_unslash( $raw ) ) ) ) ) );
+			// Read as bulk_edit_posts() reads it, through intval(): a negative ID names no page, so only IDs above 0 are kept.
+			$ids        = array_values( array_unique( array_filter( array_map( 'intval', array_map( 'sanitize_text_field', (array) wp_unslash( $raw ) ) ), static fn( int $id ): bool => $id > 0 ) ) );
 			self::$bulk = [
 				'raw' => $raw,
 				'ids' => $ids,
