@@ -591,6 +591,34 @@ final class RedirectsTabTest extends WP_UnitTestCase {
 		$this->assertFalse( get_transient( 'settings_errors' ) );
 	}
 
+	public function test_the_filter_button_the_tab_prints_runs_no_bulk_delete(): void {
+		$id = $this->recorded( $this->ids['about'], 'old-about' );
+		register_post_type(
+			'hg_docs',
+			[
+				'public'       => true,
+				'hierarchical' => true,
+				'label'        => 'Docs',
+			]
+		);
+		Post_Types::reset();
+		$doc = new \DOMDocument();
+		libxml_use_internal_errors( true );
+		$doc->loadHTML( '<?xml encoding="utf-8"?><div>' . $this->rendered() . '</div>' );
+		libxml_clear_errors();
+		$button = ( new \DOMXPath( $doc ) )->query( '//input[@id="hierarchy-guard-filter"]' )->item( 0 );
+
+		$this->assertSame( 'filter_action', $button->getAttribute( 'name' ), 'Core\'s name for Filter, which runs no action.' );
+
+		// The button sent back as the browser sends it, with Delete chosen and a row ticked.
+		$_REQUEST['action']                          = 'delete';
+		$_REQUEST['redirect']                        = [ $id ];
+		$_REQUEST['_wpnonce']                        = wp_create_nonce( Redirect_Edit::NONCE_BULK );
+		$_REQUEST[ $button->getAttribute( 'name' ) ] = $button->getAttribute( 'value' );
+		$this->assertNull( ( new Redirect_Edit( $this->records ) )->handle(), 'Filter prints the list.' );
+		$this->assertSame( [ 'old-about' ], $this->ledger->paths_for( $this->ids['about'] ) );
+	}
+
 	public function test_a_bulk_delete_of_records_all_gone_since_says_so_in_the_plural(): void {
 		$ids = [ $this->recorded( $this->ids['about'], 'old-about' ), $this->recorded( $this->ids['team'], 'old-team' ) ];
 		$this->ledger->forget( $this->ids['about'], 'old-about' );
