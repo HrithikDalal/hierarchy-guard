@@ -181,10 +181,11 @@ final class Trash_Handler {
 	}
 
 	/**
-	 * Where a trash moves a page's subpages up to: its nearest live
-	 * ancestor, 0 for the top level. A page in the Trash was trashed while
-	 * the Trash was on, so this is where its subpages went, even after the
-	 * Trash is turned off; moves_under() answers where they would go now.
+	 * Where a trash moves a page's subpages up to: its nearest ancestor not
+	 * in the Trash, 0 for the top level, worked out now. A page in the Trash
+	 * was trashed while the Trash was on, so this rule applies to it even
+	 * after the Trash is turned off; moves_under() answers where a trash or
+	 * delete done now would move them.
 	 *
 	 * @param WP_Post $post The page trashed.
 	 * @return int
