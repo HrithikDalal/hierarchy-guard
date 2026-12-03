@@ -103,9 +103,10 @@ final class Pairs_Blocks {
 
 	/**
 	 * The blocks for a trash change, one per root still in the trash. A root
-	 * restored since has no block: its own URL works again, though an old URL
-	 * under it that the server still redirects through a subpage's own record
-	 * is then not listed, a limit the spec states. Once a root
+	 * restored since has no block: neither its own old URL nor the old URLs
+	 * under it are listed or shown unresolved, though the server may still
+	 * redirect them, as when the restored root came back somewhere else, a
+	 * limit the spec states. Once a root
 	 * whose subpages moved up is deleted for good, the list is gone: its
 	 * moved markers, which kept its subpages' slugs from before the move,
 	 * went with it. A root deleted for good that moved nothing had nothing to
