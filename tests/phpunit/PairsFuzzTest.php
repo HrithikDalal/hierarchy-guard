@@ -318,36 +318,31 @@ final class PairsFuzzTest extends WP_UnitTestCase {
 	 * @return string What it did.
 	 */
 	private function act(): string {
+		// Each step with the highest roll that picks it, out of 140.
+		$steps = [
+			24  => fn(): ?string => $this->rename(),
+			48  => fn(): ?string => $this->move(),
+			60  => fn(): ?string => $this->create(),
+			78  => fn(): ?string => $this->trash(),
+			87  => fn(): ?string => $this->restore(),
+			94  => fn(): ?string => $this->delete(),
+			100 => fn(): ?string => $this->bulk_trash(),
+			108 => fn(): ?string => $this->move( true ),
+			114 => fn(): ?string => $this->unpublish(),
+			118 => fn(): ?string => $this->republish(),
+			124 => fn(): ?string => $this->twin(),
+			128 => fn(): ?string => $this->blog_post(),
+			132 => fn(): ?string => $this->attachment(),
+			140 => fn(): ?string => $this->override(),
+		];
 		for ( $try = 0; $try < 50; $try++ ) {
 			$roll = mt_rand( 1, 140 );
-			if ( $roll <= 24 ) {
-				$line = $this->rename();
-			} elseif ( $roll <= 48 ) {
-				$line = $this->move();
-			} elseif ( $roll <= 60 ) {
-				$line = $this->create();
-			} elseif ( $roll <= 78 ) {
-				$line = $this->trash();
-			} elseif ( $roll <= 87 ) {
-				$line = $this->restore();
-			} elseif ( $roll <= 94 ) {
-				$line = $this->delete();
-			} elseif ( $roll <= 100 ) {
-				$line = $this->bulk_trash();
-			} elseif ( $roll <= 108 ) {
-				$line = $this->move( true );
-			} elseif ( $roll <= 114 ) {
-				$line = $this->unpublish();
-			} elseif ( $roll <= 118 ) {
-				$line = $this->republish();
-			} elseif ( $roll <= 124 ) {
-				$line = $this->twin();
-			} elseif ( $roll <= 128 ) {
-				$line = $this->blog_post();
-			} elseif ( $roll <= 132 ) {
-				$line = $this->attachment();
-			} else {
-				$line = $this->override();
+			$line = null;
+			foreach ( $steps as $most => $step ) {
+				if ( $roll <= $most ) {
+					$line = $step();
+					break;
+				}
 			}
 			if ( null !== $line ) {
 				return $line;
@@ -930,12 +925,34 @@ final class PairsFuzzTest extends WP_UnitTestCase {
 	 * @return string[]
 	 */
 	private function check_pairs( array $lists ): array {
+		$out                            = [];
+		[ $asked, $asked_urls, $codes ] = $this->asked( $lists, $out );
+		if ( [] === $asked && [] === $asked_urls ) {
+			return $out;
+		}
+
+		// Last, real requests: each resets the query globals and flushes the object cache.
+		$user = get_current_user_id();
+		wp_set_current_user( 0 );
+		$server = new Server( new Resolver( new Ledger() ) );
+		$out    = array_merge( $out, $this->check_url_pairs( $server, $asked_urls ), $this->check_page_pairs( $server, $asked, $codes ) );
+		wp_set_current_user( $user );
+
+		return $out;
+	}
+
+	/**
+	 * The listed pairs to request, each checked against the resolver first.
+	 *
+	 * @param array<string,array<string,mixed>> $lists Collected pairs by list.
+	 * @param string[]                          $out   One line is added per page pair the resolver leads elsewhere.
+	 * @return array{0:array<string,array<int,string>>,1:array<string,array<string,string>>,2:array<string,array<int,int>>} The list of each page pair by old path and page, of each URL pair by old path and URL, and each page pair's CSV status.
+	 */
+	private function asked( array $lists, array &$out ): array {
 		$resolver   = new Resolver( new Ledger() );
-		$out        = [];
 		$asked      = [];
 		$asked_urls = [];
 		$codes      = [];
-
 		foreach ( $lists as $name => $collected ) {
 			foreach ( $collected['pairs'] as $pair ) {
 				if ( '' !== ( $pair['url'] ?? '' ) ) {
@@ -950,14 +967,18 @@ final class PairsFuzzTest extends WP_UnitTestCase {
 				$codes[ $pair['old'] ][ $pair['id'] ] = ! empty( $pair['temporary'] ) ? 302 : 301;
 			}
 		}
-		if ( [] === $asked && [] === $asked_urls ) {
-			return $out;
-		}
+		return [ $asked, $asked_urls, $codes ];
+	}
 
-		// Last, real requests: each resets the query globals and flushes the object cache.
-		$user = get_current_user_id();
-		wp_set_current_user( 0 );
-		$server = new Server( new Resolver( new Ledger() ) );
+	/**
+	 * Every listed URL pair a request is not sent to its URL for, one line each.
+	 *
+	 * @param Server                              $server     Server.
+	 * @param array<string,array<string,string>> $asked_urls The list of each URL pair, by old path and URL.
+	 * @return string[]
+	 */
+	private function check_url_pairs( Server $server, array $asked_urls ): array {
+		$out = [];
 		foreach ( $asked_urls as $old => $urls ) {
 			$got = $this->request( $server, (string) $old );
 			foreach ( $urls as $url => $name ) {
@@ -968,6 +989,20 @@ final class PairsFuzzTest extends WP_UnitTestCase {
 				$this->tally( 'URL pairs served' );
 			}
 		}
+		return $out;
+	}
+
+	/**
+	 * Every listed page pair a request is not sent to its page for, or is
+	 * sent with another status than its CSV row gives, one line each.
+	 *
+	 * @param Server                           $server Server.
+	 * @param array<string,array<int,string>> $asked  The list of each page pair, by old path and page.
+	 * @param array<string,array<int,int>>    $codes  Each page pair's CSV status, by old path and page.
+	 * @return string[]
+	 */
+	private function check_page_pairs( Server $server, array $asked, array $codes ): array {
+		$out = [];
 		foreach ( $asked as $old => $ids ) {
 			$got = $this->request( $server, (string) $old, $status );
 			foreach ( $ids as $id => $name ) {
@@ -980,8 +1015,6 @@ final class PairsFuzzTest extends WP_UnitTestCase {
 				$this->tally( 302 === $status ? 'pairs served 302' : 'pairs served 301' );
 			}
 		}
-		wp_set_current_user( $user );
-
 		return $out;
 	}
 
