@@ -100,6 +100,7 @@ final class BatchResolverTest extends WP_UnitTestCase {
 		$ledger = new Ledger();
 		$ledger->record( $about, 'old-about' );
 		$ledger->record( $about, 'company' );
+		$ledger->record( $about, 'w/x/y/z' );
 		// A blog post at the old path: WordPress shows it there.
 		self::factory()->post->create(
 			[
@@ -110,7 +111,7 @@ final class BatchResolverTest extends WP_UnitTestCase {
 		add_filter( 'hierarchy_guard_max_segments', static fn(): int => 3 );
 		$facts = [];
 
-		$served = Batch_Resolver::served( [ 'company', 'old-about', 'nowhere', 'old-about/a/b/c' ], 'page', $facts );
+		$served = Batch_Resolver::served( [ 'company', 'old-about', 'nowhere', 'old-about/a/b/c', 'w/x/y/z' ], 'page', $facts );
 		$this->set_permalink_structure( '' );
 		ksort( $served );
 
@@ -120,9 +121,10 @@ final class BatchResolverTest extends WP_UnitTestCase {
 				'nowhere'         => 0,
 				'old-about'       => $about,
 				'old-about/a/b/c' => 0,
+				'w/x/y/z'         => 0,
 			],
 			$served,
-			'Something shown at an old path is reached before any record leads on (NOT_404, -1); an old path leads to its page; a 404 no record leads anywhere is not served; past the cap a path is never looked up.'
+			'Something shown at an old path is reached before any record leads on (NOT_404, -1); an old path leads to its page; a 404 no record leads anywhere is not served; past the cap a path is never looked up, even one a record leads to a page from.'
 		);
 	}
 }

@@ -1325,6 +1325,24 @@ final class PairsTest extends WP_UnitTestCase {
 		$this->assertSame( '', $this->served_on_request( 'company/about/team/leadership' ) );
 	}
 
+	public function test_a_saved_page_s_own_old_url_deeper_than_the_server_s_segment_cap_is_not_listed(): void {
+		add_filter( 'hierarchy_guard_max_segments', static fn(): int => 3 );
+
+		$collected = $this->pairs->collect_change( $this->rename( $this->ids['leadership'], 'leaders' ) );
+
+		$this->assertSame( [], $this->lines( $collected ), 'The server refuses /company/about/team/leadership/, four segments, before it looks anything up.' );
+		$this->assertSame(
+			[
+				[
+					'old'    => '/company/about/team/leadership/',
+					'reason' => 'none',
+				],
+			],
+			$this->pairs->page( $collected, 1, 20 )['unresolved']
+		);
+		$this->assertSame( '', $this->served_on_request( 'company/about/team/leadership' ) );
+	}
+
 	public function test_a_custom_type_s_old_url_deeper_than_the_server_s_segment_cap_with_its_prefix_is_not_listed(): void {
 		global $wp_rewrite;
 		register_post_type(
