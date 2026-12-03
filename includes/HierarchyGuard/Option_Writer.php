@@ -119,12 +119,15 @@ final class Option_Writer {
 	}
 
 	/**
-	 * Leaves the new value in the cache as update_option() and
-	 * delete_option() leave it: in the autoloaded options or the option's own
-	 * entry, and in the list of options known to have no row once it has
-	 * none. A request that read the row before the write then can't cache
-	 * the old value after it: its wp_cache_add() finds the entry taken, or
-	 * get_option() finds the option listed as having no row.
+	 * Leaves the new value in the cache as update_option() leaves it: in the
+	 * autoloaded options or the option's own entry. Once the row is gone, the
+	 * option is listed as having no row, as get_option() lists one it finds
+	 * no row for, and its own entry holds false, which get_option() reads as
+	 * no value. A request that read the row before the write then can't
+	 * cache the old value after it: its wp_cache_add() finds the entry taken.
+	 * Older cores read the option's own entry before that list, and the list
+	 * can be evicted, so an entry left empty would take the old value and
+	 * serve it.
 	 *
 	 * @param string       $option     Option name.
 	 * @param bool         $autoloaded Whether the row is autoloaded.
@@ -138,10 +141,8 @@ final class Option_Writer {
 				$all[ $option ] = maybe_serialize( $value );
 			}
 			wp_cache_set( 'alloptions', $all, 'options' );
-		} elseif ( [] !== $value ) {
-			wp_cache_set( $option, maybe_serialize( $value ), 'options' );
 		} else {
-			wp_cache_delete( $option, 'options' );
+			wp_cache_set( $option, [] !== $value ? maybe_serialize( $value ) : false, 'options' );
 		}
 
 		$missing = wp_cache_get( 'notoptions', 'options' );

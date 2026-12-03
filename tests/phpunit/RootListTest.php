@@ -230,6 +230,21 @@ final class RootListTest extends WP_UnitTestCase {
 		$this->assertNull( $this->ledger->target( 'page', 'one', 0 ) );
 	}
 
+	public function test_a_reader_that_read_the_row_before_it_was_removed_cannot_cache_it_after_even_once_the_options_known_missing_are_forgotten(): void {
+		$this->ledger->record_root( 'page', 'one' );
+		$this->ledger->set_target( 'page', 'one', 0, '', 302 );
+		wp_cache_delete( Root_List::TARGETS, 'options' );
+		$late = $this->raw( Root_List::TARGETS );
+
+		$this->ledger->set_target( 'page', 'one', 0, '', 0 );
+		wp_cache_add( Root_List::TARGETS, $late, 'options' );
+		// The cache evicts the list of options known to have no row, or another request writes that list from an older copy.
+		wp_cache_delete( 'notoptions', 'options' );
+
+		$this->assertFalse( get_option( Root_List::TARGETS ) );
+		$this->assertNull( $this->ledger->target( 'page', 'one', 0 ) );
+	}
+
 	public function test_an_autoloaded_option_is_read_back_from_the_autoloaded_options(): void {
 		add_option( self::AUTOLOADED, [ 'a' ], '', true );
 		wp_load_alloptions();
