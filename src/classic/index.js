@@ -41,23 +41,29 @@ domReady( () => {
 
 	// A jQuery handler: core re-binds its own submit handler on every click of
 	// a submit button, so it always runs after this one and sees the cancel.
-	$( '#post' ).on( 'submit.hierarchy-guard', ( event ) => {
-		// Preview Changes submits the form too, and saves nothing.
-		if ( 'dopreview' === $( '#wp-preview' ).val() ) {
-			return;
+	$( `#${ contract.CORE_EDIT_FORM }` ).on(
+		'submit.hierarchy-guard',
+		( event ) => {
+			// Preview Changes submits the form too, and saves nothing.
+			if (
+				contract.CORE_PREVIEW_VALUE ===
+				$( `#${ contract.CORE_PREVIEW_FIELD }` ).val()
+			) {
+				return;
+			}
+			if ( ! edited( box.dataset, slug, parent ) ) {
+				return;
+			}
+			// Whether the server serves the type's old URLs.
+			const message = classicConfirm(
+				count,
+				'1' === box.dataset.capped,
+				'1' === box.dataset.served
+			);
+			// eslint-disable-next-line no-alert
+			if ( ! window.confirm( message ) ) {
+				event.preventDefault();
+			}
 		}
-		if ( ! edited( box.dataset, slug, parent ) ) {
-			return;
-		}
-		// Whether the server serves the type's old URLs.
-		const message = classicConfirm(
-			count,
-			'1' === box.dataset.capped,
-			'1' === box.dataset.served
-		);
-		// eslint-disable-next-line no-alert
-		if ( ! window.confirm( message ) ) {
-			event.preventDefault();
-		}
-	} );
+	);
 } );

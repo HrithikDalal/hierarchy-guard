@@ -20,14 +20,16 @@ import './list-table.scss';
  * search results, and the URLs notice under core's trash notice.
  */
 function arrangeHeader() {
-	const end = window.document.querySelector( '.wp-header-end' );
+	const end = window.document.querySelector(
+		`.${ contract.CORE_HEADER_END }`
+	);
 	const under = window.document.querySelector( `.${ contract.CLASS_UNDER }` );
 	if ( under && end ) {
-		under.classList.add( 'subtitle' );
+		under.classList.add( contract.CORE_SUBTITLE );
 		end.parentNode.insertBefore( under, end );
 	}
 	const urls = window.document.querySelector( `.${ contract.CLASS_URLS }` );
-	const message = window.document.getElementById( 'message' );
+	const message = window.document.getElementById( contract.CORE_MESSAGE );
 	if ( urls && message ) {
 		message.after( urls );
 	}

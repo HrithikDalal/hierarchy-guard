@@ -101,5 +101,13 @@
 	"CORE_PARENT_ID": "parent_id",
 	"CORE_COLUMN": "column-",
 	"CORE_HIDDEN_COLUMN": "hidden",
-	"CORE_EXCERPT": "trimmed-post-excerpt"
+	"CORE_EXCERPT": "trimmed-post-excerpt",
+	"CORE_LIST_FORM": "posts-filter",
+	"CORE_HEADER_END": "wp-header-end",
+	"CORE_MESSAGE": "message",
+	"CORE_WRAP": "wrap",
+	"CORE_SUBTITLE": "subtitle",
+	"CORE_EDIT_FORM": "post",
+	"CORE_PREVIEW_FIELD": "wp-preview",
+	"CORE_PREVIEW_VALUE": "dopreview"
 }

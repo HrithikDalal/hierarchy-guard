@@ -231,6 +231,32 @@ final class ContractTest extends WP_UnitTestCase {
 		}
 		$queries += $written;
 
+		// Names core's admin templates and post.js print, found in their source, as each is written there.
+		$sources   = [
+			'edit'     => 'wp-admin/edit.php',
+			'advanced' => 'wp-admin/edit-form-advanced.php',
+			'boxes'    => 'wp-admin/includes/meta-boxes.php',
+			'post'     => 'wp-admin/js/post.js',
+		];
+		$templates = [
+			'CORE_LIST_FORM'     => [ 'edit', '/<form id="' . preg_quote( Contract::CORE_LIST_FORM, '/' ) . '" method="get">/' ],
+			'CORE_HEADER_END'    => [ 'edit', '/<hr class="' . preg_quote( Contract::CORE_HEADER_END, '/' ) . '">/' ],
+			// The updated notice's id, given to wp_admin_notice().
+			'CORE_MESSAGE'       => [ 'edit', "/'id'\\s*=>\\s*'" . preg_quote( Contract::CORE_MESSAGE, '/' ) . "'/" ],
+			'CORE_WRAP'          => [ 'edit', '/<div class="' . preg_quote( Contract::CORE_WRAP, '/' ) . '">/' ],
+			// The search's "Search results for", which the Tree view's way back joins.
+			'CORE_SUBTITLE'      => [ 'edit', '/<span class="' . preg_quote( Contract::CORE_SUBTITLE, '/' ) . '">/' ],
+			'CORE_EDIT_FORM'     => [ 'advanced', '/<form name="post"[^>]* id="' . preg_quote( Contract::CORE_EDIT_FORM, '/' ) . '"/' ],
+			'CORE_PREVIEW_FIELD' => [ 'boxes', '/<input type="hidden" name="wp-preview" id="' . preg_quote( Contract::CORE_PREVIEW_FIELD, '/' ) . '" value="" \/>/' ],
+			// Preview Changes writes it into the preview field before it submits the form.
+			'CORE_PREVIEW_VALUE' => [ 'post', "/\\\$previewField\\.val\\(\\s*'" . preg_quote( Contract::CORE_PREVIEW_VALUE, '/' ) . "'\\s*\\)/" ],
+		];
+		foreach ( $templates as $name => [ $file, $pattern ] ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Core's own source file.
+			$found[ $name ]   = (int) preg_match_all( $pattern, (string) file_get_contents( ABSPATH . $sources[ $file ] ) );
+			$queries[ $name ] = $pattern;
+		}
+
 		$this->assertSame(
 			[
 				'CORE_ROW_ID'             => 1,
@@ -267,6 +293,14 @@ final class ContractTest extends WP_UnitTestCase {
 				'CORE_QUICK_EDIT_ROW'     => 1,
 				'CORE_QUICK_SAVE'         => 1,
 				'CORE_POST_ID'            => 1,
+				'CORE_LIST_FORM'          => 1,
+				'CORE_HEADER_END'         => 1,
+				'CORE_MESSAGE'            => 1,
+				'CORE_WRAP'               => 1,
+				'CORE_SUBTITLE'           => 1,
+				'CORE_EDIT_FORM'          => 1,
+				'CORE_PREVIEW_FIELD'      => 1,
+				'CORE_PREVIEW_VALUE'      => 1,
 			],
 			$found,
 			'Each name the scripts read from core\'s markup, found where they read it; the row actions are Edit, Quick Edit, Trash, View and View subpages, with a separator after all but the last.'

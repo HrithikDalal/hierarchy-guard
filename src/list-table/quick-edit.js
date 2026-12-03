@@ -167,7 +167,7 @@ export default function bindQuickEdit( win, view ) {
 	 * @param {number}      postId    The row Quick Edit saved.
 	 */
 	const printNotice = ( notice, source, redirects, postId ) => {
-		const end = doc.querySelector( '.wp-header-end' );
+		const end = doc.querySelector( `.${ contract.CORE_HEADER_END }` );
 		if ( ! end ) {
 			return;
 		}

@@ -212,6 +212,23 @@ final class Contract {
 	public const CORE_EXCERPT       = 'trimmed-post-excerpt';
 
 	/**
+	 * Core's names its admin templates and post.js print, which the scripts
+	 * read: the Pages list's form, the line that ends its heading, its
+	 * updated notice, the page's wrapper and the search's subtitle in
+	 * edit.php; the classic editor's form in edit-form-advanced.php, and its
+	 * preview field, printed by post_submit_meta_box(), with the value
+	 * post.js writes into it for Preview Changes.
+	 */
+	public const CORE_LIST_FORM     = 'posts-filter';
+	public const CORE_HEADER_END    = 'wp-header-end';
+	public const CORE_MESSAGE       = 'message';
+	public const CORE_WRAP          = 'wrap';
+	public const CORE_SUBTITLE      = 'subtitle';
+	public const CORE_EDIT_FORM     = 'post';
+	public const CORE_PREVIEW_FIELD = 'wp-preview';
+	public const CORE_PREVIEW_VALUE = 'dopreview';
+
+	/**
 	 * Data attributes, each named by a DATA_ constant, escaped.
 	 *
 	 * @param array<string,int|string> $values Values, by attribute name.
