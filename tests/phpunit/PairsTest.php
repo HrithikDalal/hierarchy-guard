@@ -47,8 +47,17 @@ final class PairsTest extends WP_UnitTestCase {
 
 	private Change_Log $log;
 
+	/**
+	 * Core's extra top rules as the test found them.
+	 *
+	 * @var array<string,string>
+	 */
+	private array $rules_top;
+
 	public function set_up(): void {
+		global $wp_rewrite;
 		parent::set_up();
+		$this->rules_top = $wp_rewrite->extra_rules_top;
 		delete_option( Settings::OPTION );
 		delete_option( Root_List::OPTION );
 		delete_option( Root_List::TARGETS );
@@ -63,6 +72,9 @@ final class PairsTest extends WP_UnitTestCase {
 	}
 
 	public function tear_down(): void {
+		global $wp_rewrite;
+		// A flush keeps a registered type's rules among the extra top rules, past its unregistering: they would reach the next test.
+		$wp_rewrite->extra_rules_top = $this->rules_top;
 		$this->set_permalink_structure( '' );
 		// The test base keeps post types registered between tests; this one's would reach the next class.
 		unregister_post_type( 'hg_docs' );
