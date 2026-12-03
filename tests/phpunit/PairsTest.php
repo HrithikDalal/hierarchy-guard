@@ -366,15 +366,17 @@ final class PairsTest extends WP_UnitTestCase {
 		$hidden = $this->page( 'hidden' );
 		$newer  = $this->page( 'newer', $hidden );
 		( new Ledger() )->record( $newer, 'company/about' );
+		$collected = $this->pairs->collect_change( $change );
 		$this->assertSame(
 			[
-				[
-					'old'    => '/company/about/',
-					'reason' => 'in_use',
-				],
+				'lines'      => [ '/company/about/ -> /hidden/newer/' ],
+				'unresolved' => [],
 			],
-			$this->pairs->page( $this->pairs->collect_change( $change ), 1, 20 )['unresolved'],
-			'With its newest holder live, the old URL leads to that page.'
+			[
+				'lines'      => $this->lines( $collected ),
+				'unresolved' => $this->pairs->page( $collected, 1, 20 )['unresolved'],
+			],
+			'With its newest holder live, the old URL leads to that page, and the list says so.'
 		);
 
 		$this->trash_raw( $hidden );
@@ -444,21 +446,14 @@ final class PairsTest extends WP_UnitTestCase {
 
 		$this->assertSame(
 			[
+				'/company/ -> /company2/',
 				'/company/about/team/ -> /corp/about/team/',
 				'/company/about/team/leadership/ -> /corp/about/team/leadership/',
 			],
 			$this->lines( $collected ),
-			'/company/ leads to the other page now, but Team holds /company/about/team/, a longer prefix, which the server reads first.'
+			'/company/ leads to the other page now, as listed, but Team holds /company/about/team/, a longer prefix, which the server reads first.'
 		);
-		$this->assertSame(
-			[
-				[
-					'old'    => '/company/',
-					'reason' => 'in_use',
-				],
-			],
-			$this->pairs->page( $collected, 1, 20 )['unresolved']
-		);
+		$this->assertSame( [], $this->pairs->page( $collected, 1, 20 )['unresolved'] );
 		$this->assert_the_resolver_agrees( $collected );
 	}
 
@@ -478,17 +473,15 @@ final class PairsTest extends WP_UnitTestCase {
 			$served[ $old ] = $this->target_on_request( $old )['url'] ?? '';
 		}
 
-		$this->assertSame( [ '/company/about/team/ -> https://example.org/x/' ], $this->lines( $collected ), 'The server sends the old URL to the URL the other record holds.' );
 		$this->assertSame(
 			[
-				[
-					'old'    => '/company/about/',
-					'reason' => 'in_use',
-				],
+				'/company/about/ -> /company/about-y/',
+				'/company/about/team/ -> https://example.org/x/',
 			],
-			$this->pairs->page( $collected, 1, 20 )['unresolved'],
-			'The block\'s own old URL leads to the page that took it.'
+			$this->lines( $collected ),
+			'The block\'s own old URL leads to the page that took it, and the server sends the subpage\'s old URL to the URL the other record holds.'
 		);
+		$this->assertSame( [], $this->pairs->page( $collected, 1, 20 )['unresolved'] );
 		$this->assertSame(
 			[
 				'company/about'                 => home_url( '/company/about-y/' ),
@@ -553,17 +546,17 @@ final class PairsTest extends WP_UnitTestCase {
 
 		$this->assertSame(
 			[
-				'lines'      => [],
-				'unresolved' => [
-					[
-						'old'    => '/company/about/',
-						'reason' => 'in_use',
-					],
-				],
+				'lines'      => [ '/company/about/ -> /company/about-q/' ],
+				'unresolved' => [],
 				'served'     => home_url( '/company/about-q/' ),
 			],
 			$this->listed_and_served( $change, 'company/about' ),
-			'The server sends the old URL to the page that took it: it belongs to that page now, not to the Trash.'
+			'The server sends the old URL to the page that took it, and the list says so.'
+		);
+		$this->assertSame(
+			[ '/company/about/ -> /company/about-q/' => [ 302, 302 ] ],
+			$this->statuses( $this->pairs->collect_change( $change ) ),
+			'About in the Trash still holds the old URL, so the server answers it with a 302, and the CSV says so.'
 		);
 
 		$this->send_to_url( 'company/about', 'https://elsewhere.test/q/' );
@@ -603,17 +596,13 @@ final class PairsTest extends WP_UnitTestCase {
 
 		$this->assertSame(
 			[
-				'lines'      => [],
-				'unresolved' => [
-					[
-						'old'    => '/company/about/',
-						'reason' => 'in_use',
-					],
-				],
+				'lines'      => [ '/company/about/ -> /company/about-q/' ],
+				'unresolved' => [],
 				'served'     => home_url( '/company/about-q/' ),
 			],
 			$this->listed_and_served( $change, 'company/about' )
 		);
+		$this->assertSame( [ '/company/about/ -> /company/about-q/' => [ 301, 301 ] ], $this->statuses( $this->pairs->collect_change( $change ) ) );
 
 		$this->send_to_url( 'company/about', 'https://elsewhere.test/q/' );
 
@@ -649,7 +638,7 @@ final class PairsTest extends WP_UnitTestCase {
 		);
 	}
 
-	public function test_a_trash_s_own_old_url_a_new_page_takes_reads_in_use_while_there_and_after_it_leaves(): void {
+	public function test_a_trash_s_own_old_url_a_new_page_takes_reads_in_use_while_there_and_is_listed_to_it_after_it_leaves(): void {
 		Harness::new_request();
 		wp_trash_post( $this->ids['about'] );
 		$change = $this->log->latest( $this->admin );
@@ -668,20 +657,21 @@ final class PairsTest extends WP_UnitTestCase {
 				'served'     => '',
 			],
 			$this->listed_and_served( $change, 'company/about' ),
-			'The new page shows there: no redirect.'
+			'The new page shows there: no redirect, and the row says the URL belongs to another page.'
 		);
 
 		$this->rename( $new, 'about-n' );
 
 		$this->assertSame(
 			[
-				'lines'      => [],
-				'unresolved' => $in_use,
+				'lines'      => [ '/company/about/ -> /company/about-n/' ],
+				'unresolved' => [],
 				'served'     => home_url( '/company/about-n/' ),
 			],
 			$this->listed_and_served( $change, 'company/about' ),
-			'The server sends it to the new page where it went, not nowhere.'
+			'The server sends it to the new page where it went, and the list says so: the row would say it needs no redirect.'
 		);
+		$this->assertSame( [ '/company/about/ -> /company/about-n/' => [ 302, 302 ] ], $this->statuses( $this->pairs->collect_change( $change ) ) );
 	}
 
 	public function test_a_saved_page_s_old_url_sent_to_a_url_is_listed_though_the_page_is_under_the_trash_now(): void {
