@@ -391,10 +391,10 @@ final class Redirect_Edit {
 	 */
 	private static function action(): string {
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read only, to run nothing.
-		if ( ! empty( $_REQUEST['filter_action'] ) ) {
+		if ( ! empty( $_REQUEST[ Contract::CORE_FILTER ] ) ) {
 			return '';
 		}
-		foreach ( [ 'action', 'action2' ] as $key ) {
+		foreach ( [ Contract::CORE_BULK_ACTION, Contract::CORE_BULK_ACTION_BOTTOM ] as $key ) {
 			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- The action's nonce is checked before it runs.
 			$value = isset( $_REQUEST[ $key ] ) ? sanitize_key( wp_unslash( $_REQUEST[ $key ] ) ) : '';
 			if ( '' !== $value && '-1' !== $value ) {
