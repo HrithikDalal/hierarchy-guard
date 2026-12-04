@@ -27,7 +27,9 @@ final class Subtree {
 
 	/**
 	 * The statuses that are not live: the trash, and core's internal
-	 * auto-draft and inherit.
+	 * auto-draft and inherit. Every query here, and the pairs' rows, leaves
+	 * them out with post_status NOT IN one %s per status, passing these as
+	 * the values.
 	 */
 	public const NOT_LIVE = [ 'trash', 'auto-draft', 'inherit' ];
 
@@ -89,8 +91,6 @@ final class Subtree {
 	public static function live_children( int $parent_id, string $post_type, int $limit, int $after_id = 0 ): array {
 		global $wpdb;
 
-		$live = self::live_sql();
-
 		if ( $limit < 1 ) {
 			return [];
 		}
@@ -98,12 +98,8 @@ final class Subtree {
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Cursor over the post_parent index; every batch writes, so a cache would serve stale pages.
 		$ids = $wpdb->get_col(
 			$wpdb->prepare(
-				// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $live is self::live_sql(), built from constants.
-				"SELECT ID FROM {$wpdb->posts} WHERE post_parent = %d AND post_type = %s AND {$live} AND ID > %d ORDER BY ID ASC LIMIT %d",
-				$parent_id,
-				$post_type,
-				$after_id,
-				$limit
+				"SELECT ID FROM {$wpdb->posts} WHERE post_parent = %d AND post_type = %s AND post_status NOT IN ( " . implode( ', ', array_fill( 0, count( self::NOT_LIVE ), '%s' ) ) . ' ) AND ID > %d ORDER BY ID ASC LIMIT %d',
+				array_merge( [ $parent_id, $post_type ], self::NOT_LIVE, [ $after_id, $limit ] )
 			)
 		);
 
@@ -126,7 +122,6 @@ final class Subtree {
 	public static function children_to_trash( int $parent_id, string $post_type, int $limit, int $after_id, string $marker ): array {
 		global $wpdb;
 
-		$live = self::live_sql();
 		$kids = [
 			'live'   => [],
 			'marked' => [],
@@ -138,13 +133,8 @@ final class Subtree {
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Cursor over the post_parent index; every batch writes, so a cache would serve stale pages.
 		$rows = $wpdb->get_results(
 			$wpdb->prepare(
-				// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $live is self::live_sql(), built from constants.
-				"SELECT ID, post_status FROM {$wpdb->posts} WHERE post_parent = %d AND post_type = %s AND ID > %d AND ( {$live} OR ( post_status = 'trash' AND EXISTS ( SELECT 1 FROM {$wpdb->postmeta} WHERE post_id = {$wpdb->posts}.ID AND meta_key = %s ) ) ) ORDER BY ID ASC LIMIT %d",
-				$parent_id,
-				$post_type,
-				$after_id,
-				$marker,
-				$limit
+				"SELECT ID, post_status FROM {$wpdb->posts} WHERE post_parent = %d AND post_type = %s AND ID > %d AND ( post_status NOT IN ( " . implode( ', ', array_fill( 0, count( self::NOT_LIVE ), '%s' ) ) . " ) OR ( post_status = 'trash' AND EXISTS ( SELECT 1 FROM {$wpdb->postmeta} WHERE post_id = {$wpdb->posts}.ID AND meta_key = %s ) ) ) ORDER BY ID ASC LIMIT %d",
+				array_merge( [ $parent_id, $post_type, $after_id ], self::NOT_LIVE, [ $marker, $limit ] )
 			),
 			ARRAY_A
 		);
@@ -188,16 +178,11 @@ final class Subtree {
 	public static function count_live_children( int $parent_id, string $post_type, int $cap ): int {
 		global $wpdb;
 
-		$live = self::live_sql();
-
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Index range on post_parent, bounded by LIMIT.
 		return (int) $wpdb->get_var(
 			$wpdb->prepare(
-				// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $live is self::live_sql(), built from constants.
-				"SELECT COUNT(*) FROM ( SELECT ID FROM {$wpdb->posts} WHERE post_parent = %d AND post_type = %s AND {$live} LIMIT %d ) AS children",
-				$parent_id,
-				$post_type,
-				max( 1, $cap )
+				"SELECT COUNT(*) FROM ( SELECT ID FROM {$wpdb->posts} WHERE post_parent = %d AND post_type = %s AND post_status NOT IN ( " . implode( ', ', array_fill( 0, count( self::NOT_LIVE ), '%s' ) ) . ' ) LIMIT %d ) AS children',
+				array_merge( [ $parent_id, $post_type ], self::NOT_LIVE, [ max( 1, $cap ) ] )
 			)
 		);
 	}
@@ -213,8 +198,6 @@ final class Subtree {
 	public static function count_live_descendants( int $root_id, string $post_type, int $cap ): int {
 		global $wpdb;
 
-		$live = self::live_sql();
-
 		$cap   = max( 1, $cap );
 		$count = 0;
 		$level = [ $root_id ];
@@ -223,8 +206,8 @@ final class Subtree {
 		while ( [] !== $level && $count <= $cap && $depth < self::WALK_DEPTH ) {
 			++$depth;
 			$in = implode( ',', array_fill( 0, count( $level ), '%d' ) );
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare,WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- $live is self::live_sql(), built from constants; $in holds only %d, one per post of the level, and the values come as one array; LIMIT bounds each level by the remaining cap.
-			$level  = array_map( 'intval', $wpdb->get_col( $wpdb->prepare( "SELECT ID FROM {$wpdb->posts} WHERE post_parent IN ( {$in} ) AND post_type = %s AND {$live} LIMIT %d", array_merge( array_map( 'intval', $level ), [ $post_type, $cap + 1 - $count ] ) ) ) );
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $in holds only %d, one per post of the level; LIMIT bounds each level by the remaining cap.
+			$level  = array_map( 'intval', $wpdb->get_col( $wpdb->prepare( "SELECT ID FROM {$wpdb->posts} WHERE post_parent IN ( {$in} ) AND post_type = %s AND post_status NOT IN ( " . implode( ', ', array_fill( 0, count( self::NOT_LIVE ), '%s' ) ) . ' ) LIMIT %d', array_merge( array_map( 'intval', $level ), [ $post_type ], self::NOT_LIVE, [ $cap + 1 - $count ] ) ) ) );
 			$count += count( $level );
 		}
 
@@ -241,16 +224,14 @@ final class Subtree {
 	public static function with_live_children( array $ids, string $post_type ): array {
 		global $wpdb;
 
-		$live = self::live_sql();
-
 		$ids = array_values( array_filter( array_map( 'intval', $ids ) ) );
 		if ( [] === $ids ) {
 			return [];
 		}
 
 		$in = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- $live is self::live_sql(), built from constants; $in holds only %d, one per post, at most one batch of them.
-		$parents = $wpdb->get_col( $wpdb->prepare( "SELECT DISTINCT post_parent FROM {$wpdb->posts} WHERE post_parent IN ( {$in} ) AND post_type = %s AND {$live}", ...array_merge( $ids, [ $post_type ] ) ) );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $in holds only %d, one per post, at most one batch of them.
+		$parents = $wpdb->get_col( $wpdb->prepare( "SELECT DISTINCT post_parent FROM {$wpdb->posts} WHERE post_parent IN ( {$in} ) AND post_type = %s AND post_status NOT IN ( " . implode( ', ', array_fill( 0, count( self::NOT_LIVE ), '%s' ) ) . ' )', ...array_merge( $ids, [ $post_type ], self::NOT_LIVE ) ) );
 
 		$parents = array_map( 'intval', $parents );
 		return array_values( array_filter( $ids, static fn( int $id ): bool => in_array( $id, $parents, true ) ) );
@@ -285,16 +266,6 @@ final class Subtree {
 	}
 
 	/**
-	 * The SQL condition every query here, and the pairs' rows, put on a live
-	 * post: post_status NOT IN the NOT_LIVE statuses, which are constants.
-	 *
-	 * @return string
-	 */
-	public static function live_sql(): string {
-		return "post_status NOT IN ( '" . implode( "', '", self::NOT_LIVE ) . "' )";
-	}
-
-	/**
 	 * Live direct-child counts for a screenful of posts, each stopping at the cap.
 	 * One statement: a capped subquery per post, joined with UNION ALL.
 	 *
@@ -306,8 +277,6 @@ final class Subtree {
 	public static function child_counts( array $ids, string $post_type, int $cap ): array {
 		global $wpdb;
 
-		$live = self::live_sql();
-
 		$ids    = array_values( array_unique( array_filter( array_map( 'intval', $ids ) ) ) );
 		$counts = array_fill_keys( $ids, 0 );
 		if ( [] === $ids ) {
@@ -318,13 +287,8 @@ final class Subtree {
 		$parts = [];
 		foreach ( $ids as $id ) {
 			$parts[] = $wpdb->prepare(
-				// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $live is self::live_sql(), built from constants.
-				"( SELECT %d AS parent_id, COUNT(*) AS children FROM ( SELECT ID FROM {$wpdb->posts} WHERE post_parent = %d AND post_type = %s AND {$live} LIMIT %d ) AS c%d )",
-				$id,
-				$id,
-				$post_type,
-				$cap,
-				$id
+				"( SELECT %d AS parent_id, COUNT(*) AS children FROM ( SELECT ID FROM {$wpdb->posts} WHERE post_parent = %d AND post_type = %s AND post_status NOT IN ( " . implode( ', ', array_fill( 0, count( self::NOT_LIVE ), '%s' ) ) . ' ) LIMIT %d ) AS c%d )',
+				array_merge( [ $id, $id, $post_type ], self::NOT_LIVE, [ $cap, $id ] )
 			);
 		}
 
@@ -352,16 +316,14 @@ final class Subtree {
 	public static function ordered_children( array $parent_ids, string $post_type, int $limit ): array {
 		global $wpdb;
 
-		$live = self::live_sql();
-
 		$parent_ids = array_values( array_unique( array_map( 'intval', $parent_ids ) ) );
 		if ( [] === $parent_ids || $limit < 1 ) {
 			return [];
 		}
 
 		$in = implode( ',', array_fill( 0, count( $parent_ids ), '%d' ) );
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare,WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- $live is self::live_sql(), built from constants; $in holds only %d, one per parent, and the values come as one array; the index's own order lets LIMIT stop the read.
-		$ids = $wpdb->get_col( $wpdb->prepare( "SELECT ID FROM {$wpdb->posts} WHERE post_parent IN ( {$in} ) AND post_type = %s AND {$live} ORDER BY post_parent ASC, ID ASC LIMIT %d", array_merge( $parent_ids, [ $post_type, $limit ] ) ) );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $in holds only %d, one per parent; the index's own order lets LIMIT stop the read.
+		$ids = $wpdb->get_col( $wpdb->prepare( "SELECT ID FROM {$wpdb->posts} WHERE post_parent IN ( {$in} ) AND post_type = %s AND post_status NOT IN ( " . implode( ', ', array_fill( 0, count( self::NOT_LIVE ), '%s' ) ) . ' ) ORDER BY post_parent ASC, ID ASC LIMIT %d', array_merge( $parent_ids, [ $post_type ], self::NOT_LIVE, [ $limit ] ) ) );
 		if ( [] === $ids ) {
 			return [];
 		}
