@@ -349,6 +349,12 @@ final class RedirectsTabTest extends WP_UnitTestCase {
 		$this->assertStringContainsString( '>Not active: permalinks are set to Plain<', $html );
 		$this->assertStringNotContainsString( 'Not active: built-in redirects are off', $html, 'The switch is on: the permalinks are why.' );
 		$this->assertStringNotContainsString( 'Built-in redirects are off, so', $html, 'The switch is on: only the permalinks notice.' );
+
+		delete_option( Settings::OPTION );
+		$html = $this->rendered();
+		$off  = strpos( $html, 'Built-in redirects are off, so these redirects aren’t served.' );
+		$this->assertNotFalse( $off, 'Both switches stop the server: a notice for each.' );
+		$this->assertNotFalse( strpos( $html, $notice, (int) $off ), 'The permalinks notice follows the built-in redirects one.' );
 	}
 
 	public function test_delete_from_a_row_deletes_the_record_and_says_which_redirect_was_deleted(): void {
