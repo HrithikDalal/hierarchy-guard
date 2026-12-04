@@ -359,6 +359,63 @@ final class LedgerTest extends WP_UnitTestCase {
 		$this->assertSame( [ 'kept', 'about-us' ], $this->ledger->paths_for( $this->about ) );
 	}
 
+	public function test_an_entry_whose_delete_another_plugin_refuses_keeps_its_override(): void {
+		global $wpdb;
+		$this->ledger->record( $this->about, 'kept' );
+		$this->ledger->record( $this->about, 'about-us' );
+		$this->ledger->record( $this->about, 'spot' );
+		foreach ( [ 'kept', 'about-us', 'spot' ] as $path ) {
+			$this->ledger->set_target( 'page', $path, $this->about, 'https://example.org/' . $path . '/', 302 );
+		}
+		$spot = self::factory()->post->create( [ 'post_type' => 'page' ] );
+		$wpdb->update( $wpdb->posts, [ 'post_name' => 'spot' ], [ 'ID' => $spot ] );
+		clean_post_cache( $spot );
+		$wpdb->update( $wpdb->posts, [ 'post_name' => 'about-us' ], [ 'ID' => $this->about ] );
+		clean_post_cache( $this->about );
+		$refuse = static fn( $check, $object_id, $meta_key ) => str_starts_with( (string) $meta_key, Ledger::KEY_PREFIX ) ? false : $check;
+		add_filter( 'delete_post_metadata', $refuse, 20, 3 );
+
+		$forgot  = $this->ledger->forget( $this->about, 'kept' );
+		$pruned  = $this->ledger->prune( $this->about );
+		$claimed = $this->ledger->claim( get_post( $spot ) );
+		remove_filter( 'delete_post_metadata', $refuse, 20 );
+
+		$this->assertSame( [ false, 0, false ], [ $forgot, $pruned, $claimed ] );
+		foreach ( [ 'kept', 'about-us', 'spot' ] as $path ) {
+			$this->assertSame(
+				[
+					'url'  => 'https://example.org/' . $path . '/',
+					'code' => 302,
+				],
+				get_post_meta( $this->about, Ledger::target_key( 'page', $path ), true ),
+				'The record stays, and so does where it points: ' . $path
+			);
+		}
+	}
+
+	public function test_set_target_says_whether_the_override_is_stored_now(): void {
+		$this->ledger->record( $this->about, 'old-about' );
+		$refuse = static fn( $check, $object_id, $meta_key ) => str_starts_with( (string) $meta_key, Ledger::TARGET_PREFIX ) ? false : $check;
+
+		add_filter( 'update_post_metadata', $refuse, 20, 3 );
+		$refused = $this->ledger->set_target( 'page', 'old-about', $this->about, 'https://example.org/new/', 301 );
+		remove_filter( 'update_post_metadata', $refuse, 20 );
+		$this->assertFalse( $refused, 'Another plugin refused the write.' );
+		$this->assertFalse( metadata_exists( 'post', $this->about, Ledger::target_key( 'page', 'old-about' ) ) );
+
+		$this->assertTrue( $this->ledger->set_target( 'page', 'old-about', $this->about, 'https://example.org/new/', 301 ) );
+		$this->assertTrue( $this->ledger->set_target( 'page', 'old-about', $this->about, 'https://example.org/new/', 301 ), 'The same value again is stored, though core reports no change.' );
+
+		add_filter( 'delete_post_metadata', $refuse, 20, 3 );
+		$kept = $this->ledger->set_target( 'page', 'old-about', $this->about, '', 0 );
+		remove_filter( 'delete_post_metadata', $refuse, 20 );
+		$this->assertFalse( $kept, 'Another plugin refused the removal.' );
+
+		$this->assertTrue( $this->ledger->set_target( 'page', 'old-about', $this->about, '', 0 ) );
+		$this->assertTrue( $this->ledger->set_target( 'page', 'old-about', $this->about, '', 0 ), 'Nothing to remove: none is stored, as asked.' );
+		$this->assertTrue( $this->ledger->set_target( 'page', 'section', 0, '', 302 ), 'A root-list entry\'s override.' );
+	}
+
 	public function test_record_is_idempotent(): void {
 		$this->assertTrue( $this->ledger->record( $this->about, 'about-us' ) );
 		$this->assertFalse( $this->ledger->record( $this->about, 'about-us' ) );
