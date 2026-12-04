@@ -357,7 +357,7 @@ final class Redirect_Edit {
 	 */
 	private function save( string $id ): ?string {
 		check_admin_referer( self::NONCE_SAVE . $id );
-		// phpcs:disable WordPress.Security.NonceVerification.Missing -- handle() checked the save's nonce.
+		// phpcs:disable WordPress.Security.NonceVerification.Missing -- The save's nonce is checked above.
 		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- A URL or a path, as typed; Records::save() reads it through Overrides::entered() and Overrides::url(), and sanitize_text_field() would strip its percent-encoding.
 		$url = isset( $_POST['target'] ) && is_string( $_POST['target'] ) ? wp_unslash( $_POST['target'] ) : '';
 		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Overrides::code() keeps one of its codes, or null for none, which keeps the record's code.

@@ -803,7 +803,7 @@ GET /wp-json/hierarchy-guard/v1/changes/{change_id}/csv?format=redirection → s
   <h2>Architecture</h2>
   <div class="prose"><p>Namespaced PHP with Composer autoloading and no runtime Composer dependencies. One class per responsibility so each can be unit tested on its own. One PHP core serves two admin tracks: the classic list table that every supported version renders, and a DataViews track that registers the same field and trash action for the Site Editor's Pages list now and for the admin Pages screen when core moves it. JavaScript is built with <code>@wordpress/scripts</code>.</p></div>
 <pre><code>hierarchy-guard/
-├── hierarchy-guard.php              plugin header, constants, autoload, Plugin::boot()
+├── hierarchy-guard.php              plugin header, constants, autoload, Plugin::setup() on activation, Plugin::instance()->register()
 ├── uninstall.php                    batched deletes of meta, options, transients; per site on multisite
 ├── readme.txt · composer.json · package.json · phpcs.xml · .wp-env.json · .distignore
 ├── includes/HierarchyGuard/
