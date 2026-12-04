@@ -237,8 +237,7 @@ final class Ledger {
 
 		$dropped = false;
 		foreach ( array_unique( array_map( 'intval', $ids ) ) as $id ) {
-			$this->drop_target( $id, $type, $path );
-			$dropped = Meta_Guard::writing( static fn() => delete_post_meta( $id, $key ) ) || $dropped;
+			$dropped = $this->delete_entry( $id, $type, $path ) || $dropped;
 		}
 		if ( $dropped ) {
 			Edge_Purge::old_url( $type, $path );
@@ -270,8 +269,7 @@ final class Ledger {
 			return false;
 		}
 
-		$this->drop_target( $post_id, (string) $post->post_type, $old_path );
-		if ( ! Meta_Guard::writing( static fn() => delete_post_meta( $post_id, $key ) ) ) {
+		if ( ! $this->delete_entry( $post_id, (string) $post->post_type, $old_path ) ) {
 			return false;
 		}
 		Edge_Purge::old_url( (string) $post->post_type, $old_path );
@@ -413,8 +411,7 @@ final class Ledger {
 			return 0;
 		}
 
-		$this->drop_target( $post_id, (string) $post->post_type, $path );
-		if ( ! Meta_Guard::writing( static fn() => delete_post_meta( $post_id, $key ) ) ) {
+		if ( ! $this->delete_entry( $post_id, (string) $post->post_type, $path ) ) {
 			return 0;
 		}
 		// The edge may still send this URL to where the page was; it leads to the page itself now.
@@ -642,23 +639,41 @@ final class Ledger {
 	 * @param int    $holder    The post that holds the record, 0 for the root list.
 	 * @param string $url       An http(s) URL target, or '' for none.
 	 * @param int    $code      One of Overrides::CODES.
+	 * @return bool Whether what is stored now is what was asked; false when another plugin refused the write or it failed.
 	 */
-	public function set_target( string $post_type, string $path, int $holder, string $url, int $code ): void {
+	public function set_target( string $post_type, string $path, int $holder, string $url, int $code ): bool {
 		$target = Overrides::to_store( $url, $code );
 
 		if ( $holder > 0 ) {
-			$key = self::target_key( $post_type, $path );
-			if ( null === $target ) {
-				Meta_Guard::writing( static fn() => delete_post_meta( $holder, $key ) );
-			} else {
-				Meta_Guard::writing( static fn() => update_post_meta( $holder, $key, $target ) );
-			}
+			$saved = self::set_post_target( $holder, self::target_key( $post_type, $path ), $target );
 		} else {
+			// Root_List throws when the option can't be written.
 			Root_List::set_target( $post_type, $path, $target );
+			$saved = true;
 		}
 
 		Edge_Purge::old_url( $post_type, $path );
 		self::bump();
+		return $saved;
+	}
+
+	/**
+	 * Stores or removes the override beside a post's record, and reads back
+	 * whether what is stored now is what was asked: core reports false for a
+	 * value stored already and for a row already gone, as for one refused.
+	 *
+	 * @param int                             $holder The post that holds the record.
+	 * @param string                          $key    The override's meta key.
+	 * @param array{url:string,code:int}|null $target The override as stored, or null for none.
+	 * @return bool
+	 */
+	private static function set_post_target( int $holder, string $key, ?array $target ): bool {
+		if ( null === $target ) {
+			Meta_Guard::writing( static fn() => delete_post_meta( $holder, $key ) );
+			return ! metadata_exists( 'post', $holder, $key );
+		}
+		Meta_Guard::writing( static fn() => update_post_meta( $holder, $key, $target ) );
+		return get_post_meta( $holder, $key, true ) === $target;
 	}
 
 	/**
@@ -744,8 +759,10 @@ final class Ledger {
 	}
 
 	/**
-	 * Removes the override beside a post's record that is going. From
-	 * forget() and prune() the post's meta is in the cache by then, as
+	 * Deletes a post's entry for a path, then the override beside it once
+	 * the entry is gone: an entry whose delete another plugin refuses keeps
+	 * where it points. Whether it has an override is read before the
+	 * delete, while the post's meta is cached: from forget() and prune() as
 	 * metadata_exists() read it, so a record without one costs no query;
 	 * claim() finds its holders by one query, and loads each holder's meta
 	 * once here.
@@ -753,12 +770,19 @@ final class Ledger {
 	 * @param int    $post_id   Post ID.
 	 * @param string $post_type Post type name.
 	 * @param string $path      Normalized path.
+	 * @return bool Whether the entry was deleted.
 	 */
-	private function drop_target( int $post_id, string $post_type, string $path ): void {
-		$key = self::target_key( $post_type, $path );
-		if ( metadata_exists( 'post', $post_id, $key ) ) {
-			Meta_Guard::writing( static fn() => delete_post_meta( $post_id, $key ) );
+	private function delete_entry( int $post_id, string $post_type, string $path ): bool {
+		$key      = self::key( $post_type, $path );
+		$target   = self::target_key( $post_type, $path );
+		$override = metadata_exists( 'post', $post_id, $target );
+		if ( ! Meta_Guard::writing( static fn() => delete_post_meta( $post_id, $key ) ) ) {
+			return false;
 		}
+		if ( $override ) {
+			Meta_Guard::writing( static fn() => delete_post_meta( $post_id, $target ) );
+		}
+		return true;
 	}
 
 	/**

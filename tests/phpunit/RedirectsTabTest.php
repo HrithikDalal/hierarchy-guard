@@ -522,10 +522,18 @@ final class RedirectsTabTest extends WP_UnitTestCase {
 	}
 
 	public function test_a_record_deleted_by_someone_else_after_it_was_found_says_it_no_longer_exists(): void {
-		$id  = $this->recorded( $this->ids['about'], 'old-about' );
-		$key = Ledger::key( 'page', 'old-about' );
-		// Another tab deletes it between find() and delete(): the ledger finds no entry to forget.
-		$gone = static fn( $value, int $object_id, string $meta_key ) => $key === $meta_key ? false : $value;
+		global $wpdb;
+		$id    = $this->recorded( $this->ids['about'], 'old-about' );
+		$key   = Ledger::key( 'page', 'old-about' );
+		$about = $this->ids['about'];
+		// Another tab deletes its row between find() and delete(): the ledger finds no entry to forget.
+		$gone = static function ( $value, int $object_id, string $meta_key ) use ( $key, $about, $wpdb ) {
+			if ( $key === $meta_key && $about === $object_id ) {
+				$wpdb->delete( $wpdb->postmeta, [ 'meta_key' => $key ] ); // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- Another request's delete, in a test.
+				wp_cache_delete( $about, 'post_meta' );
+			}
+			return $value;
+		};
 		add_filter( 'get_post_metadata', $gone, 10, 3 );
 		$this->follow( Redirect_Edit::delete_url( $id ) );
 
@@ -539,6 +547,90 @@ final class RedirectsTabTest extends WP_UnitTestCase {
 			],
 			$this->kept_notice()
 		);
+	}
+
+	/**
+	 * Refuses every delete of a ledger entry, as a plugin that guards meta does.
+	 *
+	 * @param mixed  $check    Null to let core delete.
+	 * @param int    $post_id  Post ID.
+	 * @param string $meta_key Meta key.
+	 * @return mixed
+	 */
+	public static function refuse_entry_deletes( $check, $post_id, $meta_key ) {
+		return str_starts_with( (string) $meta_key, Ledger::KEY_PREFIX ) && 'refused' === get_post_field( 'post_name', (int) $post_id ) ? false : $check;
+	}
+
+	public function test_a_delete_another_plugin_refuses_says_the_redirect_could_not_be_deleted(): void {
+		$id = $this->recorded( $this->ids['about'], 'old-about' );
+		wp_update_post(
+			[
+				'ID'        => $this->ids['about'],
+				'post_name' => 'refused',
+			]
+		);
+		add_filter( 'delete_post_metadata', [ self::class, 'refuse_entry_deletes' ], 20, 3 );
+		$this->follow( Redirect_Edit::delete_url( $id ) );
+
+		( new Redirect_Edit( $this->records ) )->handle();
+		remove_filter( 'delete_post_metadata', [ self::class, 'refuse_entry_deletes' ], 20 );
+
+		$this->assertContains( 'old-about', $this->ledger->paths_for( $this->ids['about'] ), 'The record is still there.' );
+		$this->assertSame(
+			[
+				'message' => 'The redirect from <code>/old-about/</code> could not be deleted.',
+				'type'    => 'error',
+			],
+			$this->kept_notice()
+		);
+	}
+
+	public function test_a_bulk_delete_says_how_many_were_deleted_and_how_many_could_not_be(): void {
+		$refused = self::factory()->post->create(
+			[
+				'post_type' => 'page',
+				'post_name' => 'refused',
+			]
+		);
+		$ids     = [
+			$this->recorded( $this->ids['about'], 'old-about' ),
+			$this->recorded( $this->ids['team'], 'old-team' ),
+			$this->recorded( $refused, 'old-refused' ),
+			$this->recorded( $refused, 'old-refused-too' ),
+			$this->recorded( $this->ids['history'], 'old-history' ),
+		];
+		$this->ledger->forget( $this->ids['history'], 'old-history' );
+		add_filter( 'delete_post_metadata', [ self::class, 'refuse_entry_deletes' ], 20, 3 );
+		$_REQUEST['action']   = 'delete';
+		$_REQUEST['redirect'] = $ids;
+		$_REQUEST['_wpnonce'] = wp_create_nonce( Redirect_Edit::NONCE_BULK );
+
+		( new Redirect_Edit( $this->records ) )->handle();
+		remove_filter( 'delete_post_metadata', [ self::class, 'refuse_entry_deletes' ], 20 );
+
+		$this->assertSame(
+			[
+				[ 'hierarchy_guard_redirects', '2 redirects deleted.', 'success' ],
+				[ 'hierarchy_guard_not_deleted', '2 redirects could not be deleted.', 'error' ],
+			],
+			array_map( static fn( array $kept ): array => [ $kept['code'], $kept['message'], $kept['type'] ], get_transient( 'settings_errors' ) ),
+			'The one gone since is left out, as when every other one is deleted; each notice has its own code, so its own element ID.'
+		);
+
+		delete_transient( 'settings_errors' );
+		$GLOBALS['wp_settings_errors'] = [];
+		add_filter( 'delete_post_metadata', [ self::class, 'refuse_entry_deletes' ], 20, 3 );
+		$_REQUEST['redirect'] = [ $ids[2] ];
+		( new Redirect_Edit( $this->records ) )->handle();
+		remove_filter( 'delete_post_metadata', [ self::class, 'refuse_entry_deletes' ], 20 );
+		$this->assertSame(
+			[
+				'message' => '1 redirect could not be deleted.',
+				'type'    => 'error',
+			],
+			$this->kept_notice()
+		);
+		$this->assertCount( 1, get_transient( 'settings_errors' ), 'Nothing was deleted, so nothing says so.' );
 	}
 
 	public function test_a_search_drops_the_table_form_s_nonce_from_the_address_and_keeps_the_rest(): void {

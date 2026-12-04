@@ -354,8 +354,7 @@ final class Records {
 		}
 		$code ??= null !== $record['target'] ? $record['target']['code'] : Overrides::CODE_AUTOMATIC;
 		if ( '' === Overrides::entered( $url ) ) {
-			$this->ledger->set_target( $record['post_type'], $record['path'], $record['holder'], null !== $record['target'] ? $record['target']['url'] : '', $code );
-			return true;
+			return $this->ledger->set_target( $record['post_type'], $record['path'], $record['holder'], null !== $record['target'] ? $record['target']['url'] : '', $code ) ? true : self::not_saved();
 		}
 		$clean = Overrides::url( $url );
 		if ( '' === $clean ) {
@@ -400,8 +399,7 @@ final class Records {
 		if ( Server::REFUSAL_CHAINED === $refusal ) {
 			return self::refused( self::ERROR_REDIRECTED, __( 'That URL is another old URL this plugin recorded.', 'hierarchy-guard' ) );
 		}
-		$this->ledger->set_target( $record['post_type'], $record['path'], $record['holder'], $url, $code );
-		return true;
+		return $this->ledger->set_target( $record['post_type'], $record['path'], $record['holder'], $url, $code ) ? true : self::not_saved();
 	}
 
 	/**
@@ -419,8 +417,7 @@ final class Records {
 	private function set_page( array $record, WP_Post $page, int $code ) {
 		$path = $record['path'];
 		if ( (int) $page->ID === $record['holder'] ) {
-			$this->ledger->set_target( $record['post_type'], $path, $record['holder'], '', $code );
-			return true;
+			return $this->ledger->set_target( $record['post_type'], $path, $record['holder'], '', $code ) ? true : self::not_saved();
 		}
 		if ( Paths::uri( $page ) === $path ) {
 			/* translators: %s: the old URL, such as /about/team/. */
@@ -433,11 +430,20 @@ final class Records {
 
 		$this->ledger->record( (int) $page->ID, $path );
 		if ( ! $this->ledger->holds( (int) $page->ID, $path ) ) {
-			return self::refused( self::ERROR_NOT_SAVED, __( 'The redirect could not be saved.', 'hierarchy-guard' ), false );
+			return self::not_saved();
 		}
 		$this->delete( $record );
-		$this->ledger->set_target( $record['post_type'], $path, (int) $page->ID, '', $code );
-		return true;
+		return $this->ledger->set_target( $record['post_type'], $path, (int) $page->ID, '', $code ) ? true : self::not_saved();
+	}
+
+	/**
+	 * A save that failed to store: another plugin refused the write, or the
+	 * database failed. What was entered isn't at fault.
+	 *
+	 * @return WP_Error
+	 */
+	private static function not_saved(): WP_Error {
+		return self::refused( self::ERROR_NOT_SAVED, __( 'The redirect could not be saved.', 'hierarchy-guard' ), false );
 	}
 
 	/**
@@ -456,7 +462,7 @@ final class Records {
 	 * Deletes a record and its override.
 	 *
 	 * @param array{holder:int,post_type:string,path:string} $record Record from find().
-	 * @return bool Whether it was there to delete.
+	 * @return bool Whether it was deleted: false when it was gone already, or another plugin refused the delete.
 	 */
 	public function delete( array $record ): bool {
 		if ( $record['holder'] > 0 ) {

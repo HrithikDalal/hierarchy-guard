@@ -526,6 +526,26 @@ final class RecordsTest extends WP_UnitTestCase {
 		);
 	}
 
+	public function test_a_save_whose_override_another_plugin_refuses_says_it_was_not_saved(): void {
+		$this->ledger->record( $this->ids['history'], 'old-history' );
+		$id     = Records::id( $this->ids['history'], 'page', 'old-history' );
+		$refuse = static fn( $check, $object_id, $meta_key ) => str_starts_with( (string) $meta_key, Ledger::TARGET_PREFIX ) ? false : $check;
+		add_filter( 'update_post_metadata', $refuse, 20, 3 );
+
+		$saved = [
+			'the code alone'       => $this->records->save( $id, '', 301 ),
+			'a URL target'         => $this->records->save( $id, 'https://jobs.example.org/', 0 ),
+			'its own page again'   => $this->records->save( $id, get_permalink( $this->ids['history'] ), 302 ),
+			'another page, a code' => $this->records->save( $id, get_permalink( $this->ids['team'] ), 302 ),
+		];
+		remove_filter( 'update_post_metadata', $refuse, 20 );
+
+		foreach ( $saved as $what => $result ) {
+			$this->assertInstanceOf( \WP_Error::class, $result, $what );
+			$this->assertSame( [ Records::ERROR_NOT_SAVED, 'The redirect could not be saved.', [ 'invalid' => false ] ], [ $result->get_error_code(), $result->get_error_message(), $result->get_error_data() ], $what );
+		}
+	}
+
 	public function test_where_a_record_points_now_is_read_in_the_home_url_s_scheme(): void {
 		$this->ledger->record( $this->ids['about'], 'old-about' );
 		$this->ledger->record_root( 'page', 'archive' );

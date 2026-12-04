@@ -902,7 +902,7 @@ final class PluginTest extends WP_UnitTestCase {
 		$this->assertSame(
 			[
 				'HierarchyGuard/Compat/Yoast.php'     => 2,
-				'HierarchyGuard/Ledger.php'           => 7,
+				'HierarchyGuard/Ledger.php'           => 5,
 				'HierarchyGuard/Trash/Operations.php' => 2,
 			],
 			$wrapped,

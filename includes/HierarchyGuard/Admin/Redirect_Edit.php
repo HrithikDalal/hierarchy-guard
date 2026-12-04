@@ -47,6 +47,14 @@ final class Redirect_Edit {
 	public const NONCE_BULK   = 'bulk-hierarchy_guard_redirects';
 
 	/**
+	 * The codes of the notices an action keeps for the next load: core
+	 * prints each as the element setting-error-{code}, so a bulk Delete's
+	 * two notices have one each.
+	 */
+	private const NOTICE_DONE        = 'hierarchy_guard_redirects';
+	private const NOTICE_NOT_DELETED = 'hierarchy_guard_not_deleted';
+
+	/**
 	 * Records.
 	 *
 	 * @var Records
@@ -411,40 +419,68 @@ final class Redirect_Edit {
 	 * @return string The Redirects tab.
 	 */
 	private function delete_one( string $id ): string {
-		$record = $this->records->find( $id );
-		if ( null === $record ) {
+		$record  = $this->records->find( $id );
+		$deleted = null !== $record ? $this->delete_found( $record ) : null;
+		if ( null === $deleted ) {
 			return $this->gone();
 		}
-		// Deleted since it was found, by another tab or another administrator.
-		if ( ! $this->records->delete( $record ) ) {
-			return $this->gone();
+		$in_code = '<code>' . esc_html( $record['old'] ) . '</code>';
+		if ( ! $deleted ) {
+			/* translators: %s: the redirect's old URL, such as /about/team/. */
+			return $this->notice( sprintf( esc_html__( 'The redirect from %s could not be deleted.', 'hierarchy-guard' ), $in_code ), 'error', self::NOTICE_NOT_DELETED );
 		}
 		// Says what was deleted, not what is no longer served: another record may still serve the same old URL.
 		/* translators: %s: the deleted redirect's old URL, such as /about/team/. */
-		$deleted = sprintf( esc_html__( 'The redirect from %s was deleted.', 'hierarchy-guard' ), '<code>' . esc_html( $record['old'] ) . '</code>' );
-		return $this->notice( $deleted, 'success' );
+		return $this->notice( sprintf( esc_html__( 'The redirect from %s was deleted.', 'hierarchy-guard' ), $in_code ), 'success' );
 	}
 
 	/**
-	 * Deletes the records a bulk action names, at most a page of them.
+	 * Deletes the records a bulk action names, at most a page of them, and
+	 * says how many were deleted and how many could not be. Those gone
+	 * since are named only when none of the others is there.
 	 *
 	 * @param string[] $ids Record IDs.
 	 * @return string The Redirects tab.
 	 */
 	private function delete_many( array $ids ): string {
-		$count = 0;
+		$counts = [
+			'deleted' => 0,
+			'refused' => 0,
+		];
 		foreach ( $ids as $id ) {
-			$record = $this->records->find( $id );
-			if ( null !== $record && $this->records->delete( $record ) ) {
-				++$count;
+			$record  = $this->records->find( $id );
+			$deleted = null !== $record ? $this->delete_found( $record ) : null;
+			if ( null !== $deleted ) {
+				++$counts[ $deleted ? 'deleted' : 'refused' ];
 			}
 		}
-		if ( 0 === $count ) {
+		if ( 0 === $counts['deleted'] + $counts['refused'] ) {
 			return $this->gone( count( $ids ) );
 		}
-		/* translators: %s: number of redirects. */
-		$deleted = sprintf( _n( '%s redirect deleted.', '%s redirects deleted.', $count, 'hierarchy-guard' ), number_format_i18n( $count ) );
-		return $this->notice( esc_html( $deleted ), 'success' );
+		if ( $counts['deleted'] > 0 ) {
+			/* translators: %s: number of redirects. */
+			$this->notice( esc_html( sprintf( _n( '%s redirect deleted.', '%s redirects deleted.', $counts['deleted'], 'hierarchy-guard' ), number_format_i18n( $counts['deleted'] ) ) ), 'success' );
+		}
+		if ( $counts['refused'] > 0 ) {
+			/* translators: %s: number of redirects. */
+			$this->notice( esc_html( sprintf( _n( '%s redirect could not be deleted.', '%s redirects could not be deleted.', $counts['refused'], 'hierarchy-guard' ), number_format_i18n( $counts['refused'] ) ) ), 'error', self::NOTICE_NOT_DELETED );
+		}
+		return $this->tab_url( true );
+	}
+
+	/**
+	 * Deletes a record found by its ID. A delete that deleted nothing is told
+	 * apart by finding the record again: still there, another plugin refused
+	 * it; gone, another tab or administrator deleted it since it was found.
+	 *
+	 * @param array<string,mixed> $record Record from Records::find().
+	 * @return bool|null True when deleted, false when refused, null when gone.
+	 */
+	private function delete_found( array $record ): ?bool {
+		if ( $this->records->delete( $record ) ) {
+			return true;
+		}
+		return null !== $this->records->find( (string) $record['id'] ) ? false : null;
 	}
 
 	/**
@@ -463,10 +499,11 @@ final class Redirect_Edit {
 	 *
 	 * @param string $message Message, escaped HTML.
 	 * @param string $type    success or error.
+	 * @param string $code    The notice's code, which names its element: NOTICE_DONE, or NOTICE_NOT_DELETED beside it.
 	 * @return string
 	 */
-	private function notice( string $message, string $type ): string {
-		add_settings_error( Settings::GROUP, 'hierarchy_guard_redirects', $message, $type );
+	private function notice( string $message, string $type, string $code = self::NOTICE_DONE ): string {
+		add_settings_error( Settings::GROUP, $code, $message, $type );
 		set_transient( 'settings_errors', get_settings_errors(), 30 );
 		return $this->tab_url( true );
 	}
