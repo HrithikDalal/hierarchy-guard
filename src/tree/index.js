@@ -49,7 +49,7 @@ export default function bindTree(
 	}
 	const tree = createTree( {
 		body,
-		data: data.dataset,
+		data,
 		cap: config.cap,
 		fetchChildren: loadKin,
 	} );

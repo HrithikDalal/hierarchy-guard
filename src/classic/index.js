@@ -13,15 +13,16 @@ import { classicConfirm } from '../common/copy';
  * may restore edited values into them on a reload. A field core doesn't
  * print can't change; a top-level page's Parent reads empty.
  *
- * @param {DOMStringMap}           saved  The box's data: slug and parent.
+ * @param {HTMLElement}            box    The box, with the saved slug and parent.
  * @param {HTMLInputElement|null}  slug   Core's Slug field.
  * @param {HTMLSelectElement|null} parent Core's Parent field.
  * @return {boolean} Whether a save changes the slug or parent.
  */
-export function edited( saved, slug, parent ) {
+export function edited( box, slug, parent ) {
 	return (
-		( !! slug && slug.value !== saved.slug ) ||
-		( !! parent && Number( parent.value || 0 ) !== Number( saved.parent ) )
+		( !! slug && slug.value !== box.dataset.slug ) ||
+		( !! parent &&
+			Number( parent.value || 0 ) !== Number( box.dataset.parent ) )
 	);
 }
 
@@ -51,7 +52,7 @@ domReady( () => {
 			) {
 				return;
 			}
-			if ( ! edited( box.dataset, slug, parent ) ) {
+			if ( ! edited( box, slug, parent ) ) {
 				return;
 			}
 			// Whether the server serves the type's old URLs.

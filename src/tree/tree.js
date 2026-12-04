@@ -190,7 +190,7 @@ function sideways( key, expanded, childBelow ) {
  *
  * @param {Object}                                        args               Arguments.
  * @param {HTMLTableSectionElement}                       args.body          Core's #the-list.
- * @param {DOMStringMap}                                  args.data          The view's data: type and place.
+ * @param {HTMLElement}                                   args.data          The view's element, with its type and place.
  * @param {number}                                        args.cap           The count cap.
  * @param {(id: number, page: number) => Promise<Object>} args.fetchChildren Loads one page of a page's subpages.
  * @return {Object} The tree's actions, for the toggles, keys and tests.
@@ -453,14 +453,13 @@ export function createTree( { body, data, cap, fetchChildren } ) {
 		if ( ! cell ) {
 			return;
 		}
-		const facts = cell.dataset;
 		row.setAttribute(
 			'aria-level',
-			String( Number( facts.level || 0 ) + 1 )
+			String( Number( cell.dataset.level || 0 ) + 1 )
 		);
-		if ( facts.setsize && facts.position ) {
-			row.setAttribute( 'aria-setsize', facts.setsize );
-			row.setAttribute( 'aria-posinset', facts.position );
+		if ( cell.dataset.setsize && cell.dataset.position ) {
+			row.setAttribute( 'aria-setsize', cell.dataset.setsize );
+			row.setAttribute( 'aria-posinset', cell.dataset.position );
 		}
 		row.setAttribute( 'tabindex', '-1' );
 	};
@@ -683,8 +682,8 @@ export function createTree( { body, data, cap, fetchChildren } ) {
 				// The server's place, so a page reads the same opened either way; none past the cap.
 				position: child.position,
 				setsize: child.setsize,
-				place: data.place,
-				type: data.type,
+				place: data.dataset.place,
+				type: data.dataset.type,
 			} );
 			place( node );
 			if ( child.children_count > 0 && child.edit_link ) {
