@@ -887,29 +887,42 @@ final class Operations {
 	}
 
 	/**
-	 * Removes the aliases the trash recorded, now that the subpages are back.
-	 * The page's own entry for the path it is back at goes too; an entry for a
-	 * path it no longer has stays and leads to it. An alias the trash wrote
-	 * that a parent's own trash or delete carried up to a page above it goes
-	 * as well, so the page's own old URL leads to it again: the subpages' own
-	 * URLs from before the trash are recorded on them (keep_original_url()).
+	 * Ends a restore once the subpages are back: the page's own entry for the
+	 * path it is back at goes, and forget_aliases() runs. An entry for a path
+	 * it no longer has stays and leads to it.
 	 *
 	 * @param array<string,mixed> $job Finished restore job.
 	 */
 	private function finish_restore( array $job ): void {
-		$root    = (int) $job['root'];
+		$this->ledger->prune( (int) $job['root'] );
+		$this->forget_aliases( (int) $job['root'], (string) $job['post_type'] );
+	}
+
+	/**
+	 * Removes the aliases a page's trash recorded, and every entry a page
+	 * above it holds for one of the page's own old paths: a copy a later
+	 * trash or delete of a page above carried up. So the page's own old URL
+	 * leads to it again, whether that page above is in the Trash now or not;
+	 * the subpages' own URLs from before the trash are recorded on them
+	 * (keep_original_url()). A page above it that has lived at one of those
+	 * old URLs itself since loses its entry there too. Runs when a restore
+	 * finishes, and when a page leaves the Trash with no subpages to bring
+	 * back.
+	 *
+	 * @param int    $root      Restored page.
+	 * @param string $post_type Its post type.
+	 */
+	public function forget_aliases( int $root, string $post_type ): void {
 		$aliases = get_post_meta( $root, Markers::ALIASES, true );
 		foreach ( is_array( $aliases ) ? $aliases : [] as $alias ) {
-			$this->ledger->forget_alias( (string) $job['post_type'], (int) ( $alias['to'] ?? 0 ), (string) ( $alias['path'] ?? '' ) );
+			$this->ledger->forget_alias( $post_type, (int) ( $alias['to'] ?? 0 ), (string) ( $alias['path'] ?? '' ) );
 		}
 		Meta_Guard::writing( static fn() => delete_post_meta( $root, Markers::ALIASES ) );
-		$this->ledger->prune( $root );
-		// A copy of the page's own old path carried up to a page above it: the exact URL is the page's own again.
-		$above = array_map( 'intval', get_post_ancestors( $root ) );
-		foreach ( $this->ledger->paths_for( $root ) as $path ) {
-			$holder = (int) $this->ledger->find( (string) $job['post_type'], $path );
-			if ( in_array( $holder, $above, true ) ) {
-				$this->ledger->forget( $holder, $path );
+		$paths = $this->ledger->paths_for( $root );
+		$above = [] === $paths ? [] : array_map( 'intval', get_post_ancestors( $root ) );
+		foreach ( $paths as $path ) {
+			foreach ( $above as $id ) {
+				$this->ledger->forget( $id, $path );
 			}
 		}
 	}
