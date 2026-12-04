@@ -430,7 +430,7 @@ final class Operations {
 
 		if ( $plan['renamed'] ) {
 			++$job['counts']['renamed'];
-			if ( $plan['recordable'] && $this->recording() ) {
+			if ( $plan['recordable'] ) {
 				// The alias on the new parent can't reach a renamed slug, so record it here.
 				$this->ledger->record( $child_id, $plan['old_path'] );
 			}
@@ -795,7 +795,7 @@ final class Operations {
 		if ( ! $post instanceof WP_Post ) {
 			return;
 		}
-		if ( Paths::is_recordable( $post ) && $this->recording() && time() - $moved['time'] >= self::INTERIM_AGE ) {
+		if ( Paths::is_recordable( $post ) && time() - $moved['time'] >= self::INTERIM_AGE ) {
 			// Links made while the parent was in the trash keep working.
 			$this->ledger->record( $id, $interim );
 		}
@@ -939,7 +939,7 @@ final class Operations {
 	private function keep_original_url( int $post_id, int $root_id, string $original ): void {
 		$post = get_post( $post_id );
 		$root = get_post( $root_id );
-		if ( '' === $original || ! $this->recording() || ! $post instanceof WP_Post || ! $root instanceof WP_Post || ! Paths::is_recordable( $post ) ) {
+		if ( '' === $original || ! $post instanceof WP_Post || ! $root instanceof WP_Post || ! Paths::is_recordable( $post ) ) {
 			return;
 		}
 		$this->ledger->record( $post_id, Paths::normalize( Paths::untrashed_uri( $root ) . '/' . $original ) );
@@ -978,7 +978,7 @@ final class Operations {
 	 */
 	private function record_aliases( array $job ): array {
 		$job['aliased'] = true;
-		if ( ! $this->recording() ) {
+		if ( ! Paths::pretty() ) {
 			return $job;
 		}
 
@@ -1038,14 +1038,5 @@ final class Operations {
 			return current_user_can( $capability, $post_id );
 		}
 		return user_can( $user_id, $capability, $post_id );
-	}
-
-	/**
-	 * Whether URL changes are worth recording (pretty permalinks are on).
-	 *
-	 * @return bool
-	 */
-	private function recording(): bool {
-		return Paths::pretty();
 	}
 }
