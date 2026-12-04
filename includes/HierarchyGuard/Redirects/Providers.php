@@ -167,7 +167,7 @@ final class Providers {
 			$value = $provider[ $field ] ?? $default;
 			if ( ! is_string( $value ) || ( 'csv' === $field && ! isset( Csv::LAYOUTS[ $value ] ) ) ) {
 				/* translators: 1: the redirect plugin's key in the filter, such as redirection; 2: the field, such as csv. */
-				_doing_it_wrong( self::class . '::detect', esc_html( sprintf( __( 'The hierarchy_guard_redirect_providers filter gives the redirect plugin %1$s a %2$s value Hierarchy Guard can’t use.', 'hierarchy-guard' ), $slug, $field ) ), '1.0.0' );
+				_doing_it_wrong( self::class . '::detect', esc_html( sprintf( __( 'The hierarchy_guard_redirect_providers filter gives the redirect plugin “%1$s” a “%2$s” value Hierarchy Guard can’t use.', 'hierarchy-guard' ), $slug, $field ) ), '1.0.0' );
 				$value = $default;
 			}
 			$clean[ $field ] = $value;
