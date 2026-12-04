@@ -196,7 +196,7 @@ final class Settings {
 		if ( ! is_array( $input ) ) {
 			return $stored;
 		}
-		$types  = array_key_exists( self::KEY_POST_TYPES, $input ) ? self::read_post_types( $input[ self::KEY_POST_TYPES ] ) : false;
+		$types  = array_key_exists( self::KEY_POST_TYPES, $input ) ? self::read_post_types( $input[ self::KEY_POST_TYPES ], $stored[ self::KEY_POST_TYPES ] ) : false;
 		$policy = self::read_policy( $input[ self::KEY_TRASH_POLICY ] ?? null );
 		$serve  = $input[ self::KEY_SERVE_REDIRECTS ] ?? false;
 
@@ -209,23 +209,43 @@ final class Settings {
 
 	/**
 	 * Post types as sent: null for every type, or a list of names, of which
-	 * those not on offer are dropped. Every type on offer ticked is null too,
-	 * so types registered later are included. The form always sends the key
-	 * through a hidden input, so "none ticked" arrives as [ '' ].
+	 * those not on offer are dropped. The form always sends the key through
+	 * a hidden input, so "none ticked" arrives as [ '' ].
 	 *
-	 * @param mixed $types What arrives.
+	 * @param mixed         $types  What arrives.
+	 * @param string[]|null $stored The choice stored now.
 	 * @return string[]|null|false False when it isn't null or a list of names.
 	 */
-	private static function read_post_types( $types ) {
+	private static function read_post_types( $types, ?array $stored ) {
 		if ( null === $types ) {
 			return null;
 		}
 		if ( ! is_array( $types ) || [] !== array_filter( $types, static fn( $type ): bool => ! is_string( $type ) ) ) {
 			return false;
 		}
+		return self::chosen_types( array_unique( array_map( 'sanitize_key', $types ) ), $stored );
+	}
+
+	/**
+	 * The choice a save stores: the types ticked among those on offer, plus
+	 * the stored ones not on offer now, as while their plugin is inactive,
+	 * which the form can't show and so can't untick. Every type on offer
+	 * ticked is null, so types registered later are included, but only while
+	 * no stored type is missing: otherwise a type left out would come in
+	 * once its plugin is back.
+	 *
+	 * @param string[]      $ticked Names sent.
+	 * @param string[]|null $stored The choice stored now.
+	 * @return string[]|null
+	 */
+	private static function chosen_types( array $ticked, ?array $stored ): ?array {
 		$candidates = Post_Types::candidates();
-		$types      = array_values( array_intersect( array_unique( array_map( 'sanitize_key', $types ) ), $candidates ) );
-		return [] !== $candidates && [] === array_diff( $candidates, $types ) ? null : $types;
+		$ticked     = array_values( array_intersect( $ticked, $candidates ) );
+		$missing    = array_values( array_diff( $stored ?? [], $candidates ) );
+		if ( [] === $missing && [] !== $candidates && [] === array_diff( $candidates, $ticked ) ) {
+			return null;
+		}
+		return array_merge( $ticked, $missing );
 	}
 
 	/**
