@@ -5,7 +5,7 @@
 	"scripts": {
 		"build": "wp-scripts build",
 		"start": "wp-scripts start",
-		"lint:js": "wp-scripts lint-js src",
+		"lint:js": "wp-scripts lint-js src --rule '{\"complexity\":[\"error\",9]}'",
 		"lint:style": "wp-scripts lint-style \"src/**/*.scss\" --allow-empty-input",
 		"test:js": "wp-scripts test-unit-js",
 		"wp-env": "wp-env",
