@@ -119,6 +119,13 @@ final class SubtreeTest extends WP_UnitTestCase {
 		$live = [ $this->ids['team'], $draft ];
 
 		$this->assertSame( $live, Subtree::live_children( $about, 'page', 10 ) );
+		$this->assertSame(
+			[
+				'live'   => $live,
+				'marked' => [],
+			],
+			Subtree::children_to_trash( $about, 'page', 10, 0, 'no_post_has_this_key' )
+		);
 		$this->assertSame( 2, Subtree::count_live_children( $about, 'page', 10 ) );
 		$this->assertSame( 3, Subtree::count_live_descendants( $about, 'page', 10 ), 'Team, its leadership page and the draft.' );
 		$this->assertSame( [ $about ], Subtree::with_live_children( [ $about, $this->ids['history'] ], 'page' ) );
