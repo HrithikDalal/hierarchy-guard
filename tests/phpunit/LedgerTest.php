@@ -95,9 +95,26 @@ final class LedgerTest extends WP_UnitTestCase {
 	 * @param string ...$urls The URLs the method purges, in order.
 	 */
 	public function test_each_change_to_an_old_url_s_record_purges_it_from_a_vip_edge_cache( string ...$urls ): void {
-		global $wpdb;
 		require_once __DIR__ . '/stubs/vip.php';
-		$site = $this->dataName();
+		$site = (string) $this->dataName();
+		$spot = $this->arrange_purge_site( $site );
+		$this->forget_purges();
+
+		$this->purge_site( $site, $spot );
+
+		$this->assertSame( array_map( 'home_url', $urls ), $GLOBALS['hierarchy_guard_purged'], 'VIP\'s current function, for each URL this method changed.' );
+		$this->assertSame( [], $GLOBALS['hierarchy_guard_purged_deprecated'] );
+	}
+
+	/**
+	 * What the site's method needs in place before it runs: the record it
+	 * changes, or the page that takes or is back at a recorded path.
+	 *
+	 * @param string $site The method, as the data set names it.
+	 * @return int The page claim() takes the path for; 0 for the others.
+	 */
+	private function arrange_purge_site( string $site ): int {
+		global $wpdb;
 		switch ( $site ) {
 			case 'set_target':
 			case 'forget':
@@ -117,7 +134,7 @@ final class LedgerTest extends WP_UnitTestCase {
 				// Takes the path without a save, so only claim() acts on it.
 				$wpdb->update( $wpdb->posts, [ 'post_name' => 'spot' ], [ 'ID' => $spot ] );
 				clean_post_cache( $spot );
-				break;
+				return $spot;
 			case 'record_root past the cap':
 				update_option( Root_List::OPTION, [ 'page' => array_map( static fn( int $i ): string => "root-{$i}", range( 1, Root_List::CAP ) ) ], false );
 				break;
@@ -128,8 +145,16 @@ final class LedgerTest extends WP_UnitTestCase {
 				clean_post_cache( $this->about );
 				break;
 		}
-		$this->forget_purges();
+		return 0;
+	}
 
+	/**
+	 * Runs the site's method.
+	 *
+	 * @param string $site The method, as the data set names it.
+	 * @param int    $spot The page claim() takes the path for.
+	 */
+	private function purge_site( string $site, int $spot ): void {
 		switch ( $site ) {
 			case 'record':
 				$this->ledger->record( $this->about, 'old-about' );
@@ -156,9 +181,6 @@ final class LedgerTest extends WP_UnitTestCase {
 				$this->ledger->record_root( 'page', 'newest' );
 				break;
 		}
-
-		$this->assertSame( array_map( 'home_url', $urls ), $GLOBALS['hierarchy_guard_purged'], 'VIP\'s current function, for each URL this method changed.' );
-		$this->assertSame( [], $GLOBALS['hierarchy_guard_purged_deprecated'] );
 	}
 
 	/**

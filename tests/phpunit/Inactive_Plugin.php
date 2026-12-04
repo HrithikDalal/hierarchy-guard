@@ -29,10 +29,9 @@ trait Inactive_Plugin {
 		foreach ( $wp_filter as $name => $hook ) {
 			foreach ( $hook->callbacks as $priority => $callbacks ) {
 				foreach ( $callbacks as $callback ) {
-					$function = $callback['function'];
-					$owner    = is_array( $function ) ? ( is_object( $function[0] ) ? get_class( $function[0] ) : (string) $function[0] ) : ( is_string( $function ) ? $function : '' );
+					$owner = self::callback_class( $callback['function'] );
 					if ( str_starts_with( $owner, 'HierarchyGuard\\' ) && ! str_starts_with( $owner, 'HierarchyGuard\\Tests\\' ) ) {
-						remove_filter( $name, $function, $priority );
+						remove_filter( $name, $callback['function'], $priority );
 					}
 				}
 			}
@@ -44,5 +43,18 @@ trait Inactive_Plugin {
 				$wp_filter[ $name ] = $hook; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Puts back the hooks taken off above.
 			}
 		}
+	}
+
+	/**
+	 * The class a hooked callback belongs to, or the function's name; '' for
+	 * a closure.
+	 *
+	 * @param mixed $callback A hooked callback.
+	 */
+	private static function callback_class( $callback ): string {
+		if ( is_array( $callback ) ) {
+			return is_object( $callback[0] ) ? get_class( $callback[0] ) : (string) $callback[0];
+		}
+		return is_string( $callback ) ? $callback : '';
 	}
 }

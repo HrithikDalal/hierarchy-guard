@@ -461,8 +461,7 @@ final class PluginTest extends WP_UnitTestCase {
 				if ( ! is_array( $token ) || ! in_array( $token[0], [ T_CONSTANT_ENCAPSED_STRING, T_ENCAPSED_AND_WHITESPACE ], true ) ) {
 					return;
 				}
-				$text = static fn( int $at ): string => isset( $tokens[ $at ] ) ? ( is_array( $tokens[ $at ] ) ? $tokens[ $at ][1] : $tokens[ $at ] ) : '';
-				if ( '=' === $text( $i - 1 ) && 'const' === strtolower( $text( $i - 3 ) ) && isset( $owners[ $method ] ) ) {
+				if ( '=' === self::text_at( $tokens, $i - 1 ) && 'const' === strtolower( self::text_at( $tokens, $i - 3 ) ) && isset( $owners[ $method ] ) ) {
 					return;
 				}
 				foreach ( $names as $name ) {
@@ -508,9 +507,8 @@ final class PluginTest extends WP_UnitTestCase {
 				if ( 'Contract' !== $owner || ! is_array( $tokens[ $i ] ) || T_CONST !== $tokens[ $i ][0] ) {
 					return;
 				}
-				$text  = static fn( int $at ): string => isset( $tokens[ $at ] ) ? ( is_array( $tokens[ $at ] ) ? $tokens[ $at ][1] : $tokens[ $at ] ) : '';
-				$taken = '::' === $text( $i + 4 );
-				$owners[ $taken ? $text( $i + 3 ) . '::' . $text( $i + 5 ) : 'Contract::' . $text( $i + 1 ) ] = true;
+				$taken = '::' === self::text_at( $tokens, $i + 4 );
+				$owners[ $taken ? self::text_at( $tokens, $i + 3 ) . '::' . self::text_at( $tokens, $i + 5 ) : 'Contract::' . self::text_at( $tokens, $i + 1 ) ] = true;
 			}
 		);
 		return $owners;
@@ -554,6 +552,27 @@ final class PluginTest extends WP_UnitTestCase {
 	 * @return array<string,int> "Class::method 'value'" => uses.
 	 */
 	private static function set_literals_outside_their_owners(): array {
+		[ $values, $declared ] = self::closed_set_values();
+		$found                 = [];
+		self::each_token(
+			static function ( array $tokens, int $i, string $owner, string $method ) use ( $values, $declared, &$found ): void {
+				if ( self::spells_set_value( $tokens, $i, $owner, $values, $declared ) ) {
+					$at           = $method . ' ' . $tokens[ $i ][1];
+					$found[ $at ] = ( $found[ $at ] ?? 0 ) + 1;
+				}
+			}
+		);
+		ksort( $found );
+		return $found;
+	}
+
+	/**
+	 * The closed sets' values, each with whether it is some set's key, and
+	 * the constants that declare them, as "Class::CONSTANT".
+	 *
+	 * @return array{0:array<string,bool>,1:array<string,true>}
+	 */
+	private static function closed_set_values(): array {
 		$values   = [];
 		$declared = [];
 		foreach ( self::closed_sets() as [ $class, $prefix, $keys ] ) {
@@ -565,40 +584,51 @@ final class PluginTest extends WP_UnitTestCase {
 				}
 			}
 		}
+		return [ $values, $declared ];
+	}
 
-		$found = [];
-		self::each_token(
-			static function ( array $tokens, int $i, string $owner, string $method ) use ( $values, $declared, &$found ): void {
-				$token = $tokens[ $i ];
-				if ( ! is_array( $token ) || T_CONSTANT_ENCAPSED_STRING !== $token[0] ) {
-					return;
-				}
-				$value = substr( $token[1], 1, -1 );
-				foreach ( array_keys( array_filter( $values ) ) as $name ) {
-					// A form field's name spells a key inside a longer string: option[key].
-					if ( str_contains( $value, '[' . $name . ']' ) ) {
-						$value = (string) $name;
-					}
-				}
-				if ( ! isset( $values[ $value ] ) ) {
-					return;
-				}
-				$text = static fn( int $at ): string => isset( $tokens[ $at ] ) ? ( is_array( $tokens[ $at ] ) ? $tokens[ $at ][1] : $tokens[ $at ] ) : '';
-				if ( '=' === $text( $i - 1 ) && 'const' === strtolower( $text( $i - 3 ) ) && isset( $declared[ $owner . '::' . $text( $i - 2 ) ] ) ) {
-					return;
-				}
-				// An index into an array that is read or written, such as $counts['moved'], is another set's key.
-				$into  = $tokens[ $i - 2 ] ?? '';
-				$index = '[' === $text( $i - 1 ) && ']' === $text( $i + 1 ) && ( in_array( $into, [ ']', ')' ], true ) || ( is_array( $into ) && in_array( $into[0], [ T_VARIABLE, T_STRING ], true ) ) );
-				if ( $index && ! $values[ $value ] ) {
-					return;
-				}
-				$at           = $method . ' ' . $token[1];
-				$found[ $at ] = ( $found[ $at ] ?? 0 ) + 1;
+	/**
+	 * Whether a token is a string literal that spells a closed set's value
+	 * outside the declaration of its constant, and counts as a use of it.
+	 *
+	 * @param array<int,mixed>   $tokens   The file's code tokens.
+	 * @param int                $i        Index.
+	 * @param string             $owner    The class it sits in.
+	 * @param array<string,bool> $values   The values, each with whether it is some set's key.
+	 * @param array<string,true> $declared The constants that declare them.
+	 */
+	private static function spells_set_value( array $tokens, int $i, string $owner, array $values, array $declared ): bool {
+		$token = $tokens[ $i ];
+		if ( ! is_array( $token ) || T_CONSTANT_ENCAPSED_STRING !== $token[0] ) {
+			return false;
+		}
+		$value = self::key_in_field_name( substr( $token[1], 1, -1 ), $values );
+		if ( ! isset( $values[ $value ] ) ) {
+			return false;
+		}
+		if ( '=' === self::text_at( $tokens, $i - 1 ) && 'const' === strtolower( self::text_at( $tokens, $i - 3 ) ) && isset( $declared[ $owner . '::' . self::text_at( $tokens, $i - 2 ) ] ) ) {
+			return false;
+		}
+		// An index into an array that is read or written, such as $counts['moved'], is another set's key.
+		$into  = $tokens[ $i - 2 ] ?? '';
+		$index = '[' === self::text_at( $tokens, $i - 1 ) && ']' === self::text_at( $tokens, $i + 1 ) && ( in_array( $into, [ ']', ')' ], true ) || ( is_array( $into ) && in_array( $into[0], [ T_VARIABLE, T_STRING ], true ) ) );
+		return ! $index || $values[ $value ];
+	}
+
+	/**
+	 * The key a form field's name spells inside a longer string, option[key],
+	 * or the string as it is.
+	 *
+	 * @param string             $value  The string.
+	 * @param array<string,bool> $values The values, each with whether it is some set's key.
+	 */
+	private static function key_in_field_name( string $value, array $values ): string {
+		foreach ( array_keys( array_filter( $values ) ) as $name ) {
+			if ( str_contains( $value, '[' . $name . ']' ) ) {
+				$value = (string) $name;
 			}
-		);
-		ksort( $found );
-		return $found;
+		}
+		return $value;
 	}
 
 	/**
@@ -617,9 +647,8 @@ final class PluginTest extends WP_UnitTestCase {
 				if ( ! is_array( $token ) || ! in_array( $token[0], [ T_STRING, T_NAME_FULLY_QUALIFIED ], true ) || '(' !== $tokens[ $i + 1 ] ) {
 					return;
 				}
-				$before   = is_array( $tokens[ $i - 1 ] ) ? $tokens[ $i - 1 ][1] : $tokens[ $i - 1 ];
 				$function = strtolower( ltrim( $token[1], '\\' ) );
-				if ( in_array( $function, $functions, true ) && 'function' !== $before ) {
+				if ( in_array( $function, $functions, true ) && 'function' !== self::text_at( $tokens, $i - 1 ) ) {
 					$at           = $method . ' calls ' . $function;
 					$calls[ $at ] = ( $calls[ $at ] ?? 0 ) + 1;
 				}
@@ -641,36 +670,85 @@ final class PluginTest extends WP_UnitTestCase {
 		foreach ( self::source_files() as $path ) {
 			$tokens = self::code_tokens( $path );
 			$class  = basename( $path, '.php' );
-			$method = $class;
-			$depth  = 0;
-			$body   = null;
-			$opens  = false;
+			$scope  = [
+				'class'  => $class,
+				'method' => $class,
+				'depth'  => 0,
+				'body'   => null,
+				'opens'  => false,
+			];
 			foreach ( $tokens as $i => $token ) {
-				$kind = is_array( $token ) ? $token[0] : $token;
-				$at   = $tokens[ $i - 1 ] ?? '';
-				if ( in_array( $kind, [ T_CLASS, T_INTERFACE, T_TRAIT ], true ) && ! ( is_array( $at ) && in_array( $at[0], [ T_DOUBLE_COLON, T_NEW ], true ) ) ) {
-					$opens = true;
-				} elseif ( in_array( $kind, [ '{', T_CURLY_OPEN, T_DOLLAR_OPEN_CURLY_BRACES ], true ) ) {
-					++$depth;
-					$body  = $opens ? $depth : $body;
-					$opens = false;
-				} elseif ( '}' === $kind ) {
-					--$depth;
-					// A method's closing brace, or the class's: what follows belongs to the class.
-					$method = null !== $body && $depth <= $body ? $class : $method;
-					$body   = null !== $body && $depth < $body ? null : $body;
-				} elseif ( T_STRING === $kind && is_array( $at ) && T_FUNCTION === $at[0] ) {
-					$method = $class . '::' . $token[1];
-				} elseif ( T_CONST === $kind && $depth === $body ) {
-					$method = $class . '::' . ( is_array( $tokens[ $i + 1 ] ) ? $tokens[ $i + 1 ][1] : '' );
-				}
-				$visit( $tokens, $i, $class, $method );
-				if ( ';' === $kind && $depth === $body ) {
+				$scope = self::scope_at( $tokens, $i, $scope );
+				$visit( $tokens, $i, $class, $scope['method'] );
+				if ( ';' === $token && $scope['depth'] === $scope['body'] ) {
 					// The end of a constant or a property: what follows belongs to the class.
-					$method = $class;
+					$scope['method'] = $class;
 				}
 			}
 		}
+	}
+
+	/**
+	 * Where a token sits: the member it opens or belongs to, and how deep
+	 * in braces it is, from where the token before it sat.
+	 *
+	 * @param array<int,mixed>                                                       $tokens The file's code tokens.
+	 * @param int                                                                    $i      Index.
+	 * @param array{class:string,method:string,depth:int,body:int|null,opens:bool} $scope  Where the token before sat; body is the depth of the class's body.
+	 * @return array{class:string,method:string,depth:int,body:int|null,opens:bool}
+	 */
+	private static function scope_at( array $tokens, int $i, array $scope ): array {
+		$kind = is_array( $tokens[ $i ] ) ? $tokens[ $i ][0] : $tokens[ $i ];
+		$at   = $tokens[ $i - 1 ] ?? '';
+		if ( in_array( $kind, [ '{', '}', T_CURLY_OPEN, T_DOLLAR_OPEN_CURLY_BRACES ], true ) ) {
+			return self::brace( $kind, $scope );
+		}
+		if ( in_array( $kind, [ T_CLASS, T_INTERFACE, T_TRAIT ], true ) && ! ( is_array( $at ) && in_array( $at[0], [ T_DOUBLE_COLON, T_NEW ], true ) ) ) {
+			$scope['opens'] = true;
+		} elseif ( T_STRING === $kind && is_array( $at ) && T_FUNCTION === $at[0] ) {
+			$scope['method'] = $scope['class'] . '::' . $tokens[ $i ][1];
+		} elseif ( T_CONST === $kind && $scope['depth'] === $scope['body'] ) {
+			$scope['method'] = $scope['class'] . '::' . self::text_at( $tokens, $i + 1 );
+		}
+		return $scope;
+	}
+
+	/**
+	 * Where a brace leaves the scope: an opening one goes a level deeper,
+	 * into the class's body if it opens one; a closing one comes back out,
+	 * and past a method's closing brace or the class's, what follows
+	 * belongs to the class.
+	 *
+	 * @param int|string                                                             $kind  The brace's token.
+	 * @param array{class:string,method:string,depth:int,body:int|null,opens:bool} $scope Where the token before sat.
+	 * @return array{class:string,method:string,depth:int,body:int|null,opens:bool}
+	 */
+	private static function brace( $kind, array $scope ): array {
+		if ( '}' !== $kind ) {
+			++$scope['depth'];
+			$scope['body']  = $scope['opens'] ? $scope['depth'] : $scope['body'];
+			$scope['opens'] = false;
+			return $scope;
+		}
+		--$scope['depth'];
+		$inside          = null !== $scope['body'];
+		$scope['method'] = $inside && $scope['depth'] <= $scope['body'] ? $scope['class'] : $scope['method'];
+		$scope['body']   = $inside && $scope['depth'] < $scope['body'] ? null : $scope['body'];
+		return $scope;
+	}
+
+	/**
+	 * A token's text: an array token's, or the character itself; '' past
+	 * either end.
+	 *
+	 * @param array<int,mixed> $tokens Tokens.
+	 * @param int              $at     Index.
+	 */
+	private static function text_at( array $tokens, int $at ): string {
+		if ( ! isset( $tokens[ $at ] ) ) {
+			return '';
+		}
+		return is_array( $tokens[ $at ] ) ? $tokens[ $at ][1] : $tokens[ $at ];
 	}
 
 	/**
@@ -707,43 +785,20 @@ final class PluginTest extends WP_UnitTestCase {
 	}
 
 	public function test_every_post_meta_write_runs_inside_meta_guard_writing_and_every_key_starts_from_its_prefix(): void {
-		$writes    = [ 'add_post_meta', 'update_post_meta', 'delete_post_meta', 'delete_post_meta_by_key', 'add_metadata', 'update_metadata', 'delete_metadata', 'update_metadata_by_mid', 'delete_metadata_by_mid' ];
 		$wrapped   = [];
 		$unwrapped = [];
 		$keys      = [];
 		$literals  = [];
 		foreach ( self::source_files() as $name => $path ) {
-			$tokens = self::code_tokens( $path );
-			$text   = static fn( int $i ): string => isset( $tokens[ $i ] ) ? ( is_array( $tokens[ $i ] ) ? $tokens[ $i ][1] : $tokens[ $i ] ) : '';
-			$parens = [];
-			foreach ( $tokens as $i => $token ) {
-				if ( '(' === $token ) {
-					// Open inside a Meta_Guard::writing( call, or not.
-					$parens[] = 'writing' === $text( $i - 1 ) && '::' === $text( $i - 2 ) && str_ends_with( $text( $i - 3 ), 'Meta_Guard' );
-					continue;
-				}
-				if ( ')' === $token ) {
-					array_pop( $parens );
-					continue;
-				}
-				if ( is_array( $token ) && T_CONSTANT_ENCAPSED_STRING === $token[0] && 1 === preg_match( '/^[\'"]_hierarchy_guard_/', $token[1] ) ) {
-					$literals[] = $name . ':' . $token[1];
-				}
-				if ( is_array( $token ) && T_CONST === $token[0] && str_ends_with( $text( $i + 3 ), 'Meta_Guard' ) && '::' === $text( $i + 4 ) && 'PREFIX' === $text( $i + 5 ) ) {
-					$keys[] = $name . ':' . $text( $i + 1 );
-				}
-				$function = is_array( $token ) ? strtolower( ltrim( $token[1], '\\' ) ) : '';
-				if ( ! in_array( $function, $writes, true ) || '(' !== $text( $i + 1 ) || in_array( $text( $i - 1 ), [ '->', '?->', '::', 'function' ], true ) ) {
-					continue;
-				}
-				if ( in_array( true, $parens, true ) ) {
-					$wrapped[ $name ] = ( $wrapped[ $name ] ?? 0 ) + 1;
-					continue;
-				}
-				// A write outside writing(): named by the key it writes, its second argument.
-				$unwrapped[] = $name . ':' . $function . '(' . $text( $i + 4 ) . ')';
-			}
+			$tokens            = self::code_tokens( $path );
+			[ $inside, $out ]  = self::meta_writes( $name, $tokens );
+			[ $key, $literal ] = self::meta_keys( $name, $tokens );
+			$wrapped[ $name ]  = $inside;
+			$unwrapped         = array_merge( $unwrapped, $out );
+			$keys              = array_merge( $keys, $key );
+			$literals          = array_merge( $literals, $literal );
 		}
+		$wrapped = array_filter( $wrapped );
 		ksort( $wrapped );
 		sort( $keys );
 
@@ -770,6 +825,64 @@ final class PluginTest extends WP_UnitTestCase {
 			$keys,
 			'The plugin\'s six meta keys and key prefixes, each starting from Meta_Guard::PREFIX.'
 		);
+	}
+
+	/**
+	 * A file's meta writes: how many run inside Meta_Guard::writing(), and
+	 * each one outside it, named by the key it writes, its second argument.
+	 *
+	 * @param string           $name   The file's path from includes/.
+	 * @param array<int,mixed> $tokens Its code tokens.
+	 * @return array{0:int,1:string[]}
+	 */
+	private static function meta_writes( string $name, array $tokens ): array {
+		$writes  = [ 'add_post_meta', 'update_post_meta', 'delete_post_meta', 'delete_post_meta_by_key', 'add_metadata', 'update_metadata', 'delete_metadata', 'update_metadata_by_mid', 'delete_metadata_by_mid' ];
+		$inside  = 0;
+		$outside = [];
+		$parens  = [];
+		foreach ( $tokens as $i => $token ) {
+			if ( '(' === $token ) {
+				// Open inside a Meta_Guard::writing( call, or not.
+				$parens[] = 'writing' === self::text_at( $tokens, $i - 1 ) && '::' === self::text_at( $tokens, $i - 2 ) && str_ends_with( self::text_at( $tokens, $i - 3 ), 'Meta_Guard' );
+				continue;
+			}
+			if ( ')' === $token ) {
+				array_pop( $parens );
+				continue;
+			}
+			$function = is_array( $token ) ? strtolower( ltrim( $token[1], '\\' ) ) : '';
+			if ( ! in_array( $function, $writes, true ) || '(' !== self::text_at( $tokens, $i + 1 ) || in_array( self::text_at( $tokens, $i - 1 ), [ '->', '?->', '::', 'function' ], true ) ) {
+				continue;
+			}
+			if ( in_array( true, $parens, true ) ) {
+				++$inside;
+				continue;
+			}
+			$outside[] = $name . ':' . $function . '(' . self::text_at( $tokens, $i + 4 ) . ')';
+		}
+		return [ $inside, $outside ];
+	}
+
+	/**
+	 * A file's meta keys and key prefixes built from Meta_Guard::PREFIX, and
+	 * the literals that spell the prefix.
+	 *
+	 * @param string           $name   The file's path from includes/.
+	 * @param array<int,mixed> $tokens Its code tokens.
+	 * @return array{0:string[],1:string[]}
+	 */
+	private static function meta_keys( string $name, array $tokens ): array {
+		$keys     = [];
+		$literals = [];
+		foreach ( $tokens as $i => $token ) {
+			if ( is_array( $token ) && T_CONSTANT_ENCAPSED_STRING === $token[0] && 1 === preg_match( '/^[\'"]_hierarchy_guard_/', $token[1] ) ) {
+				$literals[] = $name . ':' . $token[1];
+			}
+			if ( is_array( $token ) && T_CONST === $token[0] && str_ends_with( self::text_at( $tokens, $i + 3 ), 'Meta_Guard' ) && '::' === self::text_at( $tokens, $i + 4 ) && 'PREFIX' === self::text_at( $tokens, $i + 5 ) ) {
+				$keys[] = $name . ':' . self::text_at( $tokens, $i + 1 );
+			}
+		}
+		return [ $keys, $literals ];
 	}
 
 	public function test_the_main_file_and_every_file_in_includes_stop_when_requested_directly(): void {
