@@ -489,8 +489,9 @@ final class Trash_Handler {
 
 	/**
 	 * Starts the restore of a page that left the trash, if the trash flow
-	 * changed anything under it; with nothing to bring back, only removes
-	 * what its trash recorded (Operations::forget_aliases()).
+	 * changed anything under it; with nothing to bring back, only forgets
+	 * its trash's aliases and the entries above it for its own old URLs
+	 * (Operations::forget_aliases()).
 	 *
 	 * @param int    $root_id Restored page.
 	 * @param string $type    Its post type.
