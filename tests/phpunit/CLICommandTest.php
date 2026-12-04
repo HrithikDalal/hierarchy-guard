@@ -80,7 +80,7 @@ final class CLICommandTest extends WP_UnitTestCase {
 			)
 		);
 		$this->assertSame(
-			[ 'Moved 4 subpages back under page 12.', 'Left 2 subpages where they are instead of under page 12.' ],
+			[ 'Moved 4 subpages back under page 12.', 'Could not move 2 subpages back under page 12; they are where they were.' ],
 			CLI_Command::describe(
 				$this->job(
 					Operations::TYPE_RESTORE,
@@ -91,6 +91,10 @@ final class CLICommandTest extends WP_UnitTestCase {
 					]
 				)
 			)
+		);
+		$this->assertSame(
+			[ 'Could not move 1 subpage back under page 12; it is where it was.' ],
+			CLI_Command::describe( $this->job( Operations::TYPE_RESTORE, 0, [ 'left' => 1 ] ) )
 		);
 	}
 

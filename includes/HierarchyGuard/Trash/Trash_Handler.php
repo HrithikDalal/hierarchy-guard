@@ -482,7 +482,8 @@ final class Trash_Handler {
 			$lines[] = sprintf( 'Restored %s of page %d from the trash.', CLI_Command::subpages( (int) $counts['restored'] ), $root );
 		}
 		if ( (int) $counts['left'] > 0 ) {
-			$lines[] = sprintf( 'Left %s where %s instead of under page %d.', CLI_Command::subpages( (int) $counts['left'] ), 1 === (int) $counts['left'] ? 'it is' : 'they are', $root );
+			$left    = (int) $counts['left'];
+			$lines[] = sprintf( 'Could not move %s back under page %d; %s where %s.', CLI_Command::subpages( $left ), $root, 1 === $left ? 'it is' : 'they are', 1 === $left ? 'it was' : 'they were' );
 		}
 		return $lines;
 	}
