@@ -1571,6 +1571,25 @@ final class PairsTest extends WP_UnitTestCase {
 		$this->assertTrue( $this->pairs->collect_change( $change )['capped'] );
 	}
 
+	public function test_a_moved_subpage_in_core_s_internal_statuses_since_is_not_listed(): void {
+		global $wpdb;
+		wp_trash_post( $this->ids['about'] );
+		$change = $this->log->latest( $this->admin );
+
+		foreach ( [ 'auto-draft', 'inherit' ] as $status ) {
+			$wpdb->update( $wpdb->posts, [ 'post_status' => $status ], [ 'ID' => $this->ids['team'] ] );
+			clean_post_cache( $this->ids['team'] );
+			// The cached list does not know of the change.
+			wp_cache_flush();
+
+			$this->assertSame(
+				[ '/company/about/history/ -> /company/history/' ],
+				$this->lines( $this->pairs->collect_change( $change ) ),
+				"A subpage in {$status} is not live, so neither it nor the subpages under it are listed."
+			);
+		}
+	}
+
 	public function test_a_trash_whose_moved_subpages_pass_the_count_cap_is_capped_though_one_is_in_the_trash_since(): void {
 		$docs = $this->page( 'docs', $this->ids['company'] );
 		$kids = [];
