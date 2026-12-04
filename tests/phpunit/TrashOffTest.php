@@ -22,6 +22,8 @@ use HierarchyGuard\Redirects\Records;
 use HierarchyGuard\Redirects\Resolver;
 use HierarchyGuard\Settings;
 use HierarchyGuard\Trash\Change_Log;
+use HierarchyGuard\Trash\Mover;
+use HierarchyGuard\Trash\Operations;
 use HierarchyGuard\Trash\Trash_Handler;
 use WP_UnitTestCase;
 
@@ -147,6 +149,55 @@ final class TrashOffTest extends WP_UnitTestCase {
 			$this->assertSame( $pair['id'], (int) ( $resolver->resolve( 'page', $pair['old'] )->ID ?? 0 ), $pair['old'] );
 		}
 		$this->set_permalink_structure( '' );
+	}
+
+	public function test_with_the_trash_turned_off_while_a_move_is_queued_its_trashed_target_is_passed_for_where_the_trash_moves_them(): void {
+		$this->assertSame( 0, EMPTY_TRASH_DAYS, 'Precondition: this process runs with the Trash turned off.' );
+		$ids = $this->make_tree();
+		// Team went to the Trash with the Trash on, and its move to About was queued; About went to the Trash before the job ran.
+		$this->trash_raw( $ids['team'] );
+		$job = Operations::new_job(
+			Operations::TYPE_REPARENT,
+			$ids['team'],
+			'page',
+			0,
+			[
+				'to'    => $ids['about'],
+				'paths' => [ 'company/about/team' ],
+			]
+		);
+		$this->trash_raw( $ids['about'] );
+
+		$job = Harness::run_job( new Operations( new Ledger(), new Mover() ), $job );
+
+		$change = [
+			'id'        => 'team',
+			'updated'   => time(),
+			'action'    => Change_Log::ACTION_TRASH,
+			'post_type' => 'page',
+			'roots'     => [
+				$ids['team'] => [
+					'root'   => $ids['team'],
+					'policy' => 'reparent',
+					'path'   => 'company/about/team',
+					'to'     => $ids['about'],
+					'counts' => [ 'moved' => 1 ],
+				],
+			],
+		];
+		$this->assertSame(
+			[
+				'to'     => $ids['company'],
+				'parent' => $ids['company'],
+				'listed' => [ 'company/about/team' => 'company' ],
+			],
+			[
+				'to'     => $job['to'],
+				'parent' => (int) get_post_field( 'post_parent', $ids['leadership'] ),
+				'listed' => array_column( Pairs_Blocks::change_blocks( $change ), 'base', 'old' ),
+			],
+			'Team was trashed with the Trash on, so Leadership moves under its nearest ancestor not in the Trash, where the list says it went; not under About, in the Trash.'
+		);
 	}
 
 	public function test_with_the_trash_off_the_note_says_what_deleting_the_page_permanently_does(): void {
