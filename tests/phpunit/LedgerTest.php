@@ -448,6 +448,29 @@ final class LedgerTest extends WP_UnitTestCase {
 		$this->assertTrue( Ledger::has_any_record(), 'A post entry alone.' );
 	}
 
+	public function test_a_check_for_any_record_that_fails_is_not_kept_as_none(): void {
+		global $wpdb;
+
+		// Written without the ledger, so no write moves the cache key between the two reads.
+		$wpdb->insert(
+			$wpdb->postmeta,
+			[
+				'post_id'    => $this->about,
+				'meta_key'   => Ledger::key( 'page', 'old-about' ), // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- A test fixture.
+				'meta_value' => 'old-about', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_value -- A test fixture.
+			]
+		);
+		$break  = static fn( string $query ): string => str_starts_with( $query, 'SELECT 1 FROM' ) && str_contains( $query, 'WHERE meta_key LIKE' ) ? 'SELECT nope FROM nowhere' : $query;
+		$errors = $wpdb->suppress_errors( true );
+		add_filter( 'query', $break );
+		$failed = Ledger::has_any_record();
+		remove_filter( 'query', $break );
+		$wpdb->suppress_errors( $errors );
+
+		$this->assertFalse( $failed, 'A check that failed shows nothing for this load.' );
+		$this->assertTrue( Ledger::has_any_record(), 'The next load reads again.' );
+	}
+
 	public function test_a_lookup_reads_the_root_list_once_for_all_the_prefixes_it_reads(): void {
 		$this->ledger->record_root( 'page', 'old' );
 		$this->ledger->record_root( 'page', 'old/a/b' );

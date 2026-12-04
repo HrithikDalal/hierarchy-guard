@@ -659,6 +659,105 @@ final class RecentRecordsTest extends WP_UnitTestCase {
 		$this->assertSame( [ $first ], Recent_Records::newest( [ 'page' ] )['ids'] );
 	}
 
+	/**
+	 * Runs a callback while every query a matcher picks fails, as a lock
+	 * wait timeout or a dropped connection makes it fail.
+	 *
+	 * @param callable(string):bool $fails Whether a query fails.
+	 * @param callable              $run   The callback.
+	 */
+	private static function while_failing( callable $fails, callable $run ): void {
+		global $wpdb;
+
+		$break  = static fn( string $query ): string => $fails( $query ) ? 'SELECT nope FROM nowhere' : $query;
+		$errors = $wpdb->suppress_errors( true );
+		add_filter( 'query', $break );
+		try {
+			$run();
+		} finally {
+			remove_filter( 'query', $break );
+			$wpdb->suppress_errors( $errors );
+		}
+	}
+
+	/**
+	 * Whether a query is the lookup of which entries' rows exist.
+	 *
+	 * @param string $query SQL.
+	 */
+	private static function is_existence_lookup( string $query ): bool {
+		return str_starts_with( $query, 'SELECT meta_id FROM' ) && str_contains( $query, 'WHERE meta_id IN (' );
+	}
+
+	/**
+	 * Whether a query is the check that any post holds an entry.
+	 *
+	 * @param string $query SQL.
+	 */
+	private static function is_any_entry_check( string $query ): bool {
+		return str_starts_with( $query, 'SELECT 1 FROM' ) && str_contains( $query, 'WHERE meta_key LIKE' );
+	}
+
+	public function test_a_first_build_whose_existence_lookup_fails_writes_nothing_and_is_not_done(): void {
+		$first  = $this->old_entry( $this->about, 'first' );
+		$second = $this->old_entry( $this->about, 'second' );
+		Recent_Records::schedule_rebuild();
+
+		self::while_failing( [ self::class, 'is_existence_lookup' ], [ self::class, 'run_rebuild' ] );
+
+		$this->assertTrue( Recent_Records::building(), 'A lookup that failed does not mark the list built.' );
+		$this->assertFalse( get_option( Recent_Records::OPTION ), 'The list is left as it was: no row, not an empty list.' );
+
+		self::run_rebuild();
+		$this->assertSame( [ $second, $first ], Recent_Records::newest( [ 'page' ] )['ids'], 'The next run builds it.' );
+		$this->assertFalse( Recent_Records::building() );
+	}
+
+	public function test_a_rebuild_whose_check_for_any_entry_fails_keeps_the_next_run_scheduled(): void {
+		$this->old_entry( $this->about, 'old' );
+		Recent_Records::schedule_rebuild();
+		$this->assertCount( 1, self::rebuild_events(), 'Precondition: one run is scheduled.' );
+
+		self::while_failing( [ self::class, 'is_any_entry_check' ], [ self::class, 'run_rebuild' ] );
+
+		$this->assertCount( 1, self::rebuild_events(), 'A check that failed is no answer that nothing is left to rebuild.' );
+	}
+
+	public function test_setup_whose_check_for_any_entry_fails_still_starts_the_first_build(): void {
+		$this->old_entry( $this->about, 'old' );
+
+		self::while_failing( [ self::class, 'is_any_entry_check' ], [ Recent_Records::class, 'schedule_rebuild' ] );
+
+		$this->assertTrue( Recent_Records::building(), 'A check that failed is no answer that there is nothing to build.' );
+		$this->assertLessThanOrEqual( time(), wp_next_scheduled( Recent_Records::REBUILD_HOOK ) );
+	}
+
+	public function test_a_broken_off_delete_whose_existence_lookup_fails_keeps_its_entries_on_the_list(): void {
+		[ $broken, $listed ] = $this->holder( 'broken', 'old-broken' );
+		$this->delete_broken_by_another_plugin( $broken );
+
+		self::while_failing( [ self::class, 'is_existence_lookup' ], [ Recent_Records::class, 'close_stale' ] );
+
+		$this->assertFalse( Recent_Records::deleting(), 'The delete is closed.' );
+		$this->assertSame( [ $listed ], Recent_Records::newest( [ 'page' ] )['ids'], 'Its entry, whose row may still exist, stays listed.' );
+	}
+
+	public function test_a_delete_whose_read_of_the_post_s_entries_fails_still_takes_them_off_the_list(): void {
+		[ $kept, $listed ] = $this->holder( 'kept', 'old-kept' );
+		[ $gone ]          = $this->holder( 'gone', 'old-gone' );
+
+		self::while_failing(
+			static fn( string $query ): bool => str_starts_with( $query, 'SELECT meta_id FROM' ) && str_contains( $query, 'AND meta_key LIKE' ),
+			static function () use ( $gone ): void {
+				wp_delete_post( $gone, true );
+			}
+		);
+
+		$this->assertFalse( Recent_Records::deleting() );
+		$this->assertSame( [ $listed ], Recent_Records::newest( [ 'page' ] )['ids'], 'Its entry leaves the list as its row is deleted.' );
+		$this->assertSame( [ 'old-kept' ], $this->ledger->paths_for( $kept ) );
+	}
+
 	public function test_a_type_supported_after_the_first_build_is_built_then(): void {
 		$doc   = self::factory()->post->create(
 			[

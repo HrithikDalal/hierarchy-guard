@@ -103,17 +103,18 @@ final class Recent_Records {
 	 * by the next daily run, with no notice: the run stays scheduled while a
 	 * post of any type holds an entry. Whether it is needed is one question,
 	 * Ledger::has_any_entry(), here and in the rebuild: root-list entries
-	 * never reach the list. It never runs in a web request.
+	 * never reach the list, and a check that failed counts as yes. It never
+	 * runs in a web request.
 	 */
 	public static function schedule_rebuild(): void {
 		$state = (string) get_option( self::STATE );
 		if ( str_starts_with( $state, self::STATE_DONE ) ) {
-			if ( false === wp_next_scheduled( self::REBUILD_HOOK ) && Ledger::has_any_entry() ) {
+			if ( false === wp_next_scheduled( self::REBUILD_HOOK ) && false !== Ledger::has_any_entry() ) {
 				wp_schedule_single_event( time() + DAY_IN_SECONDS, self::REBUILD_HOOK );
 			}
 			return;
 		}
-		if ( ! Ledger::has_any_entry() ) {
+		if ( false === Ledger::has_any_entry() ) {
 			return;
 		}
 		if ( self::STATE_BUILDING !== $state ) {
@@ -194,21 +195,27 @@ final class Recent_Records {
 	 * built, for those types; when a query fails, that type's list is left
 	 * as it was and the list is not marked built. When no post of any type
 	 * holds an entry, nothing is scheduled after it: the next entry recorded
-	 * schedules the run again. Entries of a type not supported now keep it
+	 * schedules the run again; a check that failed keeps it scheduled. Entries of a type not supported now keep it
 	 * scheduled, so they are listed by the next run after the type is
 	 * supported again.
 	 */
 	public static function rebuild(): void {
 		self::schedule_next();
 
-		$cap   = Subtree::count_cap();
-		$types = Post_Types::supported();
-		$found = self::read_newest( $types, $cap );
-		Option_Writer::apply( self::OPTION, static fn( array $now ): array => self::rebuilt( $now, $types, $found, $cap ) );
-		if ( count( $found ) === count( $types ) ) {
+		$cap    = Subtree::count_cap();
+		$types  = Post_Types::supported();
+		$found  = self::read_newest( $types, $cap );
+		$unread = [];
+		Option_Writer::apply(
+			self::OPTION,
+			static function ( array $now ) use ( $types, $found, $cap, &$unread ): array {
+				return self::rebuilt( $now, $types, $found, $cap, $unread );
+			}
+		);
+		if ( [] === $unread ) {
 			update_option( self::STATE, self::done_state( $types ), true );
 		}
-		if ( ! Ledger::has_any_entry() ) {
+		if ( false === Ledger::has_any_entry() ) {
 			wp_clear_scheduled_hook( self::REBUILD_HOOK );
 		}
 	}
@@ -230,55 +237,74 @@ final class Recent_Records {
 			// The meta_key range reads the ledger's rows only, then sorts them; left alone, the planner walks
 			// postmeta's primary key backwards from the newest row, through every newer row of other meta.
 			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- From WP-Cron only: the newest entries of one type, LIMIT the cap plus one.
-			$ids = $wpdb->get_col( $wpdb->prepare( "SELECT pm.meta_id FROM {$wpdb->postmeta} pm FORCE INDEX ( meta_key ) STRAIGHT_JOIN {$wpdb->posts} p ON p.ID = pm.post_id WHERE pm.meta_key LIKE %s AND p.post_type = %s ORDER BY pm.meta_id DESC LIMIT %d", $wpdb->esc_like( Ledger::KEY_PREFIX ) . '%', $type, $cap + 1 ) );
-			if ( '' === (string) $wpdb->last_error ) {
-				$found[ $type ] = array_map( 'intval', (array) $ids );
+			$ids = Ledger::checked( static fn(): array => (array) $wpdb->get_col( $wpdb->prepare( "SELECT pm.meta_id FROM {$wpdb->postmeta} pm FORCE INDEX ( meta_key ) STRAIGHT_JOIN {$wpdb->posts} p ON p.ID = pm.post_id WHERE pm.meta_key LIKE %s AND p.post_type = %s ORDER BY pm.meta_id DESC LIMIT %d", $wpdb->esc_like( Ledger::KEY_PREFIX ) . '%', $type, $cap + 1 ) ) );
+			if ( null !== $ids ) {
+				$found[ $type ] = array_map( 'intval', $ids );
 			}
 		}
 		return $found;
 	}
 
 	/**
-	 * The rebuilt list, from the list as stored now: per supported type, the
-	 * entries the query read that the list holds too; any other entry the
-	 * query read, or the list holds past the newest the query read, kept
-	 * while its row exists, in one primary-key lookup; at most the cap.
-	 * Whether older entries exist is the rebuild's own reading. A type whose
-	 * query failed keeps its list as it is; an unsupported type's goes.
+	 * The rebuilt list, from the list as stored now: each supported type's
+	 * list read again (reread()). A type whose query or lookup failed keeps
+	 * its list as it is, and is named in $unread; an unsupported type's
+	 * list goes.
 	 *
-	 * @param array<string,mixed> $now   The list as stored.
-	 * @param string[]            $types Supported post types.
-	 * @param array<string,int[]> $found What read_newest() read.
-	 * @param int                 $cap   Most entries per type.
-	 * @return array<string,array{ids:int[],more:bool}>
+	 * @param array<string,mixed> $now    The list as stored.
+	 * @param string[]            $types  Supported post types.
+	 * @param array<string,int[]> $found  What read_newest() read.
+	 * @param int                 $cap    Most entries per type.
+	 * @param string[]            $unread Set: the types whose list was not read again.
+	 * @return array<string,mixed>
 	 */
-	private static function rebuilt( array $now, array $types, array $found, int $cap ): array {
-		$kept = [];
+	private static function rebuilt( array $now, array $types, array $found, int $cap, array &$unread ): array {
+		$kept   = [];
+		$unread = [];
 		foreach ( $types as $type ) {
-			$listed = is_array( $now[ $type ] ?? null ) ? array_map( 'intval', (array) ( $now[ $type ]['ids'] ?? [] ) ) : null;
-			if ( ! isset( $found[ $type ] ) ) {
-				if ( null !== $listed ) {
-					$kept[ $type ] = $now[ $type ];
-				}
+			$list = isset( $found[ $type ] ) ? self::reread( $now[ $type ] ?? null, $found[ $type ], $cap ) : null;
+			if ( null !== $list ) {
+				$kept[ $type ] = $list;
 				continue;
 			}
-			$read   = $found[ $type ];
-			$top    = [] !== $read ? max( $read ) : 0;
-			$listed = $listed ?? [];
-			$both   = array_values( array_intersect( $read, $listed ) );
-			$unsure = array_merge( array_diff( $read, $listed ), array_filter( $listed, static fn( int $id ): bool => $id > $top ) );
-
-			$kept[ $type ] = self::merge(
-				[
-					'ids'  => $both,
-					'more' => false,
-				],
-				self::existing( $unsure ),
-				[],
-				$cap
-			);
+			$unread[] = $type;
+			if ( is_array( $now[ $type ] ?? null ) ) {
+				$kept[ $type ] = $now[ $type ];
+			}
 		}
 		return $kept;
+	}
+
+	/**
+	 * One type's list read again: the entries the query read that the list
+	 * holds too; any other entry the query read, or the list holds past the
+	 * newest the query read, kept while its row exists, in one primary-key
+	 * lookup; at most the cap. Whether older entries exist is the rebuild's
+	 * own reading.
+	 *
+	 * @param mixed $stored The type's list as stored, if any.
+	 * @param int[] $read   The type's newest entries, as read_newest() read them.
+	 * @param int   $cap    Most entries per type.
+	 * @return array{ids:int[],more:bool}|null Null when the lookup failed.
+	 */
+	private static function reread( $stored, array $read, int $cap ): ?array {
+		$listed = is_array( $stored ) ? array_map( 'intval', (array) ( $stored['ids'] ?? [] ) ) : [];
+		$top    = [] !== $read ? max( $read ) : 0;
+		$both   = array_values( array_intersect( $read, $listed ) );
+		$unsure = array_merge( array_diff( $read, $listed ), array_filter( $listed, static fn( int $id ): bool => $id > $top ) );
+		$exists = self::existing( $unsure );
+		if ( null === $exists ) {
+			return null;
+		}
+		return self::merge(
+			[
+				'ids'  => $both,
+				'more' => false,
+			],
+			$exists,
+			[],
+			$cap
+		);
 	}
 
 	/**
@@ -287,9 +313,9 @@ final class Recent_Records {
 	 * broke off is closed.
 	 *
 	 * @param int[] $ids Meta IDs, up to twice Subtree::count_cap().
-	 * @return int[]
+	 * @return int[]|null Null when the lookup failed.
 	 */
-	private static function existing( array $ids ): array {
+	private static function existing( array $ids ): ?array {
 		global $wpdb;
 
 		$ids = array_values( array_unique( array_map( 'intval', $ids ) ) );
@@ -298,7 +324,8 @@ final class Recent_Records {
 		}
 		$in = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- $in holds only %d, one per ID; primary-key lookups, from WP-Cron or a delete broken off.
-		return array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( "SELECT meta_id FROM {$wpdb->postmeta} WHERE meta_id IN ( {$in} )", $ids ) ) );
+		$found = Ledger::checked( static fn(): array => (array) $wpdb->get_col( $wpdb->prepare( "SELECT meta_id FROM {$wpdb->postmeta} WHERE meta_id IN ( {$in} )", $ids ) ) );
+		return null !== $found ? array_map( 'intval', $found ) : null;
 	}
 
 	/**
@@ -347,7 +374,8 @@ final class Recent_Records {
 	 * leaving, reach the list in one write when end_delete() closes it.
 	 * on_deleted_meta() passes over the post's rows until then. A delete
 	 * still open is one another plugin broke off before delete_post: it is
-	 * closed first (close_stale()).
+	 * closed first (close_stale()). When the read fails, no delete is
+	 * opened: each entry leaves the list as its row is deleted.
 	 *
 	 * @param int          $post_id Post ID.
 	 * @param WP_Post|null $post    The post.
@@ -360,7 +388,10 @@ final class Recent_Records {
 		}
 		self::close_stale();
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Range on the post_id index, once per post deleted for good.
-		$ids = (array) $wpdb->get_col( $wpdb->prepare( "SELECT meta_id FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key LIKE %s", (int) $post_id, $wpdb->esc_like( Ledger::KEY_PREFIX ) . '%' ) );
+		$ids = Ledger::checked( static fn(): array => (array) $wpdb->get_col( $wpdb->prepare( "SELECT meta_id FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key LIKE %s", (int) $post_id, $wpdb->esc_like( Ledger::KEY_PREFIX ) . '%' ) ) );
+		if ( null === $ids ) {
+			return;
+		}
 
 		self::$deleting = [
 			'post'    => (int) $post_id,
@@ -385,12 +416,14 @@ final class Recent_Records {
 	 * Closes a delete another plugin broke off between before_delete_post
 	 * and delete_post, at the next delete and at shutdown, so the writes it
 	 * held go out: its entries whose rows are gone leave the list, in one
-	 * primary-key lookup; the others stay.
+	 * primary-key lookup; the others stay, and all of them when the lookup
+	 * fails, until the daily rebuild drops those that are gone.
 	 */
 	public static function close_stale(): void {
 		if ( null !== self::$deleting ) {
 			$entries = self::$deleting['entries'];
-			self::close( array_values( array_diff( $entries, self::existing( $entries ) ) ) );
+			$exists  = self::existing( $entries );
+			self::close( null !== $exists ? array_values( array_diff( $entries, $exists ) ) : [] );
 		}
 	}
 

@@ -663,7 +663,8 @@ final class Ledger {
 
 	/**
 	 * Whether the ledger holds any record, of any post type: a root-list
-	 * entry, else a post's entry. Cached until the ledger changes.
+	 * entry, else a post's entry. Cached until the ledger changes; a read
+	 * that failed answers no, uncached.
 	 *
 	 * @return bool
 	 */
@@ -673,7 +674,11 @@ final class Ledger {
 		if ( false !== $hit ) {
 			return (bool) $hit;
 		}
-		$found = Root_List::any() || self::has_any_entry();
+		$found = Root_List::any() ? true : self::has_any_entry();
+		if ( null === $found ) {
+			// A read that failed is no answer: nothing is cached, and the next load reads again.
+			return false;
+		}
 		wp_cache_set( $key, $found ? 1 : 0, self::CACHE_GROUP, HOUR_IN_SECONDS );
 		return $found;
 	}
@@ -682,13 +687,29 @@ final class Ledger {
 	 * Whether any post holds an entry: one range read on the meta_key index
 	 * that stops at the first.
 	 *
-	 * @return bool
+	 * @return bool|null Null when the read failed.
 	 */
-	public static function has_any_entry(): bool {
+	public static function has_any_entry(): ?bool {
 		global $wpdb;
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Range on the meta_key index, LIMIT 1; on activation, after an update, uncached once per daily rebuild from WP-Cron, and cached by has_any_record().
-		return null !== $wpdb->get_var( $wpdb->prepare( "SELECT 1 FROM {$wpdb->postmeta} WHERE meta_key LIKE %s LIMIT 1", $wpdb->esc_like( self::KEY_PREFIX ) . '%' ) );
+		return self::checked( static fn(): bool => null !== $wpdb->get_var( $wpdb->prepare( "SELECT 1 FROM {$wpdb->postmeta} WHERE meta_key LIKE %s LIMIT 1", $wpdb->esc_like( self::KEY_PREFIX ) . '%' ) ) );
+	}
+
+	/**
+	 * What a read of the database returned, or null when its query failed:
+	 * the one place that tells a read that failed from one that found
+	 * nothing, so its caller keeps what it holds rather than act on an
+	 * answer it never got.
+	 *
+	 * @param callable $read Runs one query through $wpdb and returns what the caller reads from it, never null.
+	 * @return mixed|null Null when the database reported an error.
+	 */
+	public static function checked( callable $read ) {
+		global $wpdb;
+
+		$result = $read();
+		return '' === (string) $wpdb->last_error ? $result : null;
 	}
 
 	/**
