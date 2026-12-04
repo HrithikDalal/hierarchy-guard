@@ -732,6 +732,19 @@ final class RecentRecordsTest extends WP_UnitTestCase {
 		$this->assertLessThanOrEqual( time(), wp_next_scheduled( Recent_Records::REBUILD_HOOK ) );
 	}
 
+	public function test_once_built_a_check_for_any_entry_that_fails_still_schedules_a_missing_daily_run(): void {
+		$this->old_entry( $this->about, 'old' );
+		Recent_Records::schedule_rebuild();
+		self::run_rebuild();
+		$this->assertFalse( Recent_Records::building(), 'Precondition: built.' );
+		wp_clear_scheduled_hook( Recent_Records::REBUILD_HOOK );
+
+		self::while_failing( [ self::class, 'is_any_entry_check' ], [ Recent_Records::class, 'schedule_rebuild' ] );
+
+		$this->assertCount( 1, self::rebuild_events(), 'A check that failed is no answer that nothing is left to rebuild.' );
+		$this->assertGreaterThan( time() + HOUR_IN_SECONDS, wp_next_scheduled( Recent_Records::REBUILD_HOOK ), 'A day ahead: the list is built.' );
+	}
+
 	public function test_a_broken_off_delete_whose_existence_lookup_fails_keeps_its_entries_on_the_list(): void {
 		[ $broken, $listed ] = $this->holder( 'broken', 'old-broken' );
 		$this->delete_broken_by_another_plugin( $broken );
