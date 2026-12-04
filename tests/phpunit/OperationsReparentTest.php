@@ -104,6 +104,28 @@ final class OperationsReparentTest extends WP_UnitTestCase {
 		);
 	}
 
+	public function test_under_plain_permalinks_a_move_records_no_alias(): void {
+		$this->set_permalink_structure( '' );
+
+		$job = Harness::run_job( $this->operations, $this->job() );
+
+		$this->assertSame(
+			[
+				'moved'   => 2,
+				'company' => [],
+				'about'   => [],
+				'aliases' => '',
+			],
+			[
+				'moved'   => $job['counts']['moved'],
+				'company' => $this->ledger->paths_for( $this->ids['company'] ),
+				'about'   => $this->ledger->paths_for( $this->ids['about'] ),
+				'aliases' => get_post_meta( $this->ids['about'], Markers::ALIASES, true ),
+			],
+			'The subpages move, but no URL changes are recorded without pretty permalinks.'
+		);
+	}
+
 	public function test_no_alias_is_recorded_when_nothing_moved(): void {
 		add_filter( 'map_meta_cap', static fn(): array => [ 'do_not_allow' ] );
 
