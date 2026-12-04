@@ -678,7 +678,7 @@ final class Tree_View {
 		$shown = 0;
 		foreach ( $ids as $index => $id ) {
 			$child = get_post( $id );
-			if ( ! $child instanceof WP_Post || ! current_user_can( 'read_post', $id ) ) {
+			if ( ! $child instanceof WP_Post || ! Overview::readable( (int) $id ) ) {
 				continue;
 			}
 			$position          = ( $page - 1 ) * self::PER_PAGE + $index + 1;

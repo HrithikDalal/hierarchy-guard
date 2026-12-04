@@ -458,6 +458,20 @@ final class NoticesTest extends WP_UnitTestCase {
 		}
 	}
 
+	public function test_subpages_moved_under_a_page_the_user_may_not_read_are_told_without_its_title(): void {
+		$company = $this->ids['company'];
+		add_filter(
+			'map_meta_cap',
+			static function ( array $caps, string $cap, int $user_id, array $args ) use ( $company ): array {
+				return 'read_post' === $cap && isset( $args[0] ) && $company === (int) $args[0] ? [ 'do_not_allow' ] : $caps;
+			},
+			10,
+			4
+		);
+
+		$this->assertSame( [ '2 subpages moved up one level.' ], Notices::sentences( $this->change( 'trash', [ $this->about( [ 'counts' => [ 'moved' => 2 ] ] ) ] ) ) );
+	}
+
 	public function test_trash_sentences_for_one_page(): void {
 		$this->assertSame( [ '1 subpage moved up under “Company”.' ], Notices::sentences( $this->change( 'trash', [ $this->about( [ 'counts' => [ 'moved' => 1 ] ] ) ] ) ) );
 		Harness::new_request();

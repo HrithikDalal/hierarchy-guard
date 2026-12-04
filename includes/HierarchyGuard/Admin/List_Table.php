@@ -9,6 +9,7 @@ declare( strict_types=1 );
 
 namespace HierarchyGuard\Admin;
 
+use HierarchyGuard\Overview;
 use HierarchyGuard\Paths;
 use HierarchyGuard\Post_Types;
 use HierarchyGuard\Subtree;
@@ -298,6 +299,21 @@ final class List_Table {
 	 * @return string HTML.
 	 */
 	private static function parent_cell( string $type, WP_Post $above ): string {
+		return '<span class="screen-reader-text">' . esc_html( Post_Types::label( $type, 'parent_item_colon', __( 'Parent page:', 'hierarchy-guard' ) ) ) . ' </span>' . self::parent_name( $above );
+	}
+
+	/**
+	 * A parent's name in a row's cell: its title linked to its edit screen,
+	 * marked when it is in the Trash, or private_label() when the user may
+	 * not read it, in every view and sort.
+	 *
+	 * @param WP_Post $above The parent.
+	 * @return string HTML.
+	 */
+	private static function parent_name( WP_Post $above ): string {
+		if ( ! Overview::readable( (int) $above->ID ) ) {
+			return esc_html( Overview::private_label() );
+		}
 		$title = _draft_or_post_title( $above->ID );
 		// Core refuses to edit a page in the Trash.
 		$link = 'trash' !== $above->post_status ? get_edit_post_link( $above->ID ) : null;
@@ -306,7 +322,7 @@ final class List_Table {
 			/* translators: %s: title of a parent page that is in the trash. */
 			$name = sprintf( esc_html__( '%s (in the Trash)', 'hierarchy-guard' ), $name );
 		}
-		return '<span class="screen-reader-text">' . esc_html( Post_Types::label( $type, 'parent_item_colon', __( 'Parent page:', 'hierarchy-guard' ) ) ) . ' </span>' . $name;
+		return $name;
 	}
 
 	/**
@@ -449,8 +465,8 @@ final class List_Table {
 		$crumbs = [];
 		foreach ( array_reverse( $ancestors ) as $ancestor_id ) {
 			$ancestor_id = (int) $ancestor_id;
-			if ( ! current_user_can( 'read_post', $ancestor_id ) ) {
-				$crumbs[] = esc_html_x( '(private)', 'title of a page the user can’t read', 'hierarchy-guard' );
+			if ( ! Overview::readable( $ancestor_id ) ) {
+				$crumbs[] = esc_html( Overview::private_label() );
 				continue;
 			}
 			$title = _draft_or_post_title( $ancestor_id );
@@ -538,9 +554,9 @@ final class List_Table {
 
 		$crumbs = [];
 		foreach ( array_reverse( get_post_ancestors( $root ) ) as $ancestor_id ) {
-			$crumbs[] = current_user_can( 'read_post', (int) $ancestor_id )
+			$crumbs[] = Overview::readable( (int) $ancestor_id )
 				? sprintf( '<a href="%s">%s</a>', esc_url( self::filter_url( $type, (int) $ancestor_id ) ), _draft_or_post_title( (int) $ancestor_id ) )
-				: esc_html_x( '(private)', 'title of a page the user can’t read', 'hierarchy-guard' );
+				: esc_html( Overview::private_label() );
 		}
 		$crumbs[] = '<strong>' . _draft_or_post_title( $root ) . '</strong>';
 
@@ -773,7 +789,7 @@ final class List_Table {
 	 * @return bool
 	 */
 	private static function is_root( int $root_id, string $post_type ): bool {
-		return $root_id > 0 && Post_Types::is_supported( $post_type ) && get_post_type( $root_id ) === $post_type && current_user_can( 'read_post', $root_id );
+		return $root_id > 0 && Post_Types::is_supported( $post_type ) && get_post_type( $root_id ) === $post_type && Overview::readable( $root_id );
 	}
 
 	/**

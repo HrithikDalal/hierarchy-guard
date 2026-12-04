@@ -285,6 +285,48 @@ final class ListTableTest extends WP_UnitTestCase {
 		$this->assertStringNotContainsString( 'post=' . $this->ids['team'] . '&action=edit', WP_HTML_Decoder::decode_attribute( $cell ), 'However core escapes a link.' );
 	}
 
+	public function test_a_parent_the_user_may_not_read_reads_private_in_a_sorted_list_too(): void {
+		$private = $this->ids['about'];
+		add_filter(
+			'map_meta_cap',
+			static function ( array $caps, string $cap, int $user_id, array $args ) use ( $private ): array {
+				return 'read_post' === $cap && isset( $args[0] ) && $private === (int) $args[0] ? [ 'do_not_allow' ] : $caps;
+			},
+			10,
+			4
+		);
+		// Sorted by date, where core prints no parent of its own.
+		$_GET['orderby'] = 'date';
+		$this->screen_rows( [ $this->ids['team'] ] );
+
+		$cell = $this->cell( $this->ids['team'] );
+		unset( $_GET['orderby'] );
+
+		$this->assertStringContainsString( '<span class="screen-reader-text">Parent Page: </span>(private)<span aria-hidden="true"> · </span>', $cell );
+		$this->assertStringNotContainsString( 'About', $cell, 'Neither its title nor a link to it.' );
+		$this->assertStringNotContainsString( 'post=' . $private . '&action=edit', WP_HTML_Decoder::decode_attribute( $cell ) );
+	}
+
+	public function test_the_filter_s_trail_hides_an_ancestor_the_user_may_not_read(): void {
+		$private = $this->ids['about'];
+		add_filter(
+			'map_meta_cap',
+			static function ( array $caps, string $cap, int $user_id, array $args ) use ( $private ): array {
+				return 'read_post' === $cap && isset( $args[0] ) && $private === (int) $args[0] ? [ 'do_not_allow' ] : $caps;
+			},
+			10,
+			4
+		);
+		$_GET[ List_Table::QUERY_VAR ] = (string) $this->ids['team'];
+
+		ob_start();
+		$this->table->filter_controls( 'page', 'top' );
+		$html = (string) ob_get_clean();
+
+		$this->assertStringContainsString( '>Company</a><span aria-hidden="true"> › </span>(private)<span aria-hidden="true"> › </span><strong>Team</strong>', $html );
+		$this->assertStringNotContainsString( 'About', $html );
+	}
+
 	public function test_counts_above_the_cap_show_a_plus(): void {
 		add_filter( 'hierarchy_guard_count_cap', static fn(): int => 1 );
 

@@ -786,23 +786,25 @@ final class Notices {
 
 	/**
 	 * Where a trash moved the subpages: under the page's parent or to the top
-	 * level for one page, up one level for several.
+	 * level for one page, up one level for several, and for one page whose
+	 * parent the user may not read.
 	 *
 	 * @param int                      $moved  Subpages moved.
 	 * @param array<string,mixed>|null $single The only root, or null for several.
 	 * @return string
 	 */
 	private static function moved_sentence( int $moved, ?array $single ): string {
-		if ( null === $single ) {
+		$to = null !== $single ? (int) $single['to'] : -1;
+		if ( 0 === $to ) {
 			/* translators: %s: number of subpages. */
-			return sprintf( _n( '%s subpage moved up one level.', '%s subpages moved up one level.', $moved, 'hierarchy-guard' ), number_format_i18n( $moved ) );
+			return sprintf( _n( '%s subpage is now a top-level page.', '%s subpages are now top-level pages.', $moved, 'hierarchy-guard' ), number_format_i18n( $moved ) );
 		}
-		if ( (int) $single['to'] > 0 ) {
+		if ( $to > 0 && Overview::readable( $to ) ) {
 			/* translators: 1: number of subpages, 2: title of the page they now sit under. */
-			return sprintf( _n( '%1$s subpage moved up under “%2$s”.', '%1$s subpages moved up under “%2$s”.', $moved, 'hierarchy-guard' ), number_format_i18n( $moved ), Overview::title( (int) $single['to'] ) );
+			return sprintf( _n( '%1$s subpage moved up under “%2$s”.', '%1$s subpages moved up under “%2$s”.', $moved, 'hierarchy-guard' ), number_format_i18n( $moved ), Overview::title( $to ) );
 		}
 		/* translators: %s: number of subpages. */
-		return sprintf( _n( '%s subpage is now a top-level page.', '%s subpages are now top-level pages.', $moved, 'hierarchy-guard' ), number_format_i18n( $moved ) );
+		return sprintf( _n( '%s subpage moved up one level.', '%s subpages moved up one level.', $moved, 'hierarchy-guard' ), number_format_i18n( $moved ) );
 	}
 
 	/**
