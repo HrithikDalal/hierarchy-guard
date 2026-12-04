@@ -91,7 +91,6 @@ final class Contract {
 	 * counts and the page's saved slug and parent, the URLs notice's
 	 * change, and the questions a Delete on the Redirects tab asks.
 	 */
-	public const DATA_ID          = 'data-id';
 	public const DATA_CHILDREN    = 'data-children';
 	public const DATA_URLS_CHANGE = 'data-urls-change';
 	public const DATA_POLICY      = 'data-policy';

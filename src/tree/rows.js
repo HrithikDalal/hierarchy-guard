@@ -329,7 +329,6 @@ function hierarchyContent( doc, child, context, labels ) {
 	const cell = el( doc, 'span', contract.CLASS_CELL );
 	const count = child.children_count;
 	const data = {
-		[ contract.DATA_ID ]: child.id,
 		[ contract.DATA_CHILDREN ]: count,
 		[ contract.DATA_CAPPED ]: child.children_capped ? 1 : 0,
 		[ contract.DATA_URLS_CHANGE ]: child.urls_change ? 1 : 0,

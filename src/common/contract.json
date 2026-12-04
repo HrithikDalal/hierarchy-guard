@@ -35,7 +35,6 @@
 	"CLASS_URLS": "hierarchy-guard-urls",
 	"CLASS_VIEW_REDIRECTS": "hierarchy-guard-view-redirects",
 	"CLASS_NUDGE": "hierarchy-guard-nudge",
-	"DATA_ID": "data-id",
 	"DATA_CHILDREN": "data-children",
 	"DATA_URLS_CHANGE": "data-urls-change",
 	"DATA_POLICY": "data-policy",
