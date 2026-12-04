@@ -27,6 +27,8 @@ function render( {
 	const rows = [
 		{ id: 5, title: 'About', children: 4 },
 		{ id: 6, title: 'Contact', children: 0 },
+		// More than 1,000 subpages: the cell says 1,000 and that more exist, as the list prints a row past the cap.
+		{ id: 7, title: 'Archive', children: 1000, capped: true },
 	];
 	const options = ( value ) =>
 		[ '-1', 'edit', 'trash' ]
@@ -52,7 +54,9 @@ function render( {
 					( row ) =>
 						`<tr id="post-${ row.id }"><th class="check-column"><input type="checkbox" name="post[]" value="${ row.id }"${
 							ticked.includes( row.id ) ? ' checked' : ''
-						}></th><td class="column-title"><strong><a class="row-title" href="#">${ row.title }</a></strong><div class="row-actions"><span class="edit"><a href="post.php?post=${ row.id }&amp;action=edit">Edit</a> | </span><span class="trash"><a href="http://localhost/wp-admin/post.php?post=${ row.id }&amp;action=trash&amp;_wpnonce=abc" class="submitdelete">Trash</a></span></div></td><td><span class="hierarchy-guard-cell" data-children="${ row.children }" data-capped="0" data-policy="keep"></span></td></tr>`
+						}></th><td class="column-title"><strong><a class="row-title" href="#">${ row.title }</a></strong><div class="row-actions"><span class="edit"><a href="post.php?post=${ row.id }&amp;action=edit">Edit</a> | </span><span class="trash"><a href="http://localhost/wp-admin/post.php?post=${ row.id }&amp;action=trash&amp;_wpnonce=abc" class="submitdelete">Trash</a></span></div></td><td><span class="hierarchy-guard-cell" data-children="${ row.children }" data-capped="${
+							row.capped ? 1 : 0
+						}" data-policy="keep"></span></td></tr>`
 				)
 				.join( '' ) }</tbody></table>
 			<div class="tablenav bottom">
@@ -145,6 +149,21 @@ describe( 'the bulk Trash', () => {
 		).not.toBeNull();
 	} );
 
+	it( 'states one selected page past the cap as its row says', () => {
+		render( { ticked: [ 7 ] } );
+		expect(
+			bulkTrash( window.document, form(), byId( 'doaction' ) )
+		).toEqual( {
+			ids: [ 7 ],
+			selected: 1,
+			withChildren: 1,
+			title: 'Archive',
+			children: 1000,
+			capped: true,
+			policy: 'keep',
+		} );
+	} );
+
 	it( 'asks whatever submits the form: Enter in the search box or the page number, or no button', () => {
 		render();
 		expect(
@@ -190,6 +209,20 @@ describe( 'the row’s Trash link', () => {
 			title: 'About',
 			children: 4,
 			capped: false,
+			policy: 'keep',
+		} );
+		expect(
+			rowTrash(
+				window.document,
+				window.document.querySelector( '#post-7 .trash a' )
+			).dialog
+		).toEqual( {
+			ids: [ 7 ],
+			selected: 1,
+			withChildren: 1,
+			title: 'Archive',
+			children: 1000,
+			capped: true,
 			policy: 'keep',
 		} );
 		expect(
