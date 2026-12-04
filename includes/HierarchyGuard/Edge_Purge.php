@@ -38,7 +38,9 @@ final class Edge_Purge {
 	private static array $purged = [];
 
 	/**
-	 * Purges the old URL of a path, once a request, up to LIMIT URLs.
+	 * Purges the old URL of a path, once a request, up to LIMIT URLs: the
+	 * URL core builds for a post of that type at that path (Paths::url()),
+	 * where visitors reach it. A type with no such URL has nothing to purge.
 	 *
 	 * @param string $post_type Post type name.
 	 * @param string $path      Normalized path.
@@ -49,9 +51,8 @@ final class Edge_Purge {
 		if ( '' === $path || ! function_exists( $purge ) || count( self::$purged ) >= self::LIMIT ) {
 			return;
 		}
-		$prefix = Redirects\Server::prefix( $post_type );
-		$url    = home_url( user_trailingslashit( '' !== $prefix ? $prefix . '/' . $path : $path ) );
-		if ( isset( self::$purged[ $url ] ) ) {
+		$url = Paths::url( $post_type, $path );
+		if ( '' === $url || isset( self::$purged[ $url ] ) ) {
 			return;
 		}
 		self::$purged[ $url ] = true;
