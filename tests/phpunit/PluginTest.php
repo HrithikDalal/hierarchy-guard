@@ -638,20 +638,9 @@ final class PluginTest extends WP_UnitTestCase {
 	 * @param callable(array<int,mixed>,int,string,string):void $visit Gets the file's tokens, the index, the class and the method.
 	 */
 	private static function each_token( callable $visit ): void {
-		// Sorted by path, so lists the guards build read the same on every filesystem.
-		$files = iterator_to_array( new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( dirname( __DIR__, 2 ) . '/includes', \FilesystemIterator::SKIP_DOTS ) ), false );
-		usort( $files, static fn( \SplFileInfo $a, \SplFileInfo $b ): int => strcmp( $a->getPathname(), $b->getPathname() ) );
-		foreach ( $files as $file ) {
-			if ( 'php' !== $file->getExtension() ) {
-				continue;
-			}
-			$tokens = array_values(
-				array_filter(
-					token_get_all( (string) file_get_contents( $file->getPathname() ) ), // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- A local source file.
-					static fn( $token ): bool => ! is_array( $token ) || ! in_array( $token[0], [ T_WHITESPACE, T_COMMENT, T_DOC_COMMENT ], true )
-				)
-			);
-			$class  = $file->getBasename( '.php' );
+		foreach ( self::source_files() as $path ) {
+			$tokens = self::code_tokens( $path );
+			$class  = basename( $path, '.php' );
 			$method = $class;
 			$depth  = 0;
 			$body   = null;
@@ -684,24 +673,47 @@ final class PluginTest extends WP_UnitTestCase {
 		}
 	}
 
+	/**
+	 * Every PHP file in includes/, sorted by its path there, so what the
+	 * guards list reads the same on every filesystem.
+	 *
+	 * @return array<string,string> Path from includes/ => full path.
+	 */
+	private static function source_files(): array {
+		$root  = dirname( __DIR__, 2 ) . '/includes/';
+		$files = [];
+		foreach ( new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $root, \FilesystemIterator::SKIP_DOTS ) ) as $file ) {
+			if ( 'php' === $file->getExtension() ) {
+				$files[ substr( $file->getPathname(), strlen( $root ) ) ] = $file->getPathname();
+			}
+		}
+		ksort( $files, SORT_STRING );
+		return $files;
+	}
+
+	/**
+	 * A file's code tokens: comments and whitespace left out.
+	 *
+	 * @param string $path Full path.
+	 * @return array<int,mixed>
+	 */
+	private static function code_tokens( string $path ): array {
+		return array_values(
+			array_filter(
+				token_get_all( (string) file_get_contents( $path ) ), // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- A local source file.
+				static fn( $token ): bool => ! is_array( $token ) || ! in_array( $token[0], [ T_WHITESPACE, T_COMMENT, T_DOC_COMMENT ], true )
+			)
+		);
+	}
+
 	public function test_every_post_meta_write_runs_inside_meta_guard_writing_and_every_key_starts_from_its_prefix(): void {
 		$writes    = [ 'add_post_meta', 'update_post_meta', 'delete_post_meta', 'delete_post_meta_by_key', 'add_metadata', 'update_metadata', 'delete_metadata', 'update_metadata_by_mid', 'delete_metadata_by_mid' ];
-		$root      = dirname( __DIR__, 2 ) . '/includes/HierarchyGuard/';
 		$wrapped   = [];
 		$unwrapped = [];
 		$keys      = [];
 		$literals  = [];
-		foreach ( new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $root, \FilesystemIterator::SKIP_DOTS ) ) as $file ) {
-			if ( 'php' !== $file->getExtension() ) {
-				continue;
-			}
-			$name   = substr( $file->getPathname(), strlen( $root ) );
-			$tokens = array_values(
-				array_filter(
-					token_get_all( (string) file_get_contents( $file->getPathname() ) ), // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- A local source file.
-					static fn( $token ): bool => ! is_array( $token ) || ! in_array( $token[0], [ T_WHITESPACE, T_COMMENT, T_DOC_COMMENT ], true )
-				)
-			);
+		foreach ( self::source_files() as $name => $path ) {
+			$tokens = self::code_tokens( $path );
 			$text   = static fn( int $i ): string => isset( $tokens[ $i ] ) ? ( is_array( $tokens[ $i ] ) ? $tokens[ $i ][1] : $tokens[ $i ] ) : '';
 			$parens = [];
 			foreach ( $tokens as $i => $token ) {
@@ -737,23 +749,23 @@ final class PluginTest extends WP_UnitTestCase {
 
 		$this->assertSame(
 			[
-				'Compat/Yoast.php'     => 2,
-				'Ledger.php'           => 7,
-				'Trash/Operations.php' => 2,
+				'HierarchyGuard/Compat/Yoast.php'     => 2,
+				'HierarchyGuard/Ledger.php'           => 7,
+				'HierarchyGuard/Trash/Operations.php' => 2,
 			],
 			$wrapped,
 			'Each of the plugin\'s meta writes, found inside Meta_Guard::writing().'
 		);
-		$this->assertSame( [ "Trash/Operations.php:update_post_meta('_wp_desired_post_slug')" ], $unwrapped, 'Only core\'s own key is written outside writing(), exactly once.' );
-		$this->assertSame( [ "Meta_Guard.php:'_hierarchy_guard_'" ], $literals, 'The prefix is written out once; every key is built from it.' );
+		$this->assertSame( [ "HierarchyGuard/Trash/Operations.php:update_post_meta('_wp_desired_post_slug')" ], $unwrapped, 'Only core\'s own key is written outside writing(), exactly once.' );
+		$this->assertSame( [ "HierarchyGuard/Meta_Guard.php:'_hierarchy_guard_'" ], $literals, 'The prefix is written out once; every key is built from it.' );
 		$this->assertSame(
 			[
-				'Compat/Yoast.php:PENDING',
-				'Ledger.php:KEY_PREFIX',
-				'Ledger.php:TARGET_PREFIX',
-				'Trash/Markers.php:ALIASES',
-				'Trash/Markers.php:MOVED_PREFIX',
-				'Trash/Markers.php:TRASHED_PREFIX',
+				'HierarchyGuard/Compat/Yoast.php:PENDING',
+				'HierarchyGuard/Ledger.php:KEY_PREFIX',
+				'HierarchyGuard/Ledger.php:TARGET_PREFIX',
+				'HierarchyGuard/Trash/Markers.php:ALIASES',
+				'HierarchyGuard/Trash/Markers.php:MOVED_PREFIX',
+				'HierarchyGuard/Trash/Markers.php:TRASHED_PREFIX',
 			],
 			$keys,
 			'The plugin\'s six meta keys and key prefixes, each starting from Meta_Guard::PREFIX.'
@@ -762,12 +774,7 @@ final class PluginTest extends WP_UnitTestCase {
 
 	public function test_the_main_file_and_every_file_in_includes_stop_when_requested_directly(): void {
 		$root  = dirname( __DIR__, 2 );
-		$files = [ $root . '/hierarchy-guard.php' ];
-		foreach ( new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $root . '/includes', \FilesystemIterator::SKIP_DOTS ) ) as $file ) {
-			if ( 'php' === $file->getExtension() ) {
-				$files[] = $file->getPathname();
-			}
-		}
+		$files = array_merge( [ $root . '/hierarchy-guard.php' ], array_values( self::source_files() ) );
 		$this->assertGreaterThan( 40, count( $files ) );
 
 		foreach ( $files as $file ) {
