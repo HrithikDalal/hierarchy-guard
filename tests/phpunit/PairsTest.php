@@ -1469,9 +1469,33 @@ final class PairsTest extends WP_UnitTestCase {
 		Harness::new_request();
 		$this->bulk_edit( [ $this->ids['about'], $x ], 0 );
 		$change = $this->log->latest( $this->admin );
+		add_filter( 'hierarchy_guard_count_cap', static fn(): int => 2 );
+
+		$collected = $this->pairs->collect_change( $change );
+		$this->assertSame(
+			[
+				'lines'      => [
+					'/company/about/ -> /about/',
+					'/company/about/history/ -> /about/history/',
+				],
+				'unresolved' => [],
+				'count'      => [
+					'count'  => 2,
+					'capped' => true,
+				],
+				'served'     => '/x/',
+			],
+			[
+				'lines'      => $this->lines( $collected ),
+				'unresolved' => $this->pairs->page( $collected, 1, 100 )['unresolved'],
+				'count'      => $this->pairs->count( $collected ),
+				'served'     => $this->served_on_request( 'company/x' ),
+			],
+			'The list stops at the cap, in its order: X\'s own old URL is served but past the cap, so it is not listed.'
+		);
+
 		// Afterwards a new page takes /company/x/.
 		$this->page( 'x', $this->ids['company'] );
-		add_filter( 'hierarchy_guard_count_cap', static fn(): int => 2 );
 
 		$this->assertSame(
 			[

@@ -160,13 +160,14 @@ final class Pairs {
 	 * the block of each pair, and which pairs are a block's own old path.
 	 * Every one of them goes to the served check; a head with no page counts
 	 * against no cap. Past the cap, each later block still adds its head, so
-	 * its own old path is checked too: one pair past the cap per block can
-	 * reach the served check, and be listed.
+	 * its own old path is checked too, and gets a row when nothing is served
+	 * there; it is not listed. Where the cap was reached, `listed` says how
+	 * many pairs, in order, may be listed.
 	 *
 	 * @param array<int,array<string,mixed>> $open Blocks by index.
 	 * @param array<string,mixed>            $tree The walk.
 	 * @param int                            $cap  Most pairs.
-	 * @return array{pairs:array<int,array{old:string,id:int}>,heads:array<int,true>,block_of:array<int,int>,counted:int,capped:bool}
+	 * @return array{pairs:array<int,array{old:string,id:int}>,heads:array<int,true>,block_of:array<int,int>,counted:int,capped:bool,listed:int|null}
 	 */
 	private static function listing( array $open, array $tree, int $cap ): array {
 		$listing = [
@@ -175,18 +176,36 @@ final class Pairs {
 			'block_of' => [],
 			'counted'  => 0,
 			'capped'   => false,
+			'listed'   => null,
 		];
 		foreach ( $open as $index => $block ) {
+			self::cap_at( $listing, $cap );
 			self::list_head( $listing, $index, $block );
 			foreach ( self::listed_by_segment( $block, $tree['tops'][ $index ] ?? [], $tree['kids'] ) as [ $path, $id ] ) {
-				if ( $listing['counted'] >= $cap ) {
-					$listing['capped'] = true;
+				if ( self::cap_at( $listing, $cap ) ) {
 					break;
 				}
 				self::add_pair( $listing, $index, $path, $id, false );
 			}
 		}
 		return $listing;
+	}
+
+	/**
+	 * Whether the listing has reached the cap; the first time, it is marked
+	 * capped and the pairs listed so far are the ones that may be listed.
+	 *
+	 * @param array<string,mixed> $listing The listing so far; see listing().
+	 * @param int                 $cap     Most pairs.
+	 * @return bool
+	 */
+	private static function cap_at( array &$listing, int $cap ): bool {
+		if ( $listing['counted'] < $cap ) {
+			return false;
+		}
+		$listing['capped']   = true;
+		$listing['listed'] ??= count( $listing['pairs'] );
+		return true;
 	}
 
 	/**
@@ -267,7 +286,7 @@ final class Pairs {
 	 * with no type the server tries first taking it. A published page at the
 	 * old path, as under a hidden page there now, is reached before any
 	 * redirect. What the resolver does not serve is not listed. A block's own
-	 * old path it serves elsewhere, or that something is shown at, is in use.
+	 * old path that something is shown at is in use.
 	 * One it serves nowhere with nothing shown there gets the block's own
 	 * reason when it has no page of the change to lead to; else it is in the
 	 * trash when the newest live page that held it sits under the trash, or
@@ -290,6 +309,8 @@ final class Pairs {
 		$chosen    = [];
 		$served    = Batch_Resolver::served( array_values( array_unique( array_column( $listing['pairs'], 'old' ) ) ), $post_type, $facts, $temporary, $chosen );
 		$kept      = array_diff_key( $listing['pairs'], self::unserved( $served, $listing, $unsent, $unresolved ) );
+		// Past the cap a head is only checked: a row if nothing is served there, never a pair.
+		$kept = array_filter( $kept, static fn( int $i ): bool => $i < ( $listing['listed'] ?? PHP_INT_MAX ), ARRAY_FILTER_USE_KEY );
 		foreach ( $kept as $i => $pair ) {
 			// A block's own old path may be sent to another page than its own: it is listed to that one.
 			if ( $served[ $pair['old'] ] > 0 ) {
