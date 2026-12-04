@@ -567,6 +567,36 @@ final class RedirectsTabTest extends WP_UnitTestCase {
 		);
 	}
 
+	public function test_a_root_list_record_deleted_by_someone_else_after_it_was_found_says_it_no_longer_exists(): void {
+		global $wpdb;
+		$this->ledger->record_root( 'page', 'old-section' );
+		$id = Records::id( 0, 'page', 'old-section' );
+		$this->assertSame( [ 'old-section' ], Root_List::paths( 'page' ), 'Precondition: this request has the list cached.' );
+		// Another tab deletes the list's row between find() and delete(): the writer's own read finds no row.
+		$done    = false;
+		$between = static function ( string $query ) use ( &$done, $wpdb ): string {
+			if ( ! $done && str_starts_with( $query, 'SELECT option_value FROM' ) && str_contains( $query, Root_List::OPTION ) ) {
+				$done = true;
+				$wpdb->delete( $wpdb->options, [ 'option_name' => Root_List::OPTION ] );
+			}
+			return $query;
+		};
+		add_filter( 'query', $between );
+		$this->follow( Redirect_Edit::delete_url( $id ) );
+
+		( new Redirect_Edit( $this->records ) )->handle();
+		remove_filter( 'query', $between );
+
+		$this->assertTrue( $done, 'Precondition: the row went between the two.' );
+		$this->assertSame(
+			[
+				'message' => 'This redirect no longer exists.',
+				'type'    => 'error',
+			],
+			$this->kept_notice()
+		);
+	}
+
 	/**
 	 * Refuses every delete of a ledger entry, as a plugin that guards meta does.
 	 *
