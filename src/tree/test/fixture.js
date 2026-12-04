@@ -57,7 +57,7 @@ function hierarchyCell( row ) {
 		? `<a href="edit.php?post_type=page&hierarchy_guard_under=${ row.id }">${ row.children } subpages</a>`
 		: '<span aria-hidden="true">—</span>';
 	const open = row.open ? ` data-open="${ row.open }"` : '';
-	return `<td class="hierarchy_guard column-hierarchy_guard" data-colname="Hierarchy"><span class="hierarchy-guard-cell" data-id="${ row.id }" data-children="${ row.children }" data-capped="${ row.capped ? 1 : 0 }" data-urls-change="1" data-level="${ row.level }" data-parent="${ row.parent }" data-page="1" data-position="${ row.position }" data-setsize="${ row.setsize }"${ open }>${ toggle ? toggleLink( row ) : '' }${ count }${ row.extra }</span></td>`;
+	return `<td class="hierarchy_guard column-hierarchy_guard" data-colname="Hierarchy"><span class="hierarchy-guard-cell" data-children="${ row.children }" data-capped="${ row.capped ? 1 : 0 }" data-urls-change="1" data-level="${ row.level }" data-parent="${ row.parent }" data-page="1" data-position="${ row.position }" data-setsize="${ row.setsize }"${ open }>${ toggle ? toggleLink( row ) : '' }${ count }${ row.extra }</span></td>`;
 }
 
 /**

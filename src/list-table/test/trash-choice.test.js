@@ -76,7 +76,7 @@ describe( 'what the dialog reads from a row', () => {
 		expect(
 			rowFacts(
 				list(
-					'data-id="7" data-children="3" data-capped="0" data-urls-change="1" data-policy="keep"'
+					'data-children="3" data-capped="0" data-urls-change="1" data-policy="keep"'
 				),
 				7
 			)
@@ -84,7 +84,7 @@ describe( 'what the dialog reads from a row', () => {
 		expect(
 			rowFacts(
 				list(
-					'data-id="7" data-children="1000" data-capped="1" data-urls-change="1" data-policy="trash_children"'
+					'data-children="1000" data-capped="1" data-urls-change="1" data-policy="trash_children"'
 				),
 				7
 			)
@@ -92,13 +92,13 @@ describe( 'what the dialog reads from a row', () => {
 	} );
 
 	it( 'is nothing for a row without the cell', () => {
-		expect( rowFacts( list( 'data-id="7"' ), 8 ) ).toBe( null );
+		expect( rowFacts( list( 'data-children="3"' ), 8 ) ).toBe( null );
 	} );
 
 	it( 'opens the dialog with the row’s own policy, not the site’s', () => {
 		const facts = rowFacts(
 			list(
-				'data-id="7" data-children="2" data-capped="0" data-urls-change="1" data-policy="keep"'
+				'data-children="2" data-capped="0" data-urls-change="1" data-policy="keep"'
 			),
 			7
 		);

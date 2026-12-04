@@ -254,7 +254,7 @@ final class ListTableTest extends WP_UnitTestCase {
 	public function test_a_cell_shows_the_parent_and_the_subpage_count(): void {
 		$cell = $this->cell( $this->ids['about'] );
 
-		$this->assertStringContainsString( 'data-id="' . $this->ids['about'] . '" data-children="2" data-capped="0" data-urls-change="0" data-policy="reparent" data-parent="' . $this->ids['company'] . '"', $cell, 'The parent the row has now, which Bulk Edit compares with the one chosen.' );
+		$this->assertStringContainsString( 'class="hierarchy-guard-cell" data-children="2" data-capped="0" data-urls-change="0" data-policy="reparent" data-parent="' . $this->ids['company'] . '"', $cell, 'The parent the row has now, which Bulk Edit compares with the one chosen; the row is known by core\'s own id.' );
 		$this->assertStringContainsString( '<span class="screen-reader-text">Parent Page: </span><a href="', $cell );
 		$this->set_permalink_structure( '/%postname%/' );
 		$this->assertStringContainsString( 'data-urls-change="1"', $this->cell( $this->ids['about'] ), 'A published page whose URL a save changes, with pretty permalinks only.' );
@@ -668,7 +668,7 @@ final class ListTableTest extends WP_UnitTestCase {
 		$this->assertStringNotContainsString( 'Parent:', $cell, 'The indent shows the parent.' );
 		$this->assertStringContainsString( '<a class="hierarchy-guard-toggle" href="' . esc_url( Tree_View::place_url( 'page', $this->ids['team'] ) ) . '"><span class="dashicons dashicons-arrow-right-alt2" aria-hidden="true"></span><span class="screen-reader-text">Show the subpages of “Team”</span></a>', $cell, 'Without JavaScript the toggle reloads the view opened at the page.' );
 		$this->assertStringContainsString( 'aria-label="View the 1 subpage of “Team”">1 subpage</a>', $cell );
-		$this->assertStringContainsString( 'data-id="' . $this->ids['team'] . '" data-children="1" data-capped="0" data-urls-change="0" data-policy="reparent" data-level="2" data-parent="' . $this->ids['about'] . '" data-page="1" data-position="2" data-setsize="2"', $cell );
+		$this->assertStringContainsString( 'class="hierarchy-guard-cell" data-children="1" data-capped="0" data-urls-change="0" data-policy="reparent" data-level="2" data-parent="' . $this->ids['about'] . '" data-page="1" data-position="2" data-setsize="2"', $cell );
 	}
 
 	public function test_an_opened_tree_row_closes_to_its_parent_and_says_what_it_shows(): void {

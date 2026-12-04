@@ -238,9 +238,10 @@ final class List_Table {
 	}
 
 	/**
-	 * What every Hierarchy cell tells the scripts about its row: its ID, its
-	 * subpages up to the cap, whether more exist, and whether a save that
-	 * moves or renames it changes its URL (Paths::is_recordable()).
+	 * What every Hierarchy cell tells the scripts about its row, which they
+	 * know by core's own row id: its subpages up to the cap, whether more
+	 * exist, and whether a save that moves or renames it changes its URL
+	 * (Paths::is_recordable()).
 	 *
 	 * @param WP_Post $post  Row's post.
 	 * @param int     $count Live children, up to the cap plus one.
@@ -249,7 +250,6 @@ final class List_Table {
 	private static function cell_data( WP_Post $post, int $count ): array {
 		$cap = Subtree::count_cap();
 		return [
-			Contract::DATA_ID          => (int) $post->ID,
 			Contract::DATA_CHILDREN    => min( $count, $cap ),
 			Contract::DATA_CAPPED      => $count > $cap ? 1 : 0,
 			Contract::DATA_URLS_CHANGE => Paths::is_recordable( $post ) ? 1 : 0,
