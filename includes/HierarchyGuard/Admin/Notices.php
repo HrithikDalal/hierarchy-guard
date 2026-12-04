@@ -16,12 +16,20 @@ use HierarchyGuard\Overview;
 use HierarchyGuard\Post_Types;
 use HierarchyGuard\REST\Hierarchy_Controller;
 use HierarchyGuard\Redirects\Pairs;
+use HierarchyGuard\Redirects\Pairs_Blocks;
 use HierarchyGuard\Redirects\Providers;
+use HierarchyGuard\Redirects\Server;
 use HierarchyGuard\Settings;
 use HierarchyGuard\Subtree;
 use HierarchyGuard\Trash\Change_Log;
+use HierarchyGuard\Trash\Operations;
+use HierarchyGuard\Trash\Request;
 use WP_Post;
 use WP_Screen;
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
 
 /**
  * Trashing from the editor or the Pages list lands on core's "moved to the
@@ -37,6 +45,11 @@ final class Notices {
 
 	public const NUDGE_POINTER = 'hierarchy_guard_nudge';
 	public const MAX_PROGRESS  = 3;
+
+	/**
+	 * The WP-CLI command the stopped sentences name.
+	 */
+	private const COMMAND = 'wp hierarchy-guard process-jobs';
 
 	/**
 	 * Change log.
@@ -94,6 +107,24 @@ final class Notices {
 	public function register(): void {
 		add_filter( 'bulk_post_updated_messages', [ $this, 'append' ], 10, 2 );
 		add_action( 'admin_notices', [ $this, 'render' ] );
+		add_action( 'load-edit.php', [ $this, 'carry_restored_ids' ] );
+	}
+
+	/**
+	 * Core's trash, and its row Restore link, send the list the IDs they
+	 * acted on; its bulk untrash, which Undo uses too, does not. This puts
+	 * the IDs it restores on its redirect, so the notice tells of the change
+	 * those pages made, matched by ID like the others.
+	 */
+	public function carry_restored_ids(): void {
+		$ids = Request::restored_ids();
+		if ( [] === $ids ) {
+			return;
+		}
+		add_filter(
+			'wp_redirect',
+			static fn( $location ) => is_string( $location ) ? add_query_arg( 'ids', implode( ',', $ids ), $location ) : $location
+		);
 	}
 
 	/**
@@ -104,114 +135,243 @@ final class Notices {
 	 * @return mixed
 	 */
 	public function append( $messages, $counts ) {
-		if ( ! is_array( $messages ) || ! is_array( $counts ) || ( empty( $counts['trashed'] ) && empty( $counts['untrashed'] ) ) ) {
+		$found = $this->told_change( $messages, $counts );
+		if ( null === $found ) {
 			return $messages;
 		}
-		$type = (string) ( $GLOBALS['typenow'] ?? '' );
-		if ( '' === $type || ! Post_Types::is_supported( $type ) ) {
-			return $messages;
-		}
+		[ $change, $slot, $key ] = $found;
 
-		$user   = get_current_user_id();
-		$change = $this->log->latest( $user );
-		// A save's notice is its own, on the screen the save was made from.
-		if ( null === $change || ! empty( $change['shown'] ) || $type !== $change['post_type'] || ! in_array( $change['action'], [ 'trash', 'restore' ], true ) ) {
-			return $messages;
-		}
-		$slot = 'trash' === $change['action'] ? 'trashed' : 'untrashed';
-		if ( empty( $counts[ $slot ] ) || ! $this->matches( $change ) ) {
-			return $messages;
-		}
-		$key = isset( $messages[ $type ][ $slot ] ) ? $type : 'post';
-		if ( ! isset( $messages[ $key ][ $slot ] ) ) {
-			return $messages;
-		}
-
-		$this->log->mark_shown( $user, (string) $change['id'] );
+		$this->log->mark_shown( get_current_user_id(), (string) $change['id'] );
 		$this->shown = $change;
 
-		$extra = array_map( 'esc_html', self::sentences( $change ) );
+		$extra = array_map( 'esc_html', $this->told( $change ) );
 		if ( [] === $extra ) {
 			return $messages;
 		}
-
-		$roots = array_values( (array) $change['roots'] );
-		$first = (string) $messages[ $key ][ $slot ];
-		if ( 1 === (int) $counts[ $slot ] && 1 === count( $roots ) ) {
-			$title = esc_html( Overview::title( (int) $roots[0]['root'] ) );
-			$first = 'trashed' === $slot
-				/* translators: %s: page title. */
-				? sprintf( __( '“%s” moved to the Trash.', 'hierarchy-guard' ), $title )
-				/* translators: %s: page title. */
-				: sprintf( __( '“%s” restored from the Trash.', 'hierarchy-guard' ), $title );
-			// Core runs the message through sprintf() with the count.
-			$first = str_replace( '%', '%%', $first );
-		}
-
-		$messages[ $key ][ $slot ] = $first . ' ' . str_replace( '%', '%%', implode( ' ', $extra ) );
+		$messages[ $key ][ $slot ] = self::first_sentence( $change, $slot, (int) $counts[ $slot ], (string) $messages[ $key ][ $slot ] ) . ' ' . str_replace( '%', '%%', implode( ' ', $extra ) );
 
 		return $messages;
 	}
 
 	/**
-	 * The notice about the URLs a trash or a save changed: its type and its HTML.
+	 * The change core's trashed or untrashed message tells of on this
+	 * screen: the user's latest, unshown, of the screen's supported type,
+	 * matching the IDs core passes, with a message of core's to add to.
+	 *
+	 * @param mixed $messages Messages by post type, then by action.
+	 * @param mixed $counts   Counts by action.
+	 * @return array{0:array<string,mixed>,1:string,2:string}|null The change, core's slot and the messages' key, or null.
+	 */
+	private function told_change( $messages, $counts ): ?array {
+		if ( ! is_array( $messages ) || ! is_array( $counts ) || ( empty( $counts['trashed'] ) && empty( $counts['untrashed'] ) ) ) {
+			return null;
+		}
+		$type   = (string) ( $GLOBALS['typenow'] ?? '' );
+		$change = Post_Types::is_supported( $type ) ? $this->log->latest( get_current_user_id() ) : null;
+		if ( null === $change || ! empty( $change['shown'] ) || $type !== $change['post_type'] ) {
+			return null;
+		}
+		$slot = self::core_slot( (string) $change['action'] );
+		if ( null === $slot || empty( $counts[ $slot ] ) || ! $this->matches( $change ) ) {
+			return null;
+		}
+		$key = isset( $messages[ $type ][ $slot ] ) ? $type : 'post';
+		return isset( $messages[ $key ][ $slot ] ) ? [ $change, $slot, $key ] : null;
+	}
+
+	/**
+	 * Core's first sentence, or for one page trashed or restored, the same
+	 * sentence with its title, ready for core's sprintf() with the count.
+	 *
+	 * @param array<string,mixed> $change The change.
+	 * @param string              $slot   Core's slot: trashed or untrashed.
+	 * @param int                 $count  Core's count for the slot.
+	 * @param string              $first  Core's message.
+	 * @return string
+	 */
+	private static function first_sentence( array $change, string $slot, int $count, string $first ): string {
+		$roots = array_values( (array) $change['roots'] );
+		if ( 1 !== $count || 1 !== count( $roots ) ) {
+			return $first;
+		}
+		$title = esc_html( Overview::title( (int) $roots[0]['root'] ) );
+		$first = 'trashed' === $slot
+			/* translators: %s: page title. */
+			? sprintf( __( '“%s” moved to the Trash.', 'hierarchy-guard' ), $title )
+			/* translators: %s: page title. */
+			: sprintf( __( '“%s” restored from the Trash.', 'hierarchy-guard' ), $title );
+		// Core runs the message through sprintf() with the count.
+		return str_replace( '%', '%%', $first );
+	}
+
+	/**
+	 * Which of core's messages tells of a change: trashed or untrashed. A
+	 * save's notice is its own, on the screen the save was made from.
+	 *
+	 * @param string $action One of the Change_Log::ACTION_ constants.
+	 * @return string|null Core's key, or null for a save.
+	 */
+	private static function core_slot( string $action ): ?string {
+		return match ( $action ) {
+			Change_Log::ACTION_TRASH   => 'trashed',
+			Change_Log::ACTION_RESTORE => 'untrashed',
+			Change_Log::ACTION_SAVE    => null,
+		};
+	}
+
+	/**
+	 * What the notice about the URLs a trash or a save changed says, for the
+	 * list screen and the classic editor to print and the scripts to show:
+	 * its status, its sentence, the label of its "View redirects" link (none
+	 * while the server serves them) and where to set redirects up (none
+	 * when that isn't offered).
+	 *
+	 * @param array<string,mixed> $change A change from Change_Log.
+	 * @return array{status:string,sentence:string,view:string,setup:string}|null Null when no URL changed.
+	 */
+	public function change_notice( array $change ): ?array {
+		if ( ! Pairs_Blocks::lists_pairs( (string) $change['action'] ) ) {
+			return null;
+		}
+		$count = $this->pairs->count( $this->pairs->collect_change( $change ) );
+		if ( 0 === $count['count'] ) {
+			return null;
+		}
+		return self::notice_model( $count['count'], Subtree::format_count( $count['count'], $count['capped'] ), (string) $change['post_type'], $this->providers->detect() );
+	}
+
+	/**
+	 * The notice for a number of changed URLs of a type, by what handles
+	 * their redirects: the server, whenever it serves the type
+	 * (Server::serves()); else the redirect plugin detected; else nothing.
+	 *
+	 * @param int                      $n        Old URLs.
+	 * @param string                   $shown    The number as shown, such as 12 or 1,000+.
+	 * @param string                   $type     Post type name.
+	 * @param array<string,mixed>|null $provider The redirect plugin detected, or null.
+	 * @return array{status:string,sentence:string,view:string,setup:string}
+	 */
+	public static function notice_model( int $n, string $shown, string $type, ?array $provider ): array {
+		$served = Server::serves( $type );
+		return [
+			'status'   => $served ? 'success' : ( null !== $provider ? 'info' : 'warning' ),
+			'sentence' => $served ? self::served_sentence( $n, $shown ) : self::unserved_sentence( $n, $shown, $provider ),
+			/* translators: %s: number of redirects, such as 12 or 1,000+. */
+			'view'     => $served ? '' : sprintf( __( 'View redirects (%s)', 'hierarchy-guard' ), $shown ),
+			'setup'    => self::setup_url( $provider ),
+		];
+	}
+
+	/**
+	 * The sentence while the server serves the old URLs.
+	 *
+	 * @param int    $n     Old URLs.
+	 * @param string $shown The number as shown.
+	 * @return string
+	 */
+	private static function served_sentence( int $n, string $shown ): string {
+		/* translators: %s: number of old URLs, such as 12 or 1,000+. */
+		return sprintf( _n( '%s old URL now redirects to its new page.', '%s old URLs now redirect to their new pages.', $n, 'hierarchy-guard' ), $shown );
+	}
+
+	/**
+	 * The sentence while the server doesn't serve the old URLs: where to add
+	 * their redirects, or that they may show "Page not found".
+	 *
+	 * @param int                      $n        Old URLs.
+	 * @param string                   $shown    The number as shown.
+	 * @param array<string,mixed>|null $provider The redirect plugin detected, or null.
+	 * @return string
+	 */
+	private static function unserved_sentence( int $n, string $shown, ?array $provider ): string {
+		if ( null === $provider ) {
+			/* translators: %s: number of old URLs, such as 12 or 1,000+. */
+			return sprintf( _n( '%s old URL may now show “Page not found”.', '%s old URLs may now show “Page not found”.', $n, 'hierarchy-guard' ), $shown );
+		}
+		$name = (string) $provider['name'];
+		/* translators: %s: number of URLs, such as 12 or 1,000+. */
+		$text = sprintf( _n( '%s URL changed.', '%s URLs changed.', $n, 'hierarchy-guard' ), $shown ) . ' ';
+		return $text . ( '' !== $name
+			/* translators: %s: name of the redirect plugin; "its" and "their" are the changed URLs'. */
+			? sprintf( _n( 'Add its redirect in %s.', 'Add their redirects in %s.', $n, 'hierarchy-guard' ), $name )
+			/* translators: "its" and "their" are the changed URLs'. */
+			: _n( 'Add its redirect in your redirect plugin.', 'Add their redirects in your redirect plugin.', $n, 'hierarchy-guard' ) );
+	}
+
+	/**
+	 * Where to set up redirects, by the site's switches that stop the server
+	 * (Server::switch_refusals()), the same for every type: built-in
+	 * redirects off, their checkbox; plain permalinks, whether built-in
+	 * redirects are on or off, the Redirects tab, whose notices name each
+	 * and link to its setting. With the switches on, the server serves the
+	 * type, or the type isn't viewable, which no setting changes: nothing is
+	 * offered. Nor is it while a redirect plugin is detected, or to a user
+	 * who can't change the settings. Every notice, nudge and modal that
+	 * offers "Set up redirects" reads it.
+	 *
+	 * @param array<string,mixed>|null $provider The redirect plugin detected, or null.
+	 * @return string URL, or ''.
+	 */
+	public static function setup_url( ?array $provider ): string {
+		if ( null !== $provider || ! current_user_can( 'manage_options' ) ) {
+			return '';
+		}
+		$reasons = Server::switch_refusals();
+		if ( in_array( Server::REFUSAL_PLAIN, $reasons, true ) ) {
+			return Settings_Page::url( Settings_Page::TAB_REDIRECTS );
+		}
+		return [] === $reasons ? '' : Settings_Page::redirects_url();
+	}
+
+	/**
+	 * The notice about the URLs a trash or a save changed, as the list
+	 * screen and the classic editor print it: change_notice()'s sentence,
+	 * its "View redirects" as a CSV download the list script turns into the
+	 * modal's button, and "Set up redirects".
 	 *
 	 * @param array<string,mixed> $change A trash or save change.
 	 * @return array{type:string,message:string}|null Null when no URL changed.
 	 */
 	public function urls_notice( array $change ): ?array {
-		if ( ! in_array( $change['action'] ?? '', [ 'trash', 'save' ], true ) ) {
+		$notice = $this->change_notice( $change );
+		if ( null === $notice ) {
 			return null;
 		}
-		$count = $this->pairs->count( $this->pairs->collect_change( $change ) );
-		$n     = $count['count'];
-		if ( 0 === $n ) {
-			return null;
+		$message = esc_html( $notice['sentence'] );
+		if ( '' !== $notice['view'] ) {
+			$message .= ' ' . $this->download_link( (string) $change['id'], $notice['view'] );
 		}
-		$shown = Subtree::format_count( $n, $count['capped'] );
-
-		if ( Settings::serve_redirects() ) {
-			return [
-				'type'    => 'success',
-				/* translators: %s: number of old URLs, such as 12 or 1,000+. */
-				'message' => esc_html( sprintf( _n( '%s old URL now redirects to its new page.', '%s old URLs now redirect to their new pages.', $n, 'hierarchy-guard' ), $shown ) ),
-			];
-		}
-
-		$provider = $this->providers->detect();
-		$layout   = null !== $provider ? Csv::layout( (string) ( $provider['csv'] ?? 'generic' ) ) : 'generic';
-		$view     = sprintf(
-			'<a href="%1$s" class="hierarchy-guard-view-redirects" data-change="%2$s" data-label="%3$s" download>%4$s</a>',
-			esc_url( self::change_csv_url( (string) $change['id'], $layout ) ),
-			esc_attr( (string) $change['id'] ),
-			/* translators: %s: number of redirects, such as 12 or 1,000+. */
-			esc_attr( sprintf( __( 'View redirects (%s)', 'hierarchy-guard' ), $shown ) ),
-			esc_html__( 'Download redirects (CSV)', 'hierarchy-guard' )
-		);
-
-		if ( null !== $provider ) {
-			$name = trim( (string) ( $provider['name'] ?? '' ) );
-			/* translators: %s: number of URLs, such as 12 or 1,000+. */
-			$text  = sprintf( _n( '%s URL changed.', '%s URLs changed.', $n, 'hierarchy-guard' ), $shown ) . ' ';
-			$text .= '' !== $name
-				/* translators: %s: name of the redirect plugin. */
-				? sprintf( _n( 'Add its redirect in %s.', 'Add their redirects in %s.', $n, 'hierarchy-guard' ), $name )
-				: _n( 'Add its redirect in your redirect plugin.', 'Add their redirects in your redirect plugin.', $n, 'hierarchy-guard' );
-			return [
-				'type'    => 'info',
-				'message' => esc_html( $text ) . ' ' . $view,
-			];
-		}
-
-		/* translators: %s: number of old URLs, such as 12 or 1,000+. */
-		$message = esc_html( sprintf( _n( '%s old URL now shows “Page not found”.', '%s old URLs now show “Page not found”.', $n, 'hierarchy-guard' ), $shown ) ) . ' ' . $view;
-		if ( current_user_can( 'manage_options' ) ) {
-			$message .= sprintf( '<span aria-hidden="true"> ·</span> <a href="%1$s">%2$s</a>', esc_url( Settings_Page::redirects_url() ), esc_html__( 'Set up redirects', 'hierarchy-guard' ) );
+		if ( '' !== $notice['setup'] ) {
+			$message .= sprintf( '<span aria-hidden="true"> ·</span> <a href="%1$s">%2$s</a>', esc_url( $notice['setup'] ), esc_html__( 'Set up redirects', 'hierarchy-guard' ) );
 		}
 		return [
-			'type'    => 'warning',
+			'type'    => $notice['status'],
 			'message' => $message,
 		];
+	}
+
+	/**
+	 * The link that downloads a change's CSV, in the detected redirect
+	 * plugin's layout, carrying the change and the modal button's label.
+	 *
+	 * @param string $change_id Change ID.
+	 * @param string $label     "View redirects (12)".
+	 * @return string HTML.
+	 */
+	private function download_link( string $change_id, string $label ): string {
+		$provider = $this->providers->detect();
+		return sprintf(
+			'<a href="%1$s" class="%2$s"%3$s download>%4$s</a>',
+			esc_url( self::change_csv_url( $change_id, null !== $provider ? $provider['csv'] : Csv::GENERIC ) ),
+			esc_attr( Contract::CLASS_VIEW_REDIRECTS ),
+			Contract::attributes(
+				[
+					Contract::DATA_CHANGE => $change_id,
+					Contract::DATA_LABEL  => $label,
+				]
+			),
+			esc_html__( 'Download redirects (CSV)', 'hierarchy-guard' )
+		);
 	}
 
 	/**
@@ -245,49 +405,84 @@ final class Notices {
 			$this->render_save( $screen );
 			return;
 		}
-		if ( 'edit' !== $screen->base ) {
-			return;
+		if ( 'edit' === $screen->base ) {
+			$this->render_list( (string) $screen->post_type );
 		}
+	}
 
+	/**
+	 * The list screen's notices: the URLs notice of this load's trash or
+	 * restore, which already says what is still running and what to do;
+	 * otherwise a save's URLs notice; otherwise background progress and the
+	 * redirects nudge.
+	 *
+	 * @param string $post_type The list's post type.
+	 */
+	private function render_list( string $post_type ): void {
 		if ( null !== $this->shown ) {
 			$notice = $this->urls_notice( $this->shown );
 			if ( null !== $notice ) {
-				do_action( 'hierarchy_guard_list_script' );
+				/** This action is documented in includes/HierarchyGuard/Admin/List_Table.php */
+				do_action( List_Table::SCRIPT ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.DynamicHooknameFound -- The plugin's own hook, by its constant: hierarchy_guard_list_script.
 				self::print_urls( $notice );
 			}
-			// The trash notice on this load already says what is still running and what to do.
 			return;
 		}
-		if ( $this->render_list_save( (string) $screen->post_type ) ) {
+		if ( $this->render_list_save( $post_type ) ) {
 			return;
 		}
-
-		foreach ( $this->progress_sentences( (string) $screen->post_type ) as $sentence ) {
+		$progress = $this->progress_sentences( $post_type );
+		if ( [] !== $progress ) {
+			// A job of this user's waits: if the cron option lost its watchdog, it is brought back.
+			$this->queue->keep_going();
+		}
+		foreach ( $progress as $sentence ) {
 			wp_admin_notice(
-				esc_html( $sentence ),
+				self::code( esc_html( $sentence ) ),
 				[
 					'type'               => 'info',
 					'additional_classes' => [ 'hierarchy-guard-progress' ],
 				]
 			);
 		}
-
 		if ( $this->wants_nudge() ) {
-			do_action( 'hierarchy_guard_list_script' );
-			wp_admin_notice(
-				sprintf(
-					'%1$s <a href="%2$s">%3$s</a>',
-					esc_html__( 'Hierarchy Guard has recorded old page URLs, but nothing on this site redirects them yet.', 'hierarchy-guard' ),
-					esc_url( Settings_Page::redirects_url() ),
-					esc_html__( 'Set up redirects', 'hierarchy-guard' )
-				),
-				[
-					'type'               => 'info',
-					'dismissible'        => true,
-					'additional_classes' => [ 'hierarchy-guard-nudge' ],
-				]
-			);
+			$this->render_nudge( self::setup_url( $this->providers->detect() ) );
 		}
+	}
+
+	/**
+	 * An escaped sentence with the WP-CLI command it names, in backticks,
+	 * shown as code. Only the command is wrapped: a page title in the
+	 * sentence may hold backticks of its own.
+	 *
+	 * @param string $escaped Sentence, escaped for HTML.
+	 * @return string
+	 */
+	private static function code( string $escaped ): string {
+		return str_replace( '`' . self::COMMAND . '`', '<code>' . self::COMMAND . '</code>', $escaped );
+	}
+
+	/**
+	 * The one-time nudge: old URLs are recorded, but nothing redirects them.
+	 *
+	 * @param string $setup Where to set redirects up, from setup_url().
+	 */
+	private function render_nudge( string $setup ): void {
+		/** This action is documented in includes/HierarchyGuard/Admin/List_Table.php */
+		do_action( List_Table::SCRIPT ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.DynamicHooknameFound -- The plugin's own hook, by its constant: hierarchy_guard_list_script.
+		wp_admin_notice(
+			sprintf(
+				'%1$s <a href="%2$s">%3$s</a>',
+				esc_html__( 'Hierarchy Guard has recorded old page URLs, but nothing on this site redirects them yet.', 'hierarchy-guard' ),
+				esc_url( $setup ),
+				esc_html__( 'Set up redirects', 'hierarchy-guard' )
+			),
+			[
+				'type'               => 'info',
+				'dismissible'        => true,
+				'additional_classes' => [ Contract::CLASS_NUDGE ],
+			]
+		);
 	}
 
 	/**
@@ -306,7 +501,7 @@ final class Notices {
 		}
 		$user   = get_current_user_id();
 		$change = $this->log->latest( $user );
-		if ( null === $change || 'save' !== $change['action'] || 'classic' !== ( $change['origin'] ?? '' ) || ! empty( $change['shown'] ) || ! isset( $change['roots'][ (int) $post->ID ] ) ) {
+		if ( null === $change || Change_Log::ACTION_SAVE !== $change['action'] || Change_Log::ORIGIN_CLASSIC !== $change['origin'] || ! empty( $change['shown'] ) || ! isset( $change['roots'][ (int) $post->ID ] ) ) {
 			return;
 		}
 
@@ -329,7 +524,7 @@ final class Notices {
 	private function render_list_save( string $post_type ): bool {
 		$user   = get_current_user_id();
 		$change = $this->log->latest( $user );
-		if ( null === $change || 'save' !== $change['action'] || 'list' !== ( $change['origin'] ?? '' ) || ! empty( $change['shown'] ) || $post_type !== $change['post_type'] ) {
+		if ( null === $change || Change_Log::ACTION_SAVE !== $change['action'] || Change_Log::ORIGIN_LIST !== $change['origin'] || ! empty( $change['shown'] ) || $post_type !== $change['post_type'] ) {
 			return false;
 		}
 
@@ -339,7 +534,8 @@ final class Notices {
 			return false;
 		}
 		// The list script turns its download link into the modal's button.
-		do_action( 'hierarchy_guard_list_script' );
+		/** This action is documented in includes/HierarchyGuard/Admin/List_Table.php */
+		do_action( List_Table::SCRIPT ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.DynamicHooknameFound -- The plugin's own hook, by its constant: hierarchy_guard_list_script.
 		self::print_urls( $notice );
 		return true;
 	}
@@ -355,7 +551,7 @@ final class Notices {
 			[
 				'type'               => $notice['type'],
 				'dismissible'        => true,
-				'additional_classes' => [ 'hierarchy-guard-urls' ],
+				'additional_classes' => [ Contract::CLASS_URLS ],
 			]
 		);
 	}
@@ -373,89 +569,135 @@ final class Notices {
 			return [];
 		}
 
-		$running = array_values( array_filter( (array) $change['roots'], static fn( array $root ): bool => ! empty( $root['job'] ) ) );
+		$roots   = array_filter( (array) $change['roots'], static fn( array $root ): bool => ! empty( $root['job'] ) );
+		$stopped = array_filter( $roots, static fn( array $root ): bool => ! empty( $root['failed'] ) );
+		// Stopped roots first, so each one up to the limit is named.
+		$running = array_values( $stopped + $roots );
 		$first   = array_slice( $running, 0, self::MAX_PROGRESS );
 		_prime_post_caches( array_map( static fn( array $root ): int => (int) $root['root'], $first ), false, false );
 
-		$out = [];
-		foreach ( $first as $root ) {
-			$job = $this->queue->load( (int) $root['root'] );
-			if ( null === $job || $job['change'] !== $change['id'] ) {
-				continue;
-			}
-			$counts = (array) $job['counts'];
-			$done   = (int) $counts['moved'] + (int) $counts['trashed'] + (int) $counts['restored'] + (int) $counts['kept'] + (int) $counts['left'];
-			$title  = Overview::title( (int) $root['root'] );
-			$total  = (int) $job['total'];
-			$known  = $total > 0 && $total < Subtree::count_cap();
+		$out = array_values( array_filter( array_map( fn( array $root ): string => $this->root_progress( $change, $root ), $first ) ) );
 
-			if ( 'restore' === $change['action'] ) {
-				$out[] = $known
-					/* translators: 1: page title, 2: subpages done, 3: subpages in all. */
-					? sprintf( __( 'Still restoring the subpages of “%1$s” in the background: %2$s of %3$s done.', 'hierarchy-guard' ), $title, number_format_i18n( $done ), number_format_i18n( $total ) )
-					/* translators: 1: page title, 2: subpages done. */
-					: sprintf( __( 'Still restoring the subpages of “%1$s” in the background: %2$s done so far.', 'hierarchy-guard' ), $title, number_format_i18n( $done ) );
-			} elseif ( Settings::POLICY_TRASH_CHILDREN === $root['policy'] ) {
-				$out[] = $known
-					/* translators: 1: page title, 2: subpages done, 3: subpages in all. */
-					? sprintf( __( 'Still moving the subpages of “%1$s” to the Trash in the background: %2$s of %3$s done.', 'hierarchy-guard' ), $title, number_format_i18n( $done ), number_format_i18n( $total ) )
-					/* translators: 1: page title, 2: subpages done. */
-					: sprintf( __( 'Still moving the subpages of “%1$s” to the Trash in the background: %2$s done so far.', 'hierarchy-guard' ), $title, number_format_i18n( $done ) );
-			} else {
-				$out[] = $known
-					/* translators: 1: page title, 2: subpages done, 3: subpages in all. */
-					? sprintf( __( 'Still moving the subpages of “%1$s” in the background: %2$s of %3$s done.', 'hierarchy-guard' ), $title, number_format_i18n( $done ), number_format_i18n( $total ) )
-					/* translators: 1: page title, 2: subpages done. */
-					: sprintf( __( 'Still moving the subpages of “%1$s” in the background: %2$s done so far.', 'hierarchy-guard' ), $title, number_format_i18n( $done ) );
-			}
-		}
-
-		$rest = count( $running ) - count( $first );
+		// A stopped root past the limit isn't still being processed. One whose job a newer offer replaced is still counted:
+		// telling it apart would read the queue for every root of a bulk trash.
+		$rest = count( $running ) - count( $first ) - max( 0, count( $stopped ) - self::MAX_PROGRESS );
 		if ( $rest > 0 && [] !== $out ) {
 			/* translators: %s: number of pages. */
-			$out[] = sprintf( _n( 'The subpages of %s more page are still being worked on in the background.', 'The subpages of %s more pages are still being worked on in the background.', $rest, 'hierarchy-guard' ), number_format_i18n( $rest ) );
+			$out[] = sprintf( _n( 'The subpages of %s more page are still being processed in the background.', 'The subpages of %s more pages are still being processed in the background.', $rest, 'hierarchy-guard' ), number_format_i18n( $rest ) );
 		}
 		return $out;
 	}
 
 	/**
-	 * Whether to nudge this user to turn on redirects: old URLs were recorded,
-	 * nothing on the site serves them, the user can change that, and has not
-	 * dismissed the nudge.
+	 * One root's progress sentence: how far its job got, or, when its step
+	 * keeps failing, that the work stopped and what to do; '' when the
+	 * change's job for it no longer runs.
+	 *
+	 * @param array<string,mixed> $change The user's change.
+	 * @param array<string,mixed> $root   One of its roots.
+	 * @return string
+	 */
+	private function root_progress( array $change, array $root ): string {
+		$job = $this->queue->job_for( (int) $root['root'], (string) $change['id'] );
+		if ( null === $job ) {
+			return '';
+		}
+		$title = Overview::title( (int) $root['root'] );
+		if ( ! empty( $root['failed'] ) ) {
+			return self::stopped_sentence( (string) $change['action'], $title );
+		}
+		$progress = Operations::progress( $job );
+		return self::progress_sentence( (string) $change['action'], (string) $root['policy'], $title, $progress['done'], $progress['total'] ?? 0 );
+	}
+
+	/**
+	 * One root's sentence when its job's step keeps failing: the subpages
+	 * stay where the step left them, so it names what to do.
+	 *
+	 * @param string $action One of the Change_Log::ACTION_ constants.
+	 * @param string $title  The root's title.
+	 * @return string
+	 */
+	private static function stopped_sentence( string $action, string $title ): string {
+		return match ( $action ) {
+			/* translators: %s: page title. The text in backticks is a WP-CLI command, shown as code: leave it and its backticks as they are. */
+			Change_Log::ACTION_TRASH   => sprintf( __( 'Moving the subpages of “%s” stopped because of an error: run `wp hierarchy-guard process-jobs` to try again, or restore the page.', 'hierarchy-guard' ), $title ),
+			/* translators: %s: page title. The text in backticks is a WP-CLI command, shown as code: leave it and its backticks as they are. */
+			Change_Log::ACTION_RESTORE => sprintf( __( 'Restoring the subpages of “%s” stopped because of an error: run `wp hierarchy-guard process-jobs` to try again.', 'hierarchy-guard' ), $title ),
+		};
+	}
+
+	/**
+	 * One root's sentence while its job runs. A save leaves no work to the
+	 * queue, so only a trash or a restore is told; a save here fails loudly.
+	 *
+	 * @param string $action One of the Change_Log::ACTION_ constants.
+	 * @param string $policy The root's trash policy.
+	 * @param string $title  The root's title.
+	 * @param int    $done   Subpages done.
+	 * @param int    $total  Subpages in all, 0 when not known.
+	 * @return string
+	 */
+	private static function progress_sentence( string $action, string $policy, string $title, int $done, int $total ): string {
+		return match ( $action ) {
+			Change_Log::ACTION_RESTORE => $total > 0
+				/* translators: 1: page title, 2: subpages done, 3: subpages in all. */
+				? sprintf( __( 'Still restoring the subpages of “%1$s” in the background: %2$s of %3$s done.', 'hierarchy-guard' ), $title, number_format_i18n( $done ), number_format_i18n( $total ) )
+				/* translators: 1: page title, 2: subpages done. */
+				: sprintf( __( 'Still restoring the subpages of “%1$s” in the background: %2$s done so far.', 'hierarchy-guard' ), $title, number_format_i18n( $done ) ),
+			Change_Log::ACTION_TRASH   => self::trash_progress_sentence( $policy, $title, $done, $total ),
+		};
+	}
+
+	/**
+	 * A trashed root's sentence while its job runs.
+	 *
+	 * @param string $policy The root's trash policy.
+	 * @param string $title  The root's title.
+	 * @param int    $done   Subpages done.
+	 * @param int    $total  Subpages in all, 0 when not known.
+	 * @return string
+	 */
+	private static function trash_progress_sentence( string $policy, string $title, int $done, int $total ): string {
+		if ( Settings::POLICY_TRASH_CHILDREN === $policy ) {
+			return $total > 0
+				/* translators: 1: page title, 2: subpages done, 3: subpages in all. */
+				? sprintf( __( 'Still moving the subpages of “%1$s” to the Trash in the background: %2$s of %3$s done.', 'hierarchy-guard' ), $title, number_format_i18n( $done ), number_format_i18n( $total ) )
+				/* translators: 1: page title, 2: subpages done. */
+				: sprintf( __( 'Still moving the subpages of “%1$s” to the Trash in the background: %2$s done so far.', 'hierarchy-guard' ), $title, number_format_i18n( $done ) );
+		}
+		return $total > 0
+			/* translators: 1: page title, 2: subpages done, 3: subpages in all. */
+			? sprintf( __( 'Still moving the subpages of “%1$s” in the background: %2$s of %3$s done.', 'hierarchy-guard' ), $title, number_format_i18n( $done ), number_format_i18n( $total ) )
+			/* translators: 1: page title, 2: subpages done. */
+			: sprintf( __( 'Still moving the subpages of “%1$s” in the background: %2$s done so far.', 'hierarchy-guard' ), $title, number_format_i18n( $done ) );
+	}
+
+	/**
+	 * Whether to nudge this user to set up redirects: old URLs were
+	 * recorded, setting redirects up is offered (setup_url()), and the user
+	 * has not dismissed the nudge.
 	 *
 	 * @return bool
 	 */
 	public function wants_nudge(): bool {
-		if ( Settings::serve_redirects() || ! current_user_can( 'manage_options' ) || null !== $this->providers->detect() ) {
+		if ( '' === self::setup_url( $this->providers->detect() ) ) {
 			return false;
 		}
 		$dismissed = explode( ',', (string) get_user_meta( get_current_user_id(), 'dismissed_wp_pointers', true ) );
-		return ! in_array( self::NUDGE_POINTER, $dismissed, true ) && self::has_old_urls();
+		return ! in_array( self::NUDGE_POINTER, $dismissed, true ) && Ledger::has_any_record();
 	}
 
 	/**
-	 * Whether the ledger holds any old URL. One index probe, cached until the ledger changes.
+	 * What core's message adds for a change: what happened to the subpages,
+	 * then, while a job of the change still runs, that the rest are on
+	 * their way.
 	 *
-	 * @return bool
+	 * @param array<string,mixed> $change A change from Change_Log.
+	 * @return string[]
 	 */
-	public static function has_old_urls(): bool {
-		global $wpdb;
-
-		$key = 'has_old_urls:' . wp_cache_get_last_changed( Ledger::CACHE_GROUP );
-		$hit = wp_cache_get( $key, Ledger::CACHE_GROUP );
-		if ( false !== $hit ) {
-			return (bool) $hit;
-		}
-
-		$roots = get_option( Ledger::ROOT_OPTION, [] );
-		$found = is_array( $roots ) && [] !== array_filter( $roots );
-		if ( ! $found ) {
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery -- A prefix range on the meta_key index, LIMIT 1, cached below.
-			$found = null !== $wpdb->get_var( $wpdb->prepare( "SELECT meta_id FROM {$wpdb->postmeta} WHERE meta_key LIKE %s LIMIT 1", $wpdb->esc_like( Ledger::KEY_PREFIX ) . '%' ) );
-		}
-		wp_cache_set( $key, $found ? 1 : 0, Ledger::CACHE_GROUP, HOUR_IN_SECONDS );
-
-		return $found;
+	public function told( array $change ): array {
+		return array_merge( self::sentences( $change ), $this->rest_sentences( $change ) );
 	}
 
 	/**
@@ -468,24 +710,37 @@ final class Notices {
 		$roots  = array_values( (array) $change['roots'] );
 		$single = 1 === count( $roots ) ? $roots[0] : null;
 		$counts = array_map( 'intval', (array) $change['counts'] );
-		$out    = [];
 
-		if ( 'restore' === $change['action'] ) {
-			$out = array_merge( $out, self::restore_sentences( $counts, $single ) );
-		} else {
-			$out = array_merge( $out, self::trash_sentences( $counts, $single, $roots ) );
-		}
+		// Only a trash or a restore is told in core's messages; a save here fails loudly.
+		return match ( $change['action'] ) {
+			Change_Log::ACTION_TRASH   => self::trash_sentences( $counts, $single, $roots ),
+			Change_Log::ACTION_RESTORE => self::restore_sentences( $counts, $single ),
+		};
+	}
 
-		foreach ( $roots as $root ) {
-			if ( ! empty( $root['job'] ) ) {
-				$out[] = Settings::POLICY_TRASH_CHILDREN === $root['policy']
-					? __( 'The rest are still going to the Trash in the background.', 'hierarchy-guard' )
-					: __( 'The rest are still moving in the background.', 'hierarchy-guard' );
-				break;
+	/**
+	 * That the rest of the subpages are on their way, for the first root
+	 * whose job for this change still runs; nothing once every job finished
+	 * or a newer one replaced it.
+	 *
+	 * @param array<string,mixed> $change A change from Change_Log.
+	 * @return string[]
+	 */
+	private function rest_sentences( array $change ): array {
+		foreach ( (array) $change['roots'] as $root ) {
+			// A root whose step keeps failing isn't on its way; the progress notice says it stopped.
+			if ( empty( $root['job'] ) || ! empty( $root['failed'] ) || null === $this->queue->job_for( (int) $root['root'], (string) $change['id'] ) ) {
+				continue;
 			}
+			return [
+				Settings::POLICY_TRASH_CHILDREN === $root['policy']
+					/* translators: "The rest" are the subpages not yet moved to the Trash. */
+					? __( 'The rest are still going to the Trash in the background.', 'hierarchy-guard' )
+					/* translators: "The rest" are the subpages not yet moved. */
+					: __( 'The rest are still moving in the background.', 'hierarchy-guard' ),
+			];
 		}
-
-		return $out;
+		return [];
 	}
 
 	/**
@@ -497,20 +752,7 @@ final class Notices {
 	 * @return string[]
 	 */
 	private static function trash_sentences( array $counts, ?array $single, array $roots ): array {
-		$out = [];
-
-		if ( $counts['moved'] > 0 ) {
-			if ( null !== $single && (int) $single['to'] > 0 ) {
-				/* translators: 1: number of subpages, 2: title of the page they now sit under. */
-				$out[] = sprintf( _n( '%1$s subpage moved up under “%2$s”.', '%1$s subpages moved up under “%2$s”.', $counts['moved'], 'hierarchy-guard' ), number_format_i18n( $counts['moved'] ), Overview::title( (int) $single['to'] ) );
-			} elseif ( null !== $single ) {
-				/* translators: %s: number of subpages. */
-				$out[] = sprintf( _n( '%s subpage is now a top-level page.', '%s subpages are now top-level pages.', $counts['moved'], 'hierarchy-guard' ), number_format_i18n( $counts['moved'] ) );
-			} else {
-				/* translators: %s: number of subpages. */
-				$out[] = sprintf( _n( '%s subpage moved up one level.', '%s subpages moved up one level.', $counts['moved'], 'hierarchy-guard' ), number_format_i18n( $counts['moved'] ) );
-			}
-		}
+		$out = $counts['moved'] > 0 ? [ self::moved_sentence( $counts['moved'], $single ) ] : [];
 
 		if ( $counts['trashed'] > 0 ) {
 			/* translators: %s: number of subpages. */
@@ -520,7 +762,7 @@ final class Notices {
 		$stayed = $counts['kept'] - $counts['denied'];
 		if ( $stayed > 0 ) {
 			if ( null !== $single && Settings::POLICY_KEEP === $single['policy'] ) {
-				/* translators: %s: number of subpages. */
+				/* translators: %s: number of subpages; "Its" is the trashed page's. */
 				$out[] = sprintf( _n( 'Its %s subpage stayed where it is.', 'Its %s subpages stayed where they are.', $stayed, 'hierarchy-guard' ), number_format_i18n( $stayed ) );
 			} else {
 				/* translators: %s: number of subpages. */
@@ -533,16 +775,34 @@ final class Notices {
 			$out[] = sprintf( _n( '%s subpage you don’t have permission to change stayed where it is.', '%s subpages you don’t have permission to change stayed where they are.', $counts['denied'], 'hierarchy-guard' ), number_format_i18n( $counts['denied'] ) );
 		}
 
-		foreach ( $roots as $root ) {
-			if ( ! empty( $root['fallback'] ) ) {
-				$cap = Subtree::count_cap();
-				/* translators: %s: the most subpages the plugin trashes together with a page, such as 1,000. */
-				$out[] = sprintf( _n( 'There was more than %s subpage, so they moved up instead of going to the Trash.', 'There were more than %s subpages, so they moved up instead of going to the Trash.', $cap, 'hierarchy-guard' ), number_format_i18n( $cap ) );
-				break;
-			}
+		if ( [] !== array_filter( array_column( $roots, 'fallback' ) ) ) {
+			$cap = Subtree::count_cap();
+			/* translators: %s: the most subpages the plugin trashes together with a page, such as 1,000. */
+			$out[] = sprintf( _n( 'There was more than %s subpage, so they moved up instead of going to the Trash.', 'There were more than %s subpages, so they moved up instead of going to the Trash.', $cap, 'hierarchy-guard' ), number_format_i18n( $cap ) );
 		}
 
 		return $out;
+	}
+
+	/**
+	 * Where a trash moved the subpages: under the page's parent or to the top
+	 * level for one page, up one level for several.
+	 *
+	 * @param int                      $moved  Subpages moved.
+	 * @param array<string,mixed>|null $single The only root, or null for several.
+	 * @return string
+	 */
+	private static function moved_sentence( int $moved, ?array $single ): string {
+		if ( null === $single ) {
+			/* translators: %s: number of subpages. */
+			return sprintf( _n( '%s subpage moved up one level.', '%s subpages moved up one level.', $moved, 'hierarchy-guard' ), number_format_i18n( $moved ) );
+		}
+		if ( (int) $single['to'] > 0 ) {
+			/* translators: 1: number of subpages, 2: title of the page they now sit under. */
+			return sprintf( _n( '%1$s subpage moved up under “%2$s”.', '%1$s subpages moved up under “%2$s”.', $moved, 'hierarchy-guard' ), number_format_i18n( $moved ), Overview::title( (int) $single['to'] ) );
+		}
+		/* translators: %s: number of subpages. */
+		return sprintf( _n( '%s subpage is now a top-level page.', '%s subpages are now top-level pages.', $moved, 'hierarchy-guard' ), number_format_i18n( $moved ) );
 	}
 
 	/**
@@ -567,7 +827,7 @@ final class Notices {
 
 		if ( $counts['restored'] > 0 ) {
 			$out[] = null !== $single
-				/* translators: %s: number of subpages. */
+				/* translators: %s: number of subpages; "it" is the restored page. */
 				? sprintf( _n( '%s subpage was restored with it.', '%s subpages were restored with it.', $counts['restored'], 'hierarchy-guard' ), number_format_i18n( $counts['restored'] ) )
 				/* translators: %s: number of subpages. */
 				: sprintf( _n( '%s subpage was restored too.', '%s subpages were restored too.', $counts['restored'], 'hierarchy-guard' ), number_format_i18n( $counts['restored'] ) );
@@ -575,12 +835,18 @@ final class Notices {
 
 		if ( $counts['left'] > 0 ) {
 			/* translators: %s: number of subpages. */
-			$out[] = sprintf( _n( '%s subpage couldn’t be brought back and stayed where it is.', '%s subpages couldn’t be brought back and stayed where they are.', $counts['left'], 'hierarchy-guard' ), number_format_i18n( $counts['left'] ) );
+			$out[] = sprintf( _n( '%s subpage couldn’t be restored and stayed where it is.', '%s subpages couldn’t be restored and stayed where they are.', $counts['left'], 'hierarchy-guard' ), number_format_i18n( $counts['left'] ) );
 		}
 
 		if ( $counts['renamed'] > 0 ) {
 			/* translators: %s: number of subpages. */
 			$out[] = sprintf( _n( '%s subpage couldn’t get its old URL back.', '%s subpages couldn’t get their old URLs back.', $counts['renamed'], 'hierarchy-guard' ), number_format_i18n( $counts['renamed'] ) );
+		}
+
+		// Core's Restore, unlike Undo, brings a page back as a draft: its subpages' URLs work, its own doesn't until it is published.
+		if ( null !== $single && $counts['moved'] + $counts['restored'] > 0 && 'draft' === get_post_status( (int) $single['root'] ) ) {
+			/* translators: "It" is the page just restored from the Trash. */
+			$out[] = __( 'It’s a draft now, so visitors can’t see it until you publish it.', 'hierarchy-guard' );
 		}
 
 		return $out;
@@ -595,10 +861,6 @@ final class Notices {
 	private function matches( array $change ): bool {
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read only, to pick the notice text.
 		$raw = isset( $_REQUEST['ids'] ) ? sanitize_text_field( wp_unslash( $_REQUEST['ids'] ) ) : '';
-		if ( '' === $raw ) {
-			// Core's bulk restore redirects without the IDs; only a change made moments ago belongs to it.
-			return time() - (int) $change['time'] <= MINUTE_IN_SECONDS;
-		}
 		$ids = array_map( 'absint', explode( ',', $raw ) );
 		return [] !== array_intersect( $ids, array_map( 'intval', array_keys( (array) $change['roots'] ) ) );
 	}

@@ -5,14 +5,15 @@
 	"scripts": {
 		"build": "wp-scripts build",
 		"start": "wp-scripts start",
-		"lint:js": "wp-scripts lint-js src",
+		"lint:js": "wp-scripts lint-js src --rule '{\"complexity\":[\"error\",9]}'",
 		"lint:style": "wp-scripts lint-style \"src/**/*.scss\" --allow-empty-input",
 		"test:js": "wp-scripts test-unit-js",
 		"wp-env": "wp-env",
 		"env:start": "wp-env start",
 		"env:stop": "wp-env stop",
 		"env:destroy": "wp-env destroy",
-		"test:php": "wp-env run tests-cli --env-cwd=wp-content/plugins/hierarchy-guard vendor/bin/phpunit"
+		"test:php": "wp-env run tests-cli --env-cwd=wp-content/plugins/hierarchy-guard vendor/bin/phpunit",
+		"test:php:multisite": "wp-env run tests-cli --env-cwd=wp-content/plugins/hierarchy-guard env WP_MULTISITE=1 vendor/bin/phpunit --fail-on-skipped"
 	},
 	"devDependencies": {
 		"@wordpress/a11y": "^4.57.0",

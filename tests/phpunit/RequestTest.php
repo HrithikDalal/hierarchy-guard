@@ -19,19 +19,180 @@ final class RequestTest extends WP_UnitTestCase {
 
 	use Trash_Fixtures;
 
+	/**
+	 * Page IDs.
+	 *
+	 * @var array<string,int>
+	 */
+	private array $ids;
+
+	public function set_up(): void {
+		parent::set_up();
+		wp_set_current_user( self::factory()->user->create( [ 'role' => 'administrator' ] ) );
+		$this->ids = $this->make_tree();
+	}
+
 	public function tear_down(): void {
 		$this->end_core_bulk();
+		unset( $_REQUEST['ids'], $_REQUEST['post'] );
 		parent::tear_down();
 	}
 
 	public function test_reads_the_bulk_selection_of_a_trash(): void {
-		$this->start_core_bulk( 'trash', [ 12, 13, 12 ] );
-		$this->assertSame( [ 12, 13 ], Request::core_ids() );
+		$this->start_core_bulk( 'trash', [ $this->ids['about'], $this->ids['team'], $this->ids['about'] ] );
+		$this->assertSame( [ $this->ids['about'], $this->ids['team'] ], Request::core_ids() );
 	}
 
 	public function test_reads_the_ids_list_of_an_undo(): void {
-		$this->start_core_bulk( 'untrash', [ 12, 13 ], true );
-		$this->assertSame( [ 12, 13 ], Request::core_ids() );
+		$this->trash_raw( $this->ids['about'] );
+		$this->trash_raw( $this->ids['team'] );
+		$this->start_core_bulk( 'untrash', [ $this->ids['about'], $this->ids['team'] ], true );
+		$this->assertSame( [ $this->ids['about'], $this->ids['team'] ], Request::core_ids() );
+		$this->assertSame( [ $this->ids['about'], $this->ids['team'] ], Request::restored_ids() );
+	}
+
+	/**
+	 * Selections core's list never sends, each with the IDs core's loop acts
+	 * on: {slug} stands for that page's ID, and the selection goes in the
+	 * post field unless the ids field is named. The pages named next are in
+	 * the Trash when core's loop starts. Where core's get_post() reads a
+	 * value differently by version, the last list is what the loop acts on
+	 * when get_post() reads letters after a number as that number's post,
+	 * as WordPress before 7.1 does.
+	 *
+	 * @return array<string,array{mixed,string,mixed,string[],string[],string[]|null}>
+	 */
+	public static function crafted_selections(): array {
+		return [
+			'as the list sends it'           => [ 'trash', 'post', [ '{about}', '{history}' ], [ 'about', 'history' ] ],
+			'a negative ID'                  => [ 'trash', 'post', [ '{about}', '-{team}', '{history}' ], [ 'about' ] ],
+			'zero'                           => [ 'trash', 'post', [ '0', '{about}' ], [] ],
+			'letters after the number'       => [ 'trash', 'post', [ '{history}abc' ], [ 'history' ] ],
+			'letters after a number in ids'  => [ 'untrash', 'ids', '{about},{team}abc,{history}', [ 'about' ], [ 'about', 'team', 'history' ], [ 'about', 'team', 'history' ] ],
+			'a page someone else is editing' => [ 'trash', 'post', [ '{about}', '{team}', '{history}' ], [ 'about', 'history' ] ],
+			'a page the user may not trash'  => [ 'trash', 'post', [ '{about}', '{company}', '{history}' ], [ 'about' ] ],
+			'an empty selection'             => [ 'trash', 'post', [], [] ],
+			'an empty field'                 => [ 'trash', 'post', '', [] ],
+			'the selection as a string'      => [ 'trash', 'post', '{about}', [] ],
+			'the ids as a list'              => [ 'untrash', 'ids', [ '{about}' ], [] ],
+			'an action in capitals'          => [ 'TRASH', 'post', [ '{about}' ], [] ],
+			'the action as a list'           => [ [ 'trash' ], 'post', [ '{about}' ], [] ],
+			'a page already in the Trash'    => [ 'trash', 'post', [ '{about}', '{history}', '{leadership}' ], [ 'about' ], [ 'history' ] ],
+			'a repeated ID'                  => [ 'trash', 'post', [ '{about}', '{history}', '{about}', '{leadership}' ], [ 'about', 'history' ] ],
+			'a repeat someone else edits'    => [ 'trash', 'post', [ '{team}', '{about}', '{team}', '{history}' ], [ 'about', 'history' ] ],
+			'a trashed page someone edits'   => [ 'trash', 'post', [ '{about}', '{team}', '{history}' ], [ 'about', 'history' ], [ 'team' ] ],
+			'a restore of a page not in it'  => [ 'untrash', 'post', [ '{about}', '{history}', '{leadership}' ], [ 'about' ], [ 'about', 'leadership' ] ],
+			'a repeated restore'             => [ 'untrash', 'ids', '{about},{about},{history}', [ 'about' ], [ 'about', 'history' ] ],
+		];
+	}
+
+	/**
+	 * @dataProvider crafted_selections
+	 *
+	 * @param mixed    $action   The action field.
+	 * @param string   $field    post or ids.
+	 * @param mixed    $value    The selection.
+	 * @param string[] $expected Slugs of the pages core's loop acts on, in order.
+	 * @param string[]      $trashed  Slugs of the pages in the Trash when the loop starts.
+	 * @param string[]|null $lenient  What the loop acts on where get_post() reads "12abc" as post 12; null where it makes no difference.
+	 */
+	public function test_a_crafted_selection_names_only_the_pages_core_acts_on( $action, string $field, $value, array $expected, array $trashed = [], ?array $lenient = null ): void {
+		// Core decides what counts as a post, and its answer for "12abc" changed in 7.1: ask it, rather than a version string.
+		if ( null !== $lenient && get_post( $this->ids['team'] . 'abc' ) instanceof \WP_Post ) {
+			$expected = $lenient;
+		}
+		foreach ( $trashed as $slug ) {
+			$this->trash_raw( $this->ids[ $slug ] );
+		}
+		$other = self::factory()->user->create( [ 'role' => 'editor' ] );
+		update_post_meta( $this->ids['team'], '_edit_lock', time() . ':' . $other );
+		add_filter(
+			'map_meta_cap',
+			fn( array $caps, string $cap, int $user_id, array $args ): array => 'delete_post' === $cap && (int) ( $args[0] ?? 0 ) === $this->ids['company'] ? [ 'do_not_allow' ] : $caps,
+			10,
+			4
+		);
+		$ids                = $this->ids;
+		$replace            = static function ( $item ) use ( $ids ) {
+			return is_string( $item ) ? preg_replace_callback( '/\{(\w+)\}/', static fn( array $m ): string => (string) $ids[ $m[1] ], $item ) : $item;
+		};
+		$GLOBALS['pagenow'] = 'edit.php';
+		$_REQUEST['action'] = $action;
+		$_REQUEST[ $field ] = is_array( $value ) ? array_map( $replace, $value ) : $replace( $value );
+
+		$this->assertSame( array_map( static fn( string $slug ): int => $ids[ $slug ], $expected ), Request::core_ids() );
+	}
+
+	public function test_an_empty_value_is_read_as_core_reads_it_through_get_post(): void {
+		// Core's get_post() reads an empty value as the current global post, and its untrash restores that post.
+		$this->trash_raw( $this->ids['history'] );
+		$this->trash_raw( $this->ids['about'] );
+		$GLOBALS['post']    = get_post( $this->ids['history'] );
+		$GLOBALS['pagenow'] = 'edit.php';
+		$_REQUEST['action'] = 'untrash';
+		$_REQUEST['post']   = [ '0', (string) $this->ids['about'] ];
+
+		try {
+			$this->assertSame( [ $this->ids['history'], $this->ids['about'] ], Request::core_ids() );
+		} finally {
+			unset( $GLOBALS['post'] );
+		}
+	}
+
+	public function test_a_restore_passes_no_page_over_for_being_edited(): void {
+		update_post_meta( $this->ids['team'], '_edit_lock', time() . ':' . self::factory()->user->create( [ 'role' => 'editor' ] ) );
+		$this->trash_raw( $this->ids['about'] );
+		$this->trash_raw( $this->ids['team'] );
+
+		$this->start_core_bulk( 'untrash', [ $this->ids['about'], $this->ids['team'] ] );
+
+		$this->assertSame( [ $this->ids['about'], $this->ids['team'] ], Request::core_ids(), 'Core’s untrash loop has no lock check.' );
+		$this->untrash_raw( $this->ids['about'] );
+		$this->untrash_raw( $this->ids['team'] );
+		$this->start_core_bulk( 'trash', [ $this->ids['about'], $this->ids['team'] ] );
+		$this->assertSame( [ $this->ids['about'] ], Request::core_ids() );
+		$this->assertSame( [], Request::restored_ids(), 'Not a restore.' );
+	}
+
+	public function test_the_selection_is_read_on_the_list_s_load_before_core_s_loop_changes_it(): void {
+		global $wp_filter;
+		$registered = false;
+		foreach ( $wp_filter['load-edit.php']->callbacks[10] ?? [] as $callback ) {
+			$registered = $registered || [ Request::class, 'prime' ] === $callback['function'];
+		}
+		$this->assertTrue( $registered, 'The plugin reads it on load-edit.php.' );
+		$GLOBALS['pagenow'] = 'edit.php';
+		$_REQUEST['action'] = 'trash';
+		$_REQUEST['post']   = [ (string) $this->ids['history'], (string) $this->ids['leadership'] ];
+
+		Request::prime();
+		$this->trash_raw( $this->ids['history'] );
+
+		$this->assertSame( [ $this->ids['history'], $this->ids['leadership'] ], Request::core_ids(), 'Core trashing the first page doesn’t make it one core stops at.' );
+	}
+
+	public function test_a_selection_is_read_once_until_it_changes(): void {
+		$checks = 0;
+		add_filter(
+			'map_meta_cap',
+			static function ( array $caps, string $cap ) use ( &$checks ): array {
+				if ( 'delete_post' === $cap ) {
+					++$checks;
+				}
+				return $caps;
+			},
+			10,
+			2
+		);
+
+		$this->start_core_bulk( 'trash', [ $this->ids['about'], $this->ids['team'] ] );
+		Request::core_ids();
+		Request::core_ids();
+
+		$this->assertSame( 2, $checks, 'One check per page, for the first read only.' );
+		$_REQUEST['post'] = [ (string) $this->ids['history'] ];
+		$this->assertSame( [ $this->ids['history'] ], Request::core_ids(), 'A different selection is read again.' );
+		$this->assertSame( 3, $checks );
 	}
 
 	public function test_reads_the_selection_of_a_bulk_edit_in_its_order(): void {
@@ -44,6 +205,14 @@ final class RequestTest extends WP_UnitTestCase {
 
 		$GLOBALS['pagenow'] = 'post.php';
 		$this->assertSame( [], Request::bulk_edit_ids(), 'Only the list screen saves a selection.' );
+	}
+
+	public function test_a_bulk_edit_reads_its_selection_as_core_does(): void {
+		$this->start_core_bulk( 'edit', [] );
+		$_REQUEST['bulk_edit'] = 'Update';
+		$_REQUEST['post']      = [ '-' . $this->ids['history'], (string) $this->ids['about'], '0', 'abc' ];
+
+		$this->assertSame( [ $this->ids['about'] ], Request::bulk_edit_ids(), 'Core reads -history as -history, which names no page.' );
 	}
 
 	public function test_a_bulk_edit_selection_is_read_once_until_it_changes(): void {
@@ -80,16 +249,16 @@ final class RequestTest extends WP_UnitTestCase {
 	}
 
 	public function test_other_screens_and_actions_are_ignored(): void {
-		$this->start_core_bulk( 'edit', [ 12 ] );
+		$this->start_core_bulk( 'edit', [ $this->ids['about'] ] );
 		$this->assertSame( [], Request::core_ids(), 'Not a trash or untrash.' );
 
-		$this->start_core_bulk( 'trash', [ 12 ] );
+		$this->start_core_bulk( 'trash', [ $this->ids['about'] ] );
 		$_REQUEST['filter_action'] = 'Filter';
 		$this->assertSame( [], Request::core_ids(), 'The Filter button runs no bulk action.' );
 
 		$this->end_core_bulk();
 		$_REQUEST['action'] = 'trash';
-		$_REQUEST['post']   = [ '12' ];
+		$_REQUEST['post']   = [ (string) $this->ids['about'] ];
 		$this->assertSame( [], Request::core_ids(), 'Only the list screen loops over a selection.' );
 	}
 }

@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import apiFetch from '@wordpress/api-fetch';
 import { speak } from '@wordpress/a11y';
 import { setLocaleData } from '@wordpress/i18n';
+import config from '../../common/config';
 import bindTree from '..';
 import { child, coreRow, mountScreen, page } from './fixture';
 
@@ -51,6 +52,12 @@ const topLevel = () =>
 
 describe( 'the tree grid', () => {
 	let fetchChildren;
+
+	beforeEach( () => {
+		// As the server prints them by default.
+		config.cap = 1000;
+		config.namespace = 'hierarchy-guard/v1';
+	} );
 
 	beforeEach( () => {
 		fetchChildren = vi.fn( ( id, number ) =>
@@ -219,7 +226,7 @@ describe( 'the tree grid', () => {
 		expect( rows().pop().id ).toBe( '' );
 	} );
 
-	it( 'says past the cap that only the first are shown', async () => {
+	it( 'says past the cap that only the oldest are shown', async () => {
 		fetchChildren = vi.fn( () =>
 			Promise.resolve(
 				page( [ child( 30, 'Last' ) ], 1000, false, true )
@@ -233,7 +240,28 @@ describe( 'the tree grid', () => {
 		expect( row( 30 ).hasAttribute( 'aria-posinset' ) ).toBe( false );
 		expect(
 			document.querySelector( '.hierarchy-guard-capped' ).textContent
-		).toBe( 'Only the first 1,000 subpages are shown.' );
+		).toBe( 'Only the 1,000 oldest subpages are shown.' );
+		expect( {
+			...row( 9 ).querySelector( '.hierarchy-guard-cell' ).dataset,
+		} ).toMatchObject( { children: '1000', capped: '1' } );
+	} );
+
+	it( 'counts a row again from a load, no longer past the cap', async () => {
+		// As the server printed it while it had more than the cap.
+		const cell = row( 9 ).querySelector( '.hierarchy-guard-cell' );
+		cell.dataset.children = '1000';
+		cell.dataset.capped = '1';
+		const tree = bindTree( document, () =>
+			Promise.resolve( page( [ child( 30, 'Last' ) ], 128, true ) )
+		);
+
+		await tree.toggle( row( 9 ) );
+
+		expect( { ...cell.dataset } ).toMatchObject( {
+			children: '128',
+			capped: '0',
+		} );
+		expect( cell.textContent ).toBe( '128 subpages' );
 	} );
 
 	it( 'collapses every open row without a request', async () => {
@@ -782,6 +810,8 @@ describe( 'the tree grid', () => {
 		// Core's row actions, "Trash | View subpages", as the list prints them.
 		row( 4 ).querySelector( '.row-actions' ).innerHTML =
 			'<span class="trash"><a href="post.php?post=4&amp;action=trash" class="submitdelete">Trash</a> | </span><span class="hierarchy_guard_subpages"><a href="edit.php?post_type=page&amp;hierarchy_guard_under=4">View subpages</a></span>';
+		// As the server printed it while it had more than the cap.
+		row( 4 ).querySelector( '.hierarchy-guard-cell' ).dataset.capped = '1';
 		const tree = bindTree( document, () =>
 			Promise.resolve( page( [], 0 ) )
 		);
@@ -803,6 +833,7 @@ describe( 'the tree grid', () => {
 			'<span aria-hidden="true">—</span><span class="screen-reader-text">No subpages</span>'
 		);
 		expect( cell.dataset.children ).toBe( '0' );
+		expect( cell.dataset.capped ).toBe( '0' );
 		expect( row( 4 ).querySelector( '.row-actions' ).textContent ).toBe(
 			'Trash'
 		);
@@ -833,6 +864,27 @@ describe( 'the tree grid', () => {
 				row( 4 ).querySelector( '.hierarchy-guard-toggle .dashicons' )
 					.className
 			).toBe( 'dashicons dashicons-arrow-left-alt2' );
+		} finally {
+			setLocaleData( { 'text direction\u0004ltr': [ 'ltr' ] } );
+		}
+	} );
+
+	it( 'swaps left and right right to left, as the toggle’s arrow does', async () => {
+		setLocaleData( { 'text direction\u0004ltr': [ 'rtl' ] } );
+		try {
+			bindTree( document, fetchChildren );
+			row( 4 ).focus();
+
+			press( row( 4 ), 'ArrowLeft' );
+			await settle();
+			expect( row( 4 ).getAttribute( 'aria-expanded' ) ).toBe( 'true' );
+			press( row( 4 ), 'ArrowLeft' );
+			expect( document.activeElement ).toBe( row( 5 ) );
+
+			press( row( 5 ), 'ArrowRight' );
+			expect( document.activeElement ).toBe( row( 4 ) );
+			press( row( 4 ), 'ArrowRight' );
+			expect( row( 4 ).getAttribute( 'aria-expanded' ) ).toBe( 'false' );
 		} finally {
 			setLocaleData( { 'text direction\u0004ltr': [ 'ltr' ] } );
 		}
@@ -1191,6 +1243,29 @@ describe( 'the tree grid', () => {
 			expect.any( String ),
 			'You can’t view these subpages.',
 			'Show more · 0 of 128 subpages shown',
+			expect.any( String ),
+		] );
+	} );
+
+	it( 'says under a row the server opened past the cap that only the oldest are shown', () => {
+		config.cap = 2;
+		mountScreen(
+			coreRow( {
+				id: 9,
+				title: 'Locations',
+				children: 2,
+				capped: true,
+				open: 1,
+				extra: '<span aria-hidden="true"> · </span><span class="hierarchy-guard-capped">Only the 2 oldest subpages are shown.</span>',
+			} ) + coreRow( { id: 8, title: 'Contact', position: 2 } )
+		);
+
+		bindTree( document, fetchChildren );
+		config.cap = 1000;
+
+		expect( rows().map( ( item ) => item.textContent ) ).toEqual( [
+			expect.any( String ),
+			'Only the 2 oldest subpages are shown.',
 			expect.any( String ),
 		] );
 	} );

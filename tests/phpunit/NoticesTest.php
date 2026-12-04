@@ -16,6 +16,7 @@ use HierarchyGuard\Redirects\Providers;
 use HierarchyGuard\Post_Types;
 use HierarchyGuard\Settings;
 use HierarchyGuard\Trash\Change_Log;
+use WP_HTML_Decoder;
 use WP_UnitTestCase;
 
 /**
@@ -42,7 +43,7 @@ final class NoticesTest extends WP_UnitTestCase {
 		parent::set_up();
 		delete_option( Settings::OPTION );
 		Post_Types::reset();
-		Change_Log::reset_request();
+		Harness::new_request();
 		$this->admin = self::factory()->user->create( [ 'role' => 'administrator' ] );
 		wp_set_current_user( $this->admin );
 		$this->log          = new Change_Log();
@@ -255,12 +256,47 @@ final class NoticesTest extends WP_UnitTestCase {
 		$this->assertSame( $this->core_messages(), $this->notice->append( $this->core_messages(), [ 'trashed' => 1 ] ), 'Another post type.' );
 	}
 
-	public function test_a_bulk_restore_without_ids_matches_a_change_made_moments_ago(): void {
+	public function test_a_restore_notice_without_ids_matches_no_change(): void {
 		$this->change( 'restore', [ $this->about( [ 'counts' => [ 'moved' => 2 ] ] ) ] );
 
-		$messages = $this->notice->append( $this->core_messages(), [ 'untrashed' => 2 ] );
+		$this->assertSame( $this->core_messages(), $this->notice->append( $this->core_messages(), [ 'untrashed' => 2 ] ), 'However recent the change, nothing names its page.' );
+	}
 
+	public function test_a_bulk_restore_carries_the_ids_it_restored_back_to_the_list(): void {
+		global $wp_filter;
+		$registered = false;
+		foreach ( $wp_filter['load-edit.php']->callbacks[10] ?? [] as $callback ) {
+			if ( is_array( $callback['function'] ) && $callback['function'][0] instanceof Notices && 'carry_restored_ids' === $callback['function'][1] ) {
+				$registered = true;
+			}
+		}
+		$this->assertTrue( $registered, 'The plugin hooks it.' );
+		$this->trash_raw( $this->ids['about'] );
+		$this->trash_raw( $this->ids['history'] );
+		$this->start_core_bulk( 'untrash', [ $this->ids['about'], $this->ids['history'] ] );
+		$list = admin_url( 'edit.php?post_type=page&untrashed=2' );
+
+		$this->notice->carry_restored_ids();
+
+		$location = apply_filters( 'wp_redirect', $list, 302 ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Core's filter, run the way wp_redirect() runs it.
+		$this->assertSame( add_query_arg( 'ids', $this->ids['about'] . ',' . $this->ids['history'], $list ), $location );
+
+		$this->end_core_bulk();
+		Harness::new_request();
+		$this->change( 'restore', [ $this->about( [ 'counts' => [ 'moved' => 2 ] ] ) ] );
+		$_REQUEST['ids'] = (string) wp_parse_args( (string) wp_parse_url( $location, PHP_URL_QUERY ) )['ids'];
+		$messages        = $this->notice->append( $this->core_messages(), [ 'untrashed' => 2 ] );
 		$this->assertStringEndsWith( '2 subpages moved back under “About”.', $messages['page']['untrashed'] );
+	}
+
+	public function test_a_bulk_trash_s_redirect_is_left_as_core_builds_it(): void {
+		$this->start_core_bulk( 'trash', [ $this->ids['about'] ] );
+		$list = admin_url( 'edit.php?post_type=page&paged=2' );
+
+		$this->notice->carry_restored_ids();
+
+		$this->assertSame( $list, apply_filters( 'wp_redirect', $list, 302 ), 'Core adds a trash’s IDs itself.' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Core's filter, run the way wp_redirect() runs it.
+		$this->end_core_bulk();
 	}
 
 	public function test_a_save_change_leaves_core_s_trash_and_restore_notices_alone(): void {
@@ -287,7 +323,7 @@ final class NoticesTest extends WP_UnitTestCase {
 
 		$notice = $this->notice->urls_notice( $change );
 		$this->assertSame( 'warning', $notice['type'] );
-		$this->assertStringStartsWith( '4 old URLs now show “Page not found”. <a href="', $notice['message'] );
+		$this->assertStringStartsWith( '4 old URLs may now show “Page not found”. <a href="', $notice['message'] );
 		$this->assertStringContainsString( '/hierarchy-guard/v1/changes/' . $change['id'] . '/csv', $notice['message'] );
 
 		update_option( Settings::OPTION, [ 'serve_redirects' => true ] );
@@ -313,7 +349,7 @@ final class NoticesTest extends WP_UnitTestCase {
 		$this->assertStringContainsString( 'notice-warning', $html );
 		$this->assertStringContainsString( 'hierarchy-guard-urls', $html );
 		$this->assertStringContainsString( 'is-dismissible', $html );
-		$this->assertStringContainsString( '4 old URLs now show “Page not found”.', $html );
+		$this->assertStringContainsString( '4 old URLs may now show “Page not found”.', $html );
 		$this->assertStringContainsString( 'changes/' . $change['id'] . '/csv', $html, 'Without JavaScript the link downloads the CSV.' );
 		$this->assertStringContainsString( 'download>Download redirects (CSV)</a>', $html );
 		$this->assertSame( 0, did_action( 'hierarchy_guard_list_script' ) - $before, 'The edit screen needs no list script.' );
@@ -354,13 +390,13 @@ final class NoticesTest extends WP_UnitTestCase {
 			),
 		];
 		foreach ( $saves as $where => $save ) {
-			Change_Log::reset_request();
+			Harness::new_request();
 			$save();
 			$change = $this->log->latest( $this->admin );
 			$this->assertSame( 'save', $change['action'], $where );
 			$this->assertNotNull( $this->notice->urls_notice( $change ), $where . ': the save changed URLs.' );
 
-			Change_Log::reset_request();
+			Harness::new_request();
 			$this->assertSame( '', $this->rendered_on_edit( $this->ids['about'] ), $where . ': a later visit to the classic edit screen.' );
 		}
 	}
@@ -370,13 +406,13 @@ final class NoticesTest extends WP_UnitTestCase {
 		$this->bulk_edit( [ $this->ids['about'] ], 0 );
 		$change = $this->log->latest( $this->admin );
 		// Core redirects back to the Pages list.
-		Change_Log::reset_request();
+		Harness::new_request();
 		$before = did_action( 'hierarchy_guard_list_script' );
 
 		$html = $this->rendered();
 
 		$this->assertStringContainsString( 'hierarchy-guard-urls', $html );
-		$this->assertStringContainsString( '4 old URLs now show “Page not found”.', $html );
+		$this->assertStringContainsString( '4 old URLs may now show “Page not found”.', $html );
 		$this->assertStringContainsString( 'data-change="' . $change['id'] . '"', $html );
 		$this->assertSame( 1, did_action( 'hierarchy_guard_list_script' ) - $before, 'The list script turns its link into the modal’s button.' );
 		$this->assertStringNotContainsString( 'hierarchy-guard-nudge', $html, 'Never beside the nudge.' );
@@ -396,11 +432,11 @@ final class NoticesTest extends WP_UnitTestCase {
 				]
 			)
 		);
-		Change_Log::reset_request();
+		Harness::new_request();
 		$this->assertStringNotContainsString( 'hierarchy-guard-urls', $this->rendered(), 'Quick Edit showed it in place.' );
 
 		$this->bulk_edit( [ $this->ids['about'] ], 0 );
-		Change_Log::reset_request();
+		Harness::new_request();
 		register_post_type(
 			'doc',
 			[
@@ -424,7 +460,7 @@ final class NoticesTest extends WP_UnitTestCase {
 
 	public function test_trash_sentences_for_one_page(): void {
 		$this->assertSame( [ '1 subpage moved up under “Company”.' ], Notices::sentences( $this->change( 'trash', [ $this->about( [ 'counts' => [ 'moved' => 1 ] ] ) ] ) ) );
-		Change_Log::reset_request();
+		Harness::new_request();
 		$this->assertSame(
 			[ '3 subpages are now top-level pages.' ],
 			Notices::sentences(
@@ -441,7 +477,7 @@ final class NoticesTest extends WP_UnitTestCase {
 				)
 			)
 		);
-		Change_Log::reset_request();
+		Harness::new_request();
 		$this->assertSame(
 			[ '4 subpages moved to the Trash too.', '1 subpage stayed where it is.' ],
 			Notices::sentences(
@@ -461,7 +497,7 @@ final class NoticesTest extends WP_UnitTestCase {
 				)
 			)
 		);
-		Change_Log::reset_request();
+		Harness::new_request();
 		$this->assertSame(
 			[ 'Its 2 subpages stayed where they are.' ],
 			Notices::sentences(
@@ -478,9 +514,9 @@ final class NoticesTest extends WP_UnitTestCase {
 				)
 			)
 		);
-		Change_Log::reset_request();
+		Harness::new_request();
 		$this->assertSame(
-			[ '1 subpage moved up under “Company”.', '1 subpage you don’t have permission to change stayed where it is.', 'The rest are still moving in the background.' ],
+			[ '1 subpage moved up under “Company”.', '1 subpage you don’t have permission to change stayed where it is.' ],
 			Notices::sentences(
 				$this->change(
 					'trash',
@@ -499,7 +535,7 @@ final class NoticesTest extends WP_UnitTestCase {
 				)
 			)
 		);
-		Change_Log::reset_request();
+		Harness::new_request();
 		$this->assertSame(
 			[ '1,200 subpages moved up under “Company”.', 'There were more than 1,000 subpages, so they moved up instead of going to the Trash.' ],
 			Notices::sentences(
@@ -535,9 +571,18 @@ final class NoticesTest extends WP_UnitTestCase {
 		$this->assertSame( [ '3 subpages moved up one level.' ], Notices::sentences( $change ) );
 	}
 
+	public function test_a_change_neither_trash_nor_restore_is_never_told_as_a_trash(): void {
+		$change = $this->change( Change_Log::ACTION_TRASH, [ $this->about( [ 'counts' => [ 'moved' => 1 ] ] ) ] );
+		$this->assertSame( [ '1 subpage moved up under “Company”.' ], Notices::sentences( $change ), 'Precondition: a trash is told.' );
+		$change['action'] = Change_Log::ACTION_SAVE;
+
+		$this->expectException( \UnhandledMatchError::class );
+		Notices::sentences( $change );
+	}
+
 	public function test_restore_sentences(): void {
 		$this->assertSame(
-			[ '2 subpages moved back under “About”.', '3 subpages were restored with it.', '1 subpage couldn’t be brought back and stayed where it is.', '1 subpage couldn’t get its old URL back.' ],
+			[ '2 subpages moved back under “About”.', '3 subpages were restored with it.', '1 subpage couldn’t be restored and stayed where it is.', '1 subpage couldn’t get its old URL back.' ],
 			Notices::sentences(
 				$this->change(
 					'restore',
@@ -557,7 +602,7 @@ final class NoticesTest extends WP_UnitTestCase {
 			)
 		);
 
-		Change_Log::reset_request();
+		Harness::new_request();
 		$change = $this->change(
 			'restore',
 			[
@@ -569,6 +614,24 @@ final class NoticesTest extends WP_UnitTestCase {
 			]
 		);
 		$this->assertSame( [ '1 subpage moved back under its parent.', '2 subpages were restored too.' ], Notices::sentences( $change ) );
+	}
+
+	public function test_a_restore_that_leaves_the_parent_a_draft_says_visitors_can_t_see_it_until_it_is_published(): void {
+		$restored = $this->change( 'restore', [ $this->about( [ 'counts' => [ 'moved' => 2 ] ] ) ] );
+		$this->assertSame( [ '2 subpages moved back under “About”.' ], Notices::sentences( $restored ), 'Undo brings it back published.' );
+
+		wp_update_post(
+			[
+				'ID'          => $this->ids['about'],
+				'post_status' => 'draft',
+			]
+		);
+
+		$this->assertSame(
+			[ '2 subpages moved back under “About”.', 'It’s a draft now, so visitors can’t see it until you publish it.' ],
+			Notices::sentences( $restored ),
+			'Core’s Restore brings it back as a draft.'
+		);
 	}
 
 	public function test_the_fallback_sentence_agrees_with_the_cap(): void {
@@ -602,8 +665,52 @@ final class NoticesTest extends WP_UnitTestCase {
 				),
 			]
 		);
+		$queue  = new Queue();
+		$queue->save( $this->waiting_job( $change['id'], 0, [ 'trashed' => 25 ] ) );
 
-		$this->assertSame( [ '25 subpages moved to the Trash too.', 'The rest are still going to the Trash in the background.' ], Notices::sentences( $change ) );
+		$this->assertSame( [ '25 subpages moved to the Trash too.', 'The rest are still going to the Trash in the background.' ], $this->notice->told( $change ) );
+		$this->assertSame( [ '25 subpages moved to the Trash too.' ], Notices::sentences( $change ), 'What happened, without what still runs.' );
+		$queue->delete( $this->ids['about'] );
+	}
+
+	public function test_a_job_a_newer_offer_replaced_says_nothing_of_the_rest(): void {
+		$change = $this->change(
+			'restore',
+			[
+				$this->about(
+					[
+						'counts' => [ 'moved' => 2 ] ,
+						'job'    => true,
+					]
+				),
+			]
+		);
+		$queue  = new Queue();
+		$queue->offer( $this->waiting_job( 'a-later-change', 40, [] ) );
+
+		$this->assertSame( [ '2 subpages moved back under “About”.' ], $this->notice->told( $change ), 'The replaced restore never runs.' );
+		$this->assertSame( [], $this->notice->progress_sentences( 'page' ) );
+
+		$queue->offer( $this->waiting_job( $change['id'], 40, [] ) );
+		$this->assertSame( [ '2 subpages moved back under “About”.', 'The rest are still moving in the background.' ], $this->notice->told( $change ), 'Its own offer still waits.' );
+		$queue->discard_offer( $this->ids['about'] );
+	}
+
+	/**
+	 * A queued job of about's for a change.
+	 *
+	 * @param string            $change_id Change ID.
+	 * @param int               $total     Subpages in all.
+	 * @param array<string,int> $counts    Counts so far.
+	 * @return array<string,mixed>
+	 */
+	private function waiting_job( string $change_id, int $total, array $counts ): array {
+		return [
+			'root'   => $this->ids['about'],
+			'change' => $change_id,
+			'total'  => $total,
+			'counts' => array_merge( Change_Log::empty_counts(), $counts ),
+		];
 	}
 
 	public function test_core_s_notice_keeps_what_happened_and_leaves_the_urls_to_their_own_notice(): void {
@@ -644,10 +751,104 @@ final class NoticesTest extends WP_UnitTestCase {
 		$notice = $this->urls_notice();
 
 		$this->assertSame( 'warning', $notice['type'] );
-		$this->assertStringStartsWith( '3 old URLs now show “Page not found”. <a href="', $notice['message'] );
+		$this->assertStringStartsWith( '3 old URLs may now show “Page not found”. <a href="', $notice['message'] );
 		$this->assertStringContainsString( 'class="hierarchy-guard-view-redirects"', $notice['message'] );
 		$this->assertStringEndsWith( 'download>Download redirects (CSV)</a><span aria-hidden="true"> ·</span> <a href="' . esc_url( admin_url( 'options-general.php?page=hierarchy-guard#hierarchy-guard-redirects' ) ) . '">Set up redirects</a>', $notice['message'], 'View comes first, as in the other two notices.' );
 		$this->assertStringContainsString( 'format=generic', $notice['message'] );
+	}
+
+	public function test_the_notice_of_a_change_is_one_model_by_what_handles_the_type_s_redirects(): void {
+		register_post_type(
+			'hg_hidden',
+			[
+				'public'             => true,
+				'hierarchical'       => true,
+				'publicly_queryable' => false,
+			]
+		);
+		$setup = admin_url( 'options-general.php?page=hierarchy-guard#hierarchy-guard-redirects' );
+		$this->trash_about();
+		$change = $this->log->latest( $this->admin );
+
+		$this->assertSame(
+			[
+				'status'   => 'warning',
+				'sentence' => '3 old URLs may now show “Page not found”.',
+				'view'     => 'View redirects (3)',
+				'setup'    => $setup,
+			],
+			$this->notice->change_notice( $change )
+		);
+
+		update_option( Settings::OPTION, [ 'serve_redirects' => true ] );
+		$this->assertSame(
+			[
+				'status'   => 'success',
+				'sentence' => '3 old URLs now redirect to their new pages.',
+				'view'     => '',
+				'setup'    => '',
+			],
+			$this->notice->change_notice( $change )
+		);
+		$this->assertSame( 'warning', Notices::notice_model( 3, '3', 'hg_hidden', null )['status'], 'A type the server doesn\'t serve, though built-in redirects are on.' );
+		$this->assertSame( '', Notices::notice_model( 3, '3', 'hg_hidden', null )['setup'], 'No setting changes that, so nothing is offered.' );
+
+		$this->with_provider();
+		$this->assertSame(
+			[
+				'status'   => 'success',
+				'sentence' => '3 old URLs now redirect to their new pages.',
+				'view'     => '',
+				'setup'    => '',
+			],
+			$this->notice->change_notice( $change ),
+			'Built-in redirects come first.'
+		);
+		delete_option( Settings::OPTION );
+		$this->assertSame(
+			[
+				'status'   => 'info',
+				'sentence' => '3 URLs changed. Add their redirects in Redirection.',
+				'view'     => 'View redirects (3)',
+				'setup'    => '',
+			],
+			$this->notice->change_notice( $change )
+		);
+		$this->assertSame( '3 URLs changed. Add their redirects in your redirect plugin.', Notices::notice_model( 3, '3', 'page', [ 'name' => '' ] )['sentence'], 'A plugin without a name.' );
+		$this->assertSame( '1 URL changed. Add its redirect in Redirection.', Notices::notice_model( 1, '1', 'page', [ 'name' => 'Redirection' ] )['sentence'] );
+		unregister_post_type( 'hg_hidden' );
+	}
+
+	public function test_setting_redirects_up_leads_to_what_stops_the_server_for_a_user_who_can(): void {
+		$switch = admin_url( 'options-general.php?page=hierarchy-guard#hierarchy-guard-redirects' );
+		$tab    = admin_url( 'options-general.php?page=hierarchy-guard&tab=redirects' );
+		$this->set_permalink_structure( '/%postname%/' );
+
+		$this->assertSame( $switch, Notices::setup_url( null ), 'Built-in redirects off: their checkbox.' );
+		$this->assertSame( '', Notices::setup_url( [ 'name' => 'Redirection' ] ), 'A redirect plugin handles them.' );
+
+		update_option( Settings::OPTION, [ 'serve_redirects' => true ] );
+		$this->assertSame( '', Notices::setup_url( null ), 'Built-in redirects serve them.' );
+
+		$this->set_permalink_structure( '' );
+		$this->assertSame( $tab, Notices::setup_url( null ), 'Plain permalinks: the Redirects tab, whose notice names them and links to Permalink settings.' );
+		delete_option( Settings::OPTION );
+		$this->assertSame( $tab, Notices::setup_url( null ), 'Plain permalinks and built-in redirects off: the Redirects tab, which names both.' );
+		update_option( Settings::OPTION, [ 'serve_redirects' => true ] );
+		$this->assertSame( '', Notices::setup_url( [ 'name' => 'Redirection' ] ) );
+
+		wp_set_current_user( self::factory()->user->create( [ 'role' => 'editor' ] ) );
+		$this->assertSame( '', Notices::setup_url( null ), 'Only a user who can open the settings.' );
+	}
+
+	public function test_under_plain_permalinks_the_nudge_leads_to_the_redirects_tab(): void {
+		$this->record_an_old_url();
+		update_option( Settings::OPTION, [ 'serve_redirects' => true ] );
+		$this->set_permalink_structure( '' );
+
+		$this->assertSame( 1, preg_match( '#<a href="([^"]*)">Set up redirects</a>#', $this->rendered(), $link ) );
+		// esc_url() writes the ampersand as &#038;, and wp_admin_notice()'s wp_kses_post() on 7.1 writes it again as &amp;: a browser reads either as &.
+		$this->assertSame( admin_url( 'options-general.php?page=hierarchy-guard&tab=redirects' ), WP_HTML_Decoder::decode_attribute( $link[1] ) );
 	}
 
 	public function test_an_editor_is_not_offered_the_settings(): void {
@@ -707,6 +908,78 @@ final class NoticesTest extends WP_UnitTestCase {
 		$this->assertStringStartsWith( '2 page moved to the Trash. 3 subpages moved up one level.', sprintf( $messages['page']['trashed'], '2' ) );
 	}
 
+	public function test_a_waiting_job_shown_with_neither_its_run_nor_the_watchdog_scheduled_schedules_them(): void {
+		$queue = new Queue();
+		$id    = $this->change( 'trash', [ $this->about( [ 'job' => true ] ) ] )['id'];
+		$queue->save(
+			[
+				'root'   => $this->ids['about'],
+				'change' => $id,
+				'total'  => 40,
+				'counts' => array_merge( Change_Log::empty_counts(), [ 'moved' => 25 ] ),
+			]
+		);
+		wp_unschedule_hook( Queue::HOOK );
+		wp_unschedule_hook( Queue::WATCHDOG );
+
+		$this->assertCount( 1, $this->notice->progress_sentences( 'page' ), 'Precondition: the job is shown.' );
+		$this->assertFalse( wp_next_scheduled( Queue::WATCHDOG ), 'Building the sentences schedules nothing.' );
+		$this->rendered();
+
+		$this->assertTrue( $queue->is_scheduled() );
+		$this->assertNotFalse( wp_next_scheduled( Queue::WATCHDOG ) );
+
+		wp_unschedule_hook( Queue::HOOK );
+		$this->rendered();
+		$this->assertFalse( $queue->is_scheduled(), 'With the watchdog still scheduled, the job is not lost: nothing more is scheduled.' );
+
+		$queue->delete( $this->ids['about'] );
+		wp_unschedule_hook( Queue::WATCHDOG );
+	}
+
+	/**
+	 * @runInSeparateProcess
+	 * @preserveGlobalState disabled
+	 */
+	public function test_waiting_jobs_shown_check_the_schedule_once_and_ask_action_scheduler_only_without_a_watchdog(): void {
+		require_once __DIR__ . '/stubs/action-scheduler.php';
+		Action_Scheduler_Stub::$on = true;
+		$queue                     = new Queue();
+		$team                      = array_merge( $this->about( [ 'job' => true ] ), [ 'root' => $this->ids['team'] ] );
+		$id                        = $this->change( 'trash', [ $this->about( [ 'job' => true ] ), $team ] )['id'];
+		foreach ( [ $this->ids['about'], $this->ids['team'] ] as $root ) {
+			$queue->save(
+				[
+					'root'   => $root,
+					'change' => $id,
+					'total'  => 40,
+					'counts' => array_merge( Change_Log::empty_counts(), [ 'moved' => 25 ] ),
+				]
+			);
+		}
+		wp_unschedule_hook( Queue::WATCHDOG );
+		$render = function (): void {
+			set_current_screen( 'edit-page' );
+			ob_start();
+			( new Notices( $this->log, new Queue(), new Pairs(), new Providers() ) )->render();
+			ob_end_clean();
+		};
+
+		$this->assertCount( 2, $this->notice->progress_sentences( 'page' ), 'Precondition: both jobs are shown.' );
+		$render();
+		$this->assertSame( 1, Action_Scheduler_Stub::$asked, 'Once for both jobs.' );
+		$this->assertSame( [ Queue::HOOK ], Action_Scheduler_Stub::$queued );
+
+		Action_Scheduler_Stub::$asked = 0;
+		$render();
+		$this->assertSame( 0, Action_Scheduler_Stub::$asked, 'With the watchdog scheduled, Action Scheduler is not asked.' );
+
+		foreach ( [ $this->ids['about'], $this->ids['team'] ] as $root ) {
+			$queue->delete( $root );
+		}
+		wp_unschedule_hook( Queue::WATCHDOG );
+	}
+
 	public function test_progress_is_shown_while_the_batch_runs_and_not_on_the_landing_load(): void {
 		$queue = new Queue();
 		$id    = $this->change( 'trash', [ $this->about( [ 'job' => true ] ) ] )['id'];
@@ -751,7 +1024,7 @@ final class NoticesTest extends WP_UnitTestCase {
 		);
 		$this->assertSame( [ 'Still moving the subpages of “About” to the Trash in the background: 7 done so far.' ], $this->notice->progress_sentences( 'page' ) );
 
-		Change_Log::reset_request();
+		Harness::new_request();
 		$id = $this->change( 'restore', [ $this->about( [ 'job' => true ] ) ] )['id'];
 		$queue->save(
 			[
@@ -763,6 +1036,79 @@ final class NoticesTest extends WP_UnitTestCase {
 		);
 		$this->assertSame( [ 'Still restoring the subpages of “About” in the background: 3 of 9 done.' ], $this->notice->progress_sentences( 'page' ) );
 		$queue->delete( $this->ids['about'] );
+	}
+
+	public function test_a_job_whose_step_keeps_failing_says_the_work_stopped_and_what_to_do(): void {
+		$queue = new Queue();
+		$id    = $this->change( 'trash', [ $this->about( [ 'job' => true ] ) ] )['id'];
+		$job   = $this->waiting_job( $id, 40, [ 'moved' => 25 ] );
+		$queue->save( $job );
+		$this->log->update(
+			array_merge(
+				$job,
+				[
+					'user'     => $this->admin,
+					'kept_ids' => [],
+				]
+			),
+			true,
+			true
+		);
+
+		$this->assertSame( [ 'Moving the subpages of “About” stopped because of an error: run `wp hierarchy-guard process-jobs` to try again, or restore the page.' ], $this->notice->progress_sentences( 'page' ) );
+		$this->assertSame( [ '25 subpages moved up under “Company”.' ], $this->notice->told( $this->log->latest( $this->admin ) ), 'Nothing says the rest are still moving.' );
+
+		Harness::new_request();
+		$id  = $this->change( 'restore', [ $this->about( [ 'job' => true ] ) ] )['id'];
+		$job = $this->waiting_job( $id, 9, [ 'restored' => 3 ] );
+		$queue->save( $job );
+		$this->log->update(
+			array_merge(
+				$job,
+				[
+					'user'     => $this->admin,
+					'kept_ids' => [],
+				]
+			),
+			true,
+			true
+		);
+		$this->assertSame( [ 'Restoring the subpages of “About” stopped because of an error: run `wp hierarchy-guard process-jobs` to try again.' ], $this->notice->progress_sentences( 'page' ) );
+		$queue->delete( $this->ids['about'] );
+	}
+
+	public function test_the_stopped_notice_shows_the_command_as_code(): void {
+		$queue = new Queue();
+		$id    = $this->change( 'trash', [ $this->about( [ 'job' => true ] ) ] )['id'];
+		$job   = array_merge(
+			$this->waiting_job( $id, 40, [ 'moved' => 25 ] ),
+			[
+				'user'     => $this->admin,
+				'kept_ids' => [],
+			]
+		);
+		$queue->save( $job );
+		$this->log->update( $job, true, true );
+
+		$this->assertStringContainsString( 'Moving the subpages of “About” stopped because of an error: run <code>wp hierarchy-guard process-jobs</code> to try again, or restore the page.', $this->rendered() );
+
+		wp_update_post(
+			[
+				'ID'         => $this->ids['about'],
+				'post_title' => 'Old `about` page',
+			]
+		);
+		$this->assertStringContainsString( 'Moving the subpages of “Old `about` page” stopped because of an error: run <code>wp hierarchy-guard process-jobs</code> to try again, or restore the page.', $this->rendered(), 'Backticks in the title stay as they are.' );
+		$queue->delete( $this->ids['about'] );
+	}
+
+	public function test_a_job_still_waiting_as_an_offer_shows_its_progress(): void {
+		$id    = $this->change( 'trash', [ $this->about( [ 'job' => true ] ) ] )['id'];
+		$queue = new Queue();
+		$queue->offer( $this->waiting_job( $id, 40, [] ) );
+
+		$this->assertSame( [ 'Still moving the subpages of “About” in the background: 0 of 40 done.' ], $this->notice->progress_sentences( 'page' ) );
+		$queue->discard_offer( $this->ids['about'] );
 	}
 
 	public function test_a_finished_or_replaced_job_shows_no_progress(): void {
@@ -783,6 +1129,9 @@ final class NoticesTest extends WP_UnitTestCase {
 
 		update_option( Settings::OPTION, [ 'serve_redirects' => true ] );
 		$this->assertFalse( $this->notice->wants_nudge(), 'Built-in redirects are on.' );
+		$this->set_permalink_structure( '' );
+		$this->assertTrue( $this->notice->wants_nudge(), 'Under plain permalinks nothing redirects them.' );
+		$this->set_permalink_structure( '/%postname%/' );
 		delete_option( Settings::OPTION );
 
 		$this->with_provider();
@@ -837,7 +1186,49 @@ final class NoticesTest extends WP_UnitTestCase {
 
 		$this->assertCount( 4, $sentences );
 		$this->assertSame( 'Still moving the subpages of “One” in the background: 4 of 10 done.', $sentences[0] );
-		$this->assertSame( 'The subpages of 2 more pages are still being worked on in the background.', $sentences[3] );
+		$this->assertSame( 'The subpages of 2 more pages are still being processed in the background.', $sentences[3] );
+		foreach ( $entries as $entry ) {
+			$queue->delete( $entry['root'] );
+		}
+	}
+
+	public function test_progress_names_stopped_pages_first_and_leaves_them_out_of_the_rest(): void {
+		$queue   = new Queue();
+		$entries = [];
+		foreach ( [ 'one', 'two', 'three', 'four', 'five' ] as $slug ) {
+			$entries[] = [
+				'root'   => $this->page( $slug ),
+				'to'     => 0,
+				'policy' => Settings::POLICY_REPARENT,
+				'job'    => true,
+			];
+		}
+		$id = $this->change( 'trash', $entries )['id'];
+		foreach ( $entries as $i => $entry ) {
+			$job = [
+				'root'     => $entry['root'],
+				'change'   => $id,
+				'user'     => $this->admin,
+				'total'    => 10,
+				'counts'   => array_merge( Change_Log::empty_counts(), [ 'moved' => 4 ] ),
+				'kept_ids' => [],
+			];
+			$queue->save( $job );
+			if ( $i > 0 ) {
+				$this->log->update( $job, true, true );
+			}
+		}
+
+		$this->assertSame(
+			[
+				'Moving the subpages of “Two” stopped because of an error: run `wp hierarchy-guard process-jobs` to try again, or restore the page.',
+				'Moving the subpages of “Three” stopped because of an error: run `wp hierarchy-guard process-jobs` to try again, or restore the page.',
+				'Moving the subpages of “Four” stopped because of an error: run `wp hierarchy-guard process-jobs` to try again, or restore the page.',
+				'The subpages of 1 more page are still being processed in the background.',
+			],
+			$this->notice->progress_sentences( 'page' ),
+			'Five stopped, so not counted as still processing; one is.'
+		);
 		foreach ( $entries as $entry ) {
 			$queue->delete( $entry['root'] );
 		}

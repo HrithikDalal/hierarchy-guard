@@ -41,8 +41,71 @@ final class PathsTest extends WP_UnitTestCase {
 		$decoded = 'о-нас';
 		$encoded = rawurlencode( $decoded );
 
-		$this->assertSame( Paths::normalize( $encoded ), Paths::normalize( $decoded ) );
+		$this->assertSame( '%d0%be-%d0%bd%d0%b0%d1%81', Paths::normalize( $encoded ) );
+		$this->assertSame( '%d0%be-%d0%bd%d0%b0%d1%81', Paths::normalize( $decoded ) );
 		$this->assertSame( sanitize_title( $decoded ), Paths::normalize( $decoded ), 'Stored post_name values and request segments must normalize to the same string.' );
+	}
+
+	public function test_home_absolute_takes_the_home_url_s_scheme_whatever_the_request_s(): void {
+		$https = $_SERVER['HTTPS'] ?? null; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Saved as it was, to put back.
+		$home  = 'http://example.org/blog';
+		$read  = static function () use ( &$home ): string {
+			return $home;
+		};
+		add_filter( 'pre_option_home', $read );
+		try {
+			$_SERVER['HTTPS'] = 'on';
+			$this->assertSame( 'http://example.org/blog/careers/?ref=1#jobs', Paths::home_absolute( '/careers/?ref=1#jobs' ), 'An admin forced to SSL still gets the home URL’s http.' );
+
+			unset( $_SERVER['HTTPS'] );
+			$home = 'https://example.org';
+			$this->assertSame( 'https://example.org/', Paths::home_absolute( '/' ) );
+		} finally {
+			remove_filter( 'pre_option_home', $read );
+			if ( null === $https ) {
+				unset( $_SERVER['HTTPS'] );
+			} else {
+				$_SERVER['HTTPS'] = $https;
+			}
+		}
+	}
+
+	public function test_uri_follows_a_chain_of_any_depth_as_get_page_uri_does(): void {
+		$parent = 0;
+		for ( $level = 1; $level <= 60; $level++ ) {
+			$parent = self::factory()->post->create(
+				[
+					'post_type'   => 'page',
+					'post_name'   => "level-{$level}",
+					'post_parent' => $parent,
+				]
+			);
+		}
+
+		$expected = 'level-1/level-2/level-3/level-4/level-5/level-6/level-7/level-8/level-9/level-10/level-11/level-12/level-13/level-14/level-15/level-16/level-17/level-18/level-19/level-20/level-21/level-22/level-23/level-24/level-25/level-26/level-27/level-28/level-29/level-30/level-31/level-32/level-33/level-34/level-35/level-36/level-37/level-38/level-39/level-40/level-41/level-42/level-43/level-44/level-45/level-46/level-47/level-48/level-49/level-50/level-51/level-52/level-53/level-54/level-55/level-56/level-57/level-58/level-59/level-60';
+		$this->assertSame( $expected, Paths::uri( get_post( $parent ) ) );
+		$this->assertSame( $expected, get_page_uri( $parent ), 'As get_page_uri() gives it.' );
+	}
+
+	public function test_a_loop_in_the_parent_chain_ends_the_walk(): void {
+		global $wpdb;
+		$a = self::factory()->post->create(
+			[
+				'post_type' => 'page',
+				'post_name' => 'loop-a',
+			]
+		);
+		$b = self::factory()->post->create(
+			[
+				'post_type'   => 'page',
+				'post_name'   => 'loop-b',
+				'post_parent' => $a,
+			]
+		);
+		$wpdb->update( $wpdb->posts, [ 'post_parent' => $b ], [ 'ID' => $a ] );
+		clean_post_cache( $a );
+
+		$this->assertSame( 'loop-a/loop-b', Paths::uri( get_post( $b ) ) );
 	}
 
 	public function test_uri_follows_the_parent_chain(): void {
@@ -136,6 +199,40 @@ final class PathsTest extends WP_UnitTestCase {
 		$this->assertSame( 'about', Paths::strip_trashed_suffix( 'about__trashed' ) );
 		$this->assertTrue( Paths::has_trashed_segment( 'company/about__trashed-2/team' ) );
 		$this->assertFalse( Paths::has_trashed_segment( 'company/about/team' ) );
+	}
+
+	public function test_the_slug_a_page_will_have_in_the_trash_is_core_s(): void {
+		$parent = self::factory()->post->create( [ 'post_type' => 'page' ] );
+		$long   = str_repeat( 'a', 200 );
+		$pages  = [
+			'about'         => 'about__trashed',
+			$long           => str_repeat( 'a', 191 ) . '__trashed',
+			'kept__trashed' => 'kept__trashed',
+			'held'          => 'held__trashed-2',
+		];
+		$holder = self::factory()->post->create(
+			[
+				'post_type'   => 'page',
+				'post_parent' => $parent,
+				'post_name'   => 'held__trashed',
+				'post_status' => 'trash',
+			]
+		);
+		$this->assertSame( 'held__trashed', get_post( $holder )->post_name, 'Precondition: a page in the Trash holds the slug.' );
+
+		foreach ( $pages as $slug => $trashed ) {
+			$id = self::factory()->post->create(
+				[
+					'post_type'   => 'page',
+					'post_parent' => $parent,
+					'post_name'   => $slug,
+				]
+			);
+			$this->assertSame( $trashed, Paths::trashed_slug( get_post( $id ) ), $slug );
+
+			wp_trash_post( $id );
+			$this->assertSame( $trashed, get_post( $id )->post_name, $slug . ': core agrees.' );
+		}
 	}
 
 	public function test_is_recordable_requires_pretty_permalinks(): void {

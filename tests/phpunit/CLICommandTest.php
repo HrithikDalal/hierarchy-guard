@@ -10,7 +10,13 @@ declare( strict_types=1 );
 namespace HierarchyGuard\Tests;
 
 use HierarchyGuard\Batch\CLI_Command;
+use HierarchyGuard\Batch\Processor;
+use HierarchyGuard\Batch\Queue;
+use HierarchyGuard\Ledger;
+use HierarchyGuard\Trash\Change_Log;
+use HierarchyGuard\Trash\Mover;
 use HierarchyGuard\Trash\Operations;
+use WP_CLI;
 use WP_UnitTestCase;
 
 /**
@@ -32,14 +38,13 @@ final class CLICommandTest extends WP_UnitTestCase {
 		return $job;
 	}
 
-	public function test_describes_each_kind_of_job(): void {
-		$this->assertSame( 'Page 12: moved 1,200 subpages up under page 7.', CLI_Command::describe( $this->job( Operations::TYPE_REPARENT, 7, [ 'moved' => 1200 ] ) ) );
-		$this->assertSame( 'Page 12: moved 1 subpage to the top level.', CLI_Command::describe( $this->job( Operations::TYPE_REPARENT, 0, [ 'moved' => 1 ] ) ) );
-		$this->assertSame( 'Page 12: trashed 40 subpages.', CLI_Command::describe( $this->job( Operations::TYPE_TRASH, 0, [ 'trashed' => 40 ] ) ) );
-		$this->assertSame( 'Page 12: moved 4 subpages back.', CLI_Command::describe( $this->job( Operations::TYPE_RESTORE, 0, [ 'moved' => 4 ] ) ) );
-		$this->assertSame( 'Page 12: restored 3 subpages from the trash.', CLI_Command::describe( $this->job( Operations::TYPE_RESTORE, 0, [ 'restored' => 3 ] ) ) );
+	public function test_describes_each_kind_of_job_as_an_inline_trash_or_restore_does(): void {
+		$this->assertSame( [ 'Moved 1,200 subpages of page 12 up under page 7.' ], CLI_Command::describe( $this->job( Operations::TYPE_REPARENT, 7, [ 'moved' => 1200 ] ) ) );
+		$this->assertSame( [ 'Moved 1 subpage of page 12 to the top level.' ], CLI_Command::describe( $this->job( Operations::TYPE_REPARENT, 0, [ 'moved' => 1 ] ) ) );
+		$this->assertSame( [ 'Trashed 40 subpages of page 12 with it.' ], CLI_Command::describe( $this->job( Operations::TYPE_TRASH, 0, [ 'trashed' => 40 ] ) ) );
+		$this->assertSame( [ 'Moved 4 subpages back under page 12.' ], CLI_Command::describe( $this->job( Operations::TYPE_RESTORE, 0, [ 'moved' => 4 ] ) ) );
 		$this->assertSame(
-			'Page 12: moved 4 subpages back and restored 3 from the trash.',
+			[ 'Moved 4 subpages back under page 12.', 'Restored 3 subpages of page 12 from the trash.' ],
 			CLI_Command::describe(
 				$this->job(
 					Operations::TYPE_RESTORE,
@@ -51,6 +56,272 @@ final class CLICommandTest extends WP_UnitTestCase {
 				)
 			)
 		);
-		$this->assertSame( 'Page 12: cleaned up after the deleted page.', CLI_Command::describe( $this->job( Operations::TYPE_CLEANUP, 0, [] ) ) );
+		$this->assertSame( [ 'Page 12: cleaned up after the deleted page.' ], CLI_Command::describe( $this->job( Operations::TYPE_CLEANUP, 0, [] ) ) );
+		$this->assertSame( [ 'Page 12: no subpages were left to change.' ], CLI_Command::describe( $this->job( Operations::TYPE_REPARENT, 7, [] ) ) );
+	}
+
+	public function test_describes_the_subpages_a_job_left_where_they_are(): void {
+		$this->assertSame(
+			[
+				'Moved 40 subpages of page 12 up under page 7.',
+				'Left 1 subpage of page 12 where it is.',
+				'Skipped 3 subpages the user cannot change.',
+			],
+			CLI_Command::describe(
+				$this->job(
+					Operations::TYPE_REPARENT,
+					7,
+					[
+						'moved'  => 40,
+						'kept'   => 4,
+						'denied' => 3,
+					]
+				)
+			)
+		);
+		$this->assertSame(
+			[ 'Moved 4 subpages back under page 12.', 'Could not move 2 subpages back under page 12; they are where they were.' ],
+			CLI_Command::describe(
+				$this->job(
+					Operations::TYPE_RESTORE,
+					0,
+					[
+						'moved' => 4,
+						'left'  => 2,
+					]
+				)
+			)
+		);
+		$this->assertSame(
+			[ 'Could not move 1 subpage back under page 12; it is where it was.' ],
+			CLI_Command::describe( $this->job( Operations::TYPE_RESTORE, 0, [ 'left' => 1 ] ) )
+		);
+	}
+
+	/**
+	 * Values --sleep may be given, and the pause each gives, or null for an
+	 * error that stops the command.
+	 *
+	 * @return array<string,array{mixed,int|null}>
+	 */
+	public static function sleep_values(): array {
+		return [
+			'the default'          => [ '250', 250 ],
+			'none'                 => [ '0', 0 ],
+			'the most'             => [ '60000', 60000 ],
+			'past the most'        => [ '60001', null ],
+			'letters'              => [ 'abc', null ],
+			'negative'             => [ '-5', null ],
+			'an exponent'          => [ '1e9', null ],
+			'empty'                => [ '', null ],
+			'a bare flag'          => [ true, null ],
+			'a fraction'           => [ '2.5', null ],
+			'a number and letters' => [ '250ms', null ],
+		];
+	}
+
+	/**
+	 * In a process of its own, so the stub WP-CLI it loads never reaches
+	 * another test.
+	 *
+	 * @dataProvider sleep_values
+	 * @runInSeparateProcess
+	 * @preserveGlobalState disabled
+	 *
+	 * @param mixed    $sleep    The option as WP-CLI passes it.
+	 * @param int|null $expected The pause in milliseconds, or null for an error.
+	 */
+	public function test_sleep_takes_a_whole_number_of_milliseconds_up_to_a_minute( $sleep, ?int $expected ): void {
+		require_once __DIR__ . '/stubs/wp-cli.php';
+		$queue = new Queue();
+		$root  = self::factory()->post->create( [ 'post_type' => 'page' ] );
+		self::factory()->post->create(
+			[
+				'post_type'   => 'page',
+				'post_parent' => $root,
+			]
+		);
+		wp_update_post(
+			[
+				'ID'          => $root,
+				'post_status' => 'trash',
+			]
+		);
+		$queue->save( Operations::new_job( Operations::TYPE_REPARENT, $root, 'page', 0, [ 'to' => 0 ] ) );
+		$command = new CLI_Command( $queue, new Processor( $queue, new Operations( new Ledger(), new Mover() ), new Change_Log() ) );
+
+		try {
+			$command->process_jobs( [], [ 'sleep' => $sleep ] );
+			$halted = false;
+		} catch ( \WP_CLI_Halted $e ) {
+			$halted = true;
+		}
+
+		if ( null === $expected ) {
+			$this->assertTrue( $halted );
+			$this->assertSame( [ 'Error: The --sleep value must be a whole number of milliseconds from 0 to 60000.' ], WP_CLI::$lines );
+			$this->assertSame( [ $root ], $queue->roots(), 'Nothing ran.' );
+			return;
+		}
+		$this->assertFalse( $halted );
+		$this->assertSame( 'Success: Processed 1 job.', end( WP_CLI::$lines ) );
+	}
+
+	/**
+	 * In a process of its own, so the stub WP-CLI it loads never reaches
+	 * another test.
+	 *
+	 * @runInSeparateProcess
+	 * @preserveGlobalState disabled
+	 */
+	public function test_roots_another_process_holds_end_the_run_with_a_warning_naming_how_many_not_success(): void {
+		require_once __DIR__ . '/stubs/wp-cli.php';
+		$queue = new Queue();
+		$roots = [];
+		foreach ( [ 'one', 'two', 'three' ] as $slug ) {
+			$root = self::factory()->post->create(
+				[
+					'post_type'  => 'page',
+					'post_name'  => $slug,
+					'post_title' => $slug,
+				]
+			);
+			self::factory()->post->create(
+				[
+					'post_type'   => 'page',
+					'post_parent' => $root,
+				]
+			);
+			wp_update_post(
+				[
+					'ID'          => $root,
+					'post_status' => 'trash',
+				]
+			);
+			$queue->save( Operations::new_job( Operations::TYPE_REPARENT, $root, 'page', 0, [ 'to' => 0 ] ) );
+			$roots[] = $root;
+		}
+		$queue->lock( $roots[0] );
+		$queue->lock( $roots[2] );
+		$job = $queue->load( $roots[0] );
+		// The process holding the first root finishes its job while the command runs the second.
+		$finish = static function ( array $ids, int $from ) use ( $queue, $roots ): void {
+			if ( $roots[1] === $from ) {
+				$queue->delete( $roots[0] );
+			}
+		};
+		add_action( 'hierarchy_guard_children_reparented', $finish, 10, 2 );
+		$command = new CLI_Command( $queue, new Processor( $queue, new Operations( new Ledger(), new Mover() ), new Change_Log() ) );
+
+		$command->process_jobs( [], [ 'sleep' => '0' ] );
+
+		$this->assertSame(
+			[
+				"Page {$roots[0]}: skipped, another process is working on it.",
+				"Moved 1 subpage of page {$roots[1]} to the top level.",
+				"Page {$roots[2]}: skipped, another process is working on it.",
+				'Processed 1 job.',
+				'Warning: 1 job is still queued because another process is working on it; run this command again once it finishes.',
+			],
+			WP_CLI::$lines,
+			'Only a job still queued counts.'
+		);
+
+		WP_CLI::$lines = [];
+		remove_action( 'hierarchy_guard_children_reparented', $finish, 10 );
+		// Queued again, it is now the newest.
+		$queue->save( $job );
+		$command->process_jobs( [], [ 'sleep' => '0' ] );
+		$this->assertSame(
+			[
+				"Page {$roots[2]}: skipped, another process is working on it.",
+				"Page {$roots[0]}: skipped, another process is working on it.",
+				'Processed 0 jobs.',
+				'Warning: 2 jobs are still queued because another process is working on them; run this command again once it finishes.',
+			],
+			WP_CLI::$lines
+		);
+	}
+
+	/**
+	 * In a process of its own, so the stub WP-CLI it loads never reaches
+	 * another test.
+	 *
+	 * @runInSeparateProcess
+	 * @preserveGlobalState disabled
+	 */
+	public function test_a_row_that_does_not_decode_is_dropped_and_drained_as_no_job(): void {
+		global $wpdb;
+		require_once __DIR__ . '/stubs/wp-cli.php';
+		$wpdb->insert(
+			$wpdb->options,
+			[
+				'option_name'  => Queue::job_option( 10 ),
+				'option_value' => 'a:1:{s:4:"root";',
+				'autoload'     => 'off',
+			]
+		);
+		$queue   = new Queue();
+		$command = new CLI_Command( $queue, new Processor( $queue, new Operations( new Ledger(), new Mover() ), new Change_Log() ) );
+
+		$command->process_jobs( [], [ 'sleep' => '0' ] );
+
+		$this->assertSame( [ 'Success: No queued jobs.' ], WP_CLI::$lines, 'A root with nothing to step is not a job, and the drain stops at once.' );
+		$this->assertNull( $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", Queue::job_option( 10 ) ) ), 'The row is dropped.' );
+	}
+
+	/**
+	 * In a process of its own, so the stub WP-CLI it loads never reaches
+	 * another test.
+	 *
+	 * @runInSeparateProcess
+	 * @preserveGlobalState disabled
+	 */
+	public function test_a_root_whose_step_fails_is_warned_of_and_passed_over_and_the_next_one_runs(): void {
+		require_once __DIR__ . '/stubs/wp-cli.php';
+		$queue = new Queue();
+		$bad   = self::factory()->post->create( [ 'post_type' => 'page' ] );
+		$good  = self::factory()->post->create( [ 'post_type' => 'page' ] );
+		$child = self::factory()->post->create(
+			[
+				'post_type'   => 'page',
+				'post_parent' => $good,
+			]
+		);
+		wp_update_post(
+			[
+				'ID'          => $good,
+				'post_status' => 'trash',
+			]
+		);
+		$job         = Operations::new_job( Operations::TYPE_REPARENT, $bad, 'page', 0, [ 'to' => 0 ] );
+		$job['type'] = 'trash_childrn';
+		$queue->save( $job );
+		$queue->save( Operations::new_job( Operations::TYPE_REPARENT, $good, 'page', 0, [ 'to' => 0 ] ) );
+		$command = new CLI_Command( $queue, new Processor( $queue, new Operations( new Ledger(), new Mover() ), new Change_Log() ) );
+
+		$command->process_jobs( [], [ 'sleep' => '0' ] );
+
+		$this->assertSame(
+			[
+				"Warning: Page {$bad}: its job failed, so it is left for the next run: Unhandled match case 'trash_childrn'",
+				"Moved 1 subpage of page {$good} to the top level.",
+				'Success: Processed 1 job.',
+			],
+			WP_CLI::$lines
+		);
+		$this->assertSame( 0, (int) get_post( $child )->post_parent, 'The root behind it ran.' );
+		$this->assertSame( [ $bad ], $queue->roots(), 'The failed root is left queued.' );
+
+		WP_CLI::$lines = [];
+		$command->process_jobs( [], [ 'sleep' => '0' ] );
+		$this->assertSame(
+			[
+				"Warning: Page {$bad}: its job failed, so it is left for the next run: Unhandled match case 'trash_childrn'",
+				'Success: Processed 0 jobs.',
+			],
+			WP_CLI::$lines,
+			'With only the failing root left, the run does not say no job is queued.'
+		);
 	}
 }

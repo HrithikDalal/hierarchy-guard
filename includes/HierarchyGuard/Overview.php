@@ -10,11 +10,15 @@ declare( strict_types=1 );
 namespace HierarchyGuard;
 
 use HierarchyGuard\Admin\List_Table;
-use HierarchyGuard\Export\Csv;
 use HierarchyGuard\Redirects\Providers;
+use HierarchyGuard\Redirects\Server;
 use HierarchyGuard\Trash\Change_Log;
 use HierarchyGuard\Trash\Trash_Handler;
 use WP_Post;
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
 
 /**
  * Builds the hierarchy summary of one post. Children are paged, counts are
@@ -67,37 +71,92 @@ final class Overview {
 		$subpages = $this->subpages( $post, $children_page, $per_page );
 
 		$descendants = $subpages['children_total'] > 0 ? Subtree::count_live_descendants( $id, $type, $cap ) : 0;
-		$policy      = Trash_Handler::policy_for( $post );
-		$fallback    = Settings::POLICY_TRASH_CHILDREN === $policy && $descendants > $cap;
-		$to          = Subtree::nearest_live_ancestor( $post );
+		$outcome     = $subpages['children_total'] > 0 ? Trash_Handler::effective_policy( Trash_Handler::policy_for( $post ), $descendants )['policy'] : null;
 		$provider    = $this->providers->detect();
+		$all         = [
+			'count'  => min( $descendants, $cap ),
+			'capped' => $descendants > $cap,
+		];
 
 		return [
-			'id'        => $id,
-			'status'    => (string) $post->post_status,
-			'ancestors' => $this->ancestors( $post ),
+			'id'          => $id,
+			'status'      => (string) $post->post_status,
+			// Whether a save that moves or renames it changes its URL, and its subpages': the same rule as recording.
+			'urls_change' => Paths::is_recordable( $post ),
+			'ancestors'   => $this->ancestors( $post ),
 		] + $subpages + [
-			'descendants'    => [
-				'count'  => min( $descendants, $cap ),
-				'capped' => $descendants > $cap,
+			'descendants'   => $all,
+			// Whether the list holds subpages the panel and the box don't show: a next page of them is one of these.
+			'show_all'      => $all['capped'] || $all['count'] > count( $subpages['children'] ),
+			'latest_change' => $this->latest_change( $id ),
+			'redirects'     => [
+				// The type's answer: before a save, where the page will be isn't known.
+				'served'   => Server::serves( $type ),
+				'provider' => Providers::described( $provider ),
 			],
-			'latest_change'  => $this->latest_change( $id ),
-			'redirects'      => [
-				// The server redirects only to a page anyone can view, outside the trash.
-				'serving'      => Settings::serve_redirects() && is_post_publicly_viewable( $post ) && ! Paths::has_trashed_segment( Paths::uri( $post ) ),
-				// The pairs list only pages the server redirects to, so it serves them whenever it serves the type.
-				'pairs_served' => Settings::serve_redirects() && is_post_type_viewable( $type ),
-				'provider'     => null === $provider ? null : [
-					'name' => (string) ( $provider['name'] ?? '' ),
-					'url'  => esc_url_raw( (string) ( $provider['url'] ?? '' ) ),
-					'csv'  => Csv::layout( (string) ( $provider['csv'] ?? 'generic' ) ),
-				],
-			],
-			'trash_policy'   => $fallback ? Settings::POLICY_REPARENT : $policy,
-			'trash_fallback' => $fallback,
-			'trash_to'       => $to > 0 ? self::ref( $to ) : null,
-			'list_url'       => List_Table::filter_url( $type, $id ),
+			// The policy that applies, one of Settings::POLICIES, or null without subpages; the note says it.
+			'trash_outcome' => $outcome,
+			'trash_note'    => null !== $outcome ? self::trash_note( $outcome, $subpages, $all, Trash_Handler::moves_under( $post ) ) : '',
+			'list_url'      => List_Table::filter_url( $type, $id ),
 		];
+	}
+
+	/**
+	 * What trashing the page does to its subpages, by the policy that
+	 * applies: every subpage goes to the Trash, the direct ones stay or move.
+	 *
+	 * @param string                                                  $outcome  One of Settings::POLICIES.
+	 * @param array{children_total:int,children_capped:bool}          $subpages Direct subpages.
+	 * @param array{count:int,capped:bool}                            $all      Subpages at every level.
+	 * @param int                                                     $to       The page the subpages move under, or 0.
+	 * @return string
+	 */
+	private static function trash_note( string $outcome, array $subpages, array $all, int $to ): string {
+		$children = (int) $subpages['children_total'];
+		$direct   = Subtree::format_count( $children, (bool) $subpages['children_capped'] );
+		return match ( $outcome ) {
+			/* translators: %s: number of subpages at every level. */
+			Settings::POLICY_TRASH_CHILDREN => sprintf( _n( 'Trashing this page moves its %s subpage to the Trash too.', 'Trashing this page moves its %s subpages to the Trash too.', $all['count'], 'hierarchy-guard' ), Subtree::format_count( $all['count'], $all['capped'] ) ),
+			/* translators: %s: number of direct subpages. */
+			Settings::POLICY_KEEP           => sprintf( _n( 'Trashing this page leaves its %s subpage where it is.', 'Trashing this page leaves its %s subpages where they are.', $children, 'hierarchy-guard' ), $direct ),
+			Settings::POLICY_REPARENT       => Trash_Handler::trash_is_off() ? self::deleted_note( $children, $direct, $to ) : self::moved_note( $children, $direct, $to ),
+		};
+	}
+
+	/**
+	 * Where deleting the page for good moves its direct subpages, on a site
+	 * with the Trash off: under the page's own parent, or to the top level.
+	 *
+	 * @param int    $children Direct subpages.
+	 * @param string $direct   Their count as shown.
+	 * @param int    $to       The page they move under, or 0.
+	 * @return string
+	 */
+	private static function deleted_note( int $children, string $direct, int $to ): string {
+		if ( $to > 0 ) {
+			/* translators: 1: number of direct subpages, 2: title of the page they would move under. */
+			return sprintf( _n( 'Deleting this page permanently moves its %1$s subpage under “%2$s”.', 'Deleting this page permanently moves its %1$s subpages under “%2$s”.', $children, 'hierarchy-guard' ), $direct, self::ref( $to )['title'] );
+		}
+		/* translators: %s: number of direct subpages. */
+		return sprintf( _n( 'Deleting this page permanently makes its %s subpage a top-level page.', 'Deleting this page permanently makes its %s subpages top-level pages.', $children, 'hierarchy-guard' ), $direct );
+	}
+
+	/**
+	 * Where trashing the page moves its direct subpages: under the nearest
+	 * live ancestor, or to the top level.
+	 *
+	 * @param int    $children Direct subpages.
+	 * @param string $direct   Their count as shown.
+	 * @param int    $to       The page they move under, or 0.
+	 * @return string
+	 */
+	private static function moved_note( int $children, string $direct, int $to ): string {
+		if ( $to > 0 ) {
+			/* translators: 1: number of direct subpages, 2: title of the page they would move under. */
+			return sprintf( _n( 'Trashing this page moves its %1$s subpage under “%2$s”.', 'Trashing this page moves its %1$s subpages under “%2$s”.', $children, 'hierarchy-guard' ), $direct, self::ref( $to )['title'] );
+		}
+		/* translators: %s: number of direct subpages. */
+		return sprintf( _n( 'Trashing this page makes its %s subpage a top-level page.', 'Trashing this page makes its %s subpages top-level pages.', $children, 'hierarchy-guard' ), $direct );
 	}
 
 	/**
@@ -135,7 +194,7 @@ final class Overview {
 	 */
 	private function latest_change( int $post_id ): ?string {
 		$change = $this->log->latest( get_current_user_id() );
-		if ( null === $change || 'save' !== ( $change['action'] ?? '' ) || ! isset( $change['roots'][ $post_id ] ) ) {
+		if ( null === $change || Change_Log::ACTION_SAVE !== $change['action'] || ! isset( $change['roots'][ $post_id ] ) ) {
 			return null;
 		}
 		return (string) $change['id'];
@@ -197,7 +256,7 @@ final class Overview {
 	public static function ref( int $post_id ): array {
 		return [
 			'id'        => $post_id,
-			'title'     => current_user_can( 'read_post', $post_id ) ? self::title( $post_id ) : __( '(private page)', 'hierarchy-guard' ),
+			'title'     => current_user_can( 'read_post', $post_id ) ? self::title( $post_id ) : _x( '(private)', 'title of a page the user can’t read', 'hierarchy-guard' ),
 			'edit_link' => 'trash' !== get_post_status( $post_id ) ? self::edit_link( $post_id ) : null,
 		];
 	}
@@ -264,7 +323,7 @@ final class Overview {
 			return [];
 		}
 
-		// The first $cap children in menu order, read without sorting every child of a large parent.
+		// The $cap oldest children, in menu order: read without sorting every child of a large parent.
 		$rows = array_slice( Subtree::ordered_children( [ $parent_id ], $type, $cap ), $offset, $per_page );
 		$ids  = array_map( static fn( array $row ): int => (int) $row['ID'], $rows );
 		// Their meta and terms too, in one query each, so each row's edit lock and classes are read from the cache.
@@ -286,38 +345,67 @@ final class Overview {
 
 		$out = [];
 		foreach ( $posts as $index => $child ) {
-			$child_id = (int) $child->ID;
-			if ( ! current_user_can( 'read_post', $child_id ) ) {
-				continue;
+			if ( current_user_can( 'read_post', (int) $child->ID ) ) {
+				$out[] = self::child_row( $child, $counts[ (int) $child->ID ] ?? 0, null !== $total ? $offset + $index + 1 : null, $total, $holders[ (int) $child->ID ], $names );
 			}
-			$status = (string) $child->post_status;
-			$object = get_post_status_object( $status );
-			$out[]  = [
-				'id'              => $child_id,
-				'title'           => self::title( $child_id, false ),
-				// Core's row names an untitled post "no title" for assistive technology.
-				'untitled'        => empty( $child->post_title ),
-				// A live child, never in the Trash.
-				'edit_link'       => self::edit_link( $child_id ),
-				'status'          => $status,
-				'status_label'    => null !== $object ? (string) $object->label : $status,
-				'position'        => null !== $total ? $offset + $index + 1 : null,
-				'setsize'         => $total,
-				'classes'         => self::row_classes( $child ),
-				'children_count'  => min( $counts[ $child_id ] ?? 0, $cap ),
-				'children_capped' => ( $counts[ $child_id ] ?? 0 ) > $cap,
-				// Not get_the_author_meta(), which reads the loop's author for a post_author of 0.
-				'author'          => $names[ (int) $child->post_author ] ?? '',
-				// Core prints each state as HTML; the script sets text, so it gets the text the browser reads.
-				'states'          => array_values( array_map( static fn( $state ): string => self::text( wp_strip_all_tags( (string) $state ) ), (array) get_post_states( $child ) ) ),
-				'locked_by'       => $names[ $holders[ $child_id ] ] ?? null,
-				'date'            => self::date( $child ),
-				// As core's row: View for a page anyone can view, and for a private page of a viewable type, which this user may read.
-				'view_link'       => is_post_publicly_viewable( $child ) || ( 'private' === $status && is_post_type_viewable( $type ) ) ? (string) get_permalink( $child ) : null,
-				'trash_link'      => self::trash_link( $child ),
-			];
 		}
 		return $out;
+	}
+
+	/**
+	 * One child as the Tree view's rows show it.
+	 *
+	 * @param WP_Post           $child    The child, which the user may read.
+	 * @param int               $count    Its live children, up to the cap plus one.
+	 * @param int|null          $position Its place among all its siblings, or null past the cap.
+	 * @param int|null          $setsize  Its siblings in all, or null past the cap.
+	 * @param int               $holder   The user holding its edit lock, or 0.
+	 * @param array<int,string> $names    Display names of the page's authors and lock holders, by user ID.
+	 * @return array<string,mixed>
+	 */
+	private static function child_row( WP_Post $child, int $count, ?int $position, ?int $setsize, int $holder, array $names ): array {
+		$child_id = (int) $child->ID;
+		$status   = (string) $child->post_status;
+		$object   = get_post_status_object( $status );
+		$cap      = Subtree::count_cap();
+		return [
+			'id'              => $child_id,
+			'title'           => self::title( $child_id, false ),
+			// Core's row names an untitled post "no title" for assistive technology.
+			'untitled'        => empty( $child->post_title ),
+			// A live child, never in the Trash.
+			'edit_link'       => self::edit_link( $child_id ),
+			'status'          => $status,
+			'status_label'    => null !== $object ? (string) $object->label : $status,
+			'urls_change'     => Paths::is_recordable( $child ),
+			// The policy the trash dialog states first for its row, the child's own.
+			'policy'          => Trash_Handler::policy_for( $child ),
+			'position'        => $position,
+			'setsize'         => $setsize,
+			'classes'         => self::row_classes( $child ),
+			'children_count'  => min( $count, $cap ),
+			'children_capped' => $count > $cap,
+			// Not get_the_author_meta(), which reads the loop's author for a post_author of 0.
+			'author'          => $names[ (int) $child->post_author ] ?? '',
+			// Core prints each state as HTML; the script sets text, so it gets the text the browser reads.
+			'states'          => array_values( array_map( static fn( $state ): string => self::text( wp_strip_all_tags( (string) $state ) ), (array) get_post_states( $child ) ) ),
+			'locked_by'       => $names[ $holder ] ?? null,
+			'date'            => self::date( $child ),
+			'view_link'       => self::view_link( $child ),
+			'trash_link'      => self::trash_link( $child ),
+		];
+	}
+
+	/**
+	 * The View link core's row prints: for a page anyone can view, and for a
+	 * private page of a viewable type, which this user may read.
+	 *
+	 * @param WP_Post $child The child.
+	 * @return string|null
+	 */
+	private static function view_link( WP_Post $child ): ?string {
+		$viewable = is_post_publicly_viewable( $child ) || ( 'private' === $child->post_status && is_post_type_viewable( (string) $child->post_type ) );
+		return $viewable ? (string) get_permalink( $child ) : null;
 	}
 
 	/**
@@ -396,7 +484,30 @@ final class Overview {
 			$format    = get_post_format( $post );
 			$classes[] = is_string( $format ) && '' !== $format ? 'format-' . sanitize_html_class( $format ) : 'format-standard';
 		}
-		$locked = post_password_required( $post );
+		$classes = array_merge( $classes, self::password_classes( $post ) );
+		if ( is_sticky( $id ) ) {
+			// As wp-admin marks a sticky post.
+			$classes[] = 'status-sticky';
+		}
+		$classes[] = 'hentry';
+		foreach ( get_taxonomies( [ 'public' => true ] ) as $taxonomy ) {
+			if ( is_object_in_taxonomy( $type, $taxonomy ) ) {
+				$classes = array_merge( $classes, self::term_classes( $post, $taxonomy ) );
+			}
+		}
+		return array_values( array_unique( array_map( 'esc_attr', $classes ) ) );
+	}
+
+	/**
+	 * A row's classes for its password and its thumbnail, as core's: a
+	 * thumbnail is not shown while a password is required.
+	 *
+	 * @param WP_Post $post Post.
+	 * @return string[]
+	 */
+	private static function password_classes( WP_Post $post ): array {
+		$locked  = post_password_required( $post );
+		$classes = [];
 		if ( $locked ) {
 			$classes[] = 'post-password-required';
 		} elseif ( '' !== (string) $post->post_password ) {
@@ -405,30 +516,32 @@ final class Overview {
 		if ( current_theme_supports( 'post-thumbnails' ) && has_post_thumbnail( $post ) && ! $locked ) {
 			$classes[] = 'has-post-thumbnail';
 		}
-		if ( is_sticky( $id ) ) {
-			// As wp-admin marks a sticky post.
-			$classes[] = 'status-sticky';
-		}
-		$classes[] = 'hentry';
-		foreach ( get_taxonomies( [ 'public' => true ] ) as $taxonomy ) {
-			if ( ! is_object_in_taxonomy( $type, $taxonomy ) ) {
+		return $classes;
+	}
+
+	/**
+	 * A row's classes for its terms in one public taxonomy, as core's.
+	 *
+	 * @param WP_Post $post     Post.
+	 * @param string  $taxonomy Taxonomy.
+	 * @return string[]
+	 */
+	private static function term_classes( WP_Post $post, string $taxonomy ): array {
+		$terms   = get_the_terms( $post, $taxonomy );
+		$classes = [];
+		foreach ( is_array( $terms ) ? $terms : [] as $term ) {
+			// As core: a slug of "0" is as empty as none.
+			if ( empty( $term->slug ) ) {
 				continue;
 			}
-			$terms = get_the_terms( $post, $taxonomy );
-			foreach ( is_array( $terms ) ? $terms : [] as $term ) {
-				// As core: a slug of "0" is as empty as none.
-				if ( empty( $term->slug ) ) {
-					continue;
-				}
-				$term_class = sanitize_html_class( $term->slug, (string) $term->term_id );
-				if ( is_numeric( $term_class ) || '' === trim( $term_class, '-' ) ) {
-					$term_class = (string) $term->term_id;
-				}
-				// As core: 'post_tag' takes the 'tag' prefix.
-				$classes[] = 'post_tag' === $taxonomy ? 'tag-' . $term_class : sanitize_html_class( $taxonomy . '-' . $term_class, $taxonomy . '-' . $term->term_id );
+			$term_class = sanitize_html_class( $term->slug, (string) $term->term_id );
+			if ( is_numeric( $term_class ) || '' === trim( $term_class, '-' ) ) {
+				$term_class = (string) $term->term_id;
 			}
+			// As core: 'post_tag' takes the 'tag' prefix.
+			$classes[] = 'post_tag' === $taxonomy ? 'tag-' . $term_class : sanitize_html_class( $taxonomy . '-' . $term_class, $taxonomy . '-' . $term->term_id );
 		}
-		return array_values( array_unique( array_map( 'esc_attr', $classes ) ) );
+		return $classes;
 	}
 
 	/**
@@ -478,7 +591,7 @@ final class Overview {
 	 * @return string|null
 	 */
 	public static function trash_link( WP_Post $post ): ?string {
-		if ( ! EMPTY_TRASH_DAYS || 'trash' === $post->post_status ) {
+		if ( Trash_Handler::trash_is_off() || 'trash' === $post->post_status ) {
 			return null;
 		}
 		$link = get_delete_post_link( $post );

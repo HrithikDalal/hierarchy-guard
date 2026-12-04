@@ -12,16 +12,21 @@ namespace HierarchyGuard\Redirects;
 use HierarchyGuard\Ledger;
 use HierarchyGuard\Paths;
 use HierarchyGuard\Post_Types;
-use HierarchyGuard\Settings;
+use HierarchyGuard\Recent_Records;
+use HierarchyGuard\Root_List;
 use HierarchyGuard\Subtree;
 use WP_Error;
 use WP_Post;
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
 
 /**
  * One record per ledger entry: a post's _hierarchy_guard_path_{md5} row, or
  * one root-list entry. A listing reads the newest Subtree::count_cap() post
  * entries, which the ledger keeps a list of per type, and the root list,
- * which holds at most Ledger::ROOT_CAP paths per type; it sorts and searches
+ * which holds at most Root_List::CAP paths per type; it sorts and searches
  * those, and reads targets and statuses for one page of rows only. A
  * record's ID is its holder's post ID, 0 for the root list, then a dot and
  * its hash.
@@ -33,8 +38,41 @@ final class Records {
 	public const STATUS_ACTIVE      = 'active';
 	public const STATUS_IN_USE      = 'in_use';
 	public const STATUS_UNPUBLISHED = 'unpublished';
-	public const STATUS_REFUSED     = 'refused';
-	public const STATUS_OFF         = 'off';
+
+	/**
+	 * What the server refuses, as Server::refusal() names it.
+	 */
+	public const STATUS_TOO_DEEP = Server::REFUSAL_TOO_DEEP;
+	public const STATUS_LOOP     = Server::REFUSAL_LOOP;
+	public const STATUS_CHAINED  = Server::REFUSAL_CHAINED;
+	public const STATUS_OFF      = Server::REFUSAL_OFF;
+	public const STATUS_PLAIN    = Server::REFUSAL_PLAIN;
+
+	/**
+	 * Every status a row can have. Redirects_Table::status_label() words
+	 * each one, with no default.
+	 */
+	public const STATUSES = [
+		self::STATUS_ACTIVE,
+		self::STATUS_IN_USE,
+		self::STATUS_UNPUBLISHED,
+		self::STATUS_TOO_DEEP,
+		self::STATUS_LOOP,
+		self::STATUS_CHAINED,
+		self::STATUS_OFF,
+		self::STATUS_PLAIN,
+	];
+
+	/**
+	 * Why a save was refused, as the WP_Error's code. Its data says whether
+	 * what was entered is at fault: ['invalid' => bool].
+	 */
+	public const ERROR_NOT_HTTP    = 'hierarchy_guard_not_http';
+	public const ERROR_OWN_URL     = 'hierarchy_guard_own_url';
+	public const ERROR_REDIRECTED  = 'hierarchy_guard_redirected';
+	public const ERROR_SAME_PATH   = 'hierarchy_guard_same_path';
+	public const ERROR_UNPUBLISHED = 'hierarchy_guard_unpublished';
+	public const ERROR_NOT_SAVED   = 'hierarchy_guard_not_saved';
 
 	/**
 	 * Ledger.
@@ -61,7 +99,7 @@ final class Records {
 	 * @return string
 	 */
 	public static function id( int $holder, string $post_type, string $path ): string {
-		return $holder . '.' . md5( $post_type . ':' . $path );
+		return $holder . '.' . Ledger::hash( $post_type, $path );
 	}
 
 	/**
@@ -73,31 +111,7 @@ final class Records {
 	 * @return string
 	 */
 	public static function old_url( string $post_type, string $path ): string {
-		$url = Paths::url( $post_type, $path );
-		if ( '' !== $url ) {
-			return rawurldecode( Paths::relative( $url ) );
-		}
-		$prefix = self::prefix( $post_type );
-		return rawurldecode( '/' . ( '' !== $prefix ? $prefix . '/' : '' ) . $path . '/' );
-	}
-
-	/**
-	 * The rewrite prefix a type's old URLs are read with: the server's, or
-	 * under plain permalinks, where the type has no permastruct, its
-	 * rewrite slug, so a row reads and is found as it would with pretty
-	 * permalinks.
-	 *
-	 * @param string $post_type Post type name.
-	 * @return string
-	 */
-	private static function prefix( string $post_type ): string {
-		$prefix = Server::prefix( $post_type );
-		if ( '' !== $prefix || 'page' === $post_type || '' !== (string) get_option( 'permalink_structure' ) ) {
-			return $prefix;
-		}
-		$object  = get_post_type_object( $post_type );
-		$rewrite = null !== $object && is_array( $object->rewrite ) ? $object->rewrite : [];
-		return Paths::normalize( (string) ( $rewrite['slug'] ?? '' ) );
+		return rawurldecode( Paths::relative( Server::old_url( $post_type, $path ) ) );
 	}
 
 	/**
@@ -170,9 +184,9 @@ final class Records {
 				return null;
 			}
 			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Point lookup on the post_id index, one row, on an admin action.
-			$path = $wpdb->get_var( $wpdb->prepare( "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s LIMIT 1", $holder, Ledger::KEY_PREFIX . $hash ) );
+			$path = $wpdb->get_var( $wpdb->prepare( "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s LIMIT 1", $holder, Ledger::key_for_hash( $hash ) ) );
 			$path = Paths::normalize( (string) $path );
-			if ( '' === $path || md5( $post->post_type . ':' . $path ) !== $hash ) {
+			if ( '' === $path || Ledger::hash( (string) $post->post_type, $path ) !== $hash ) {
 				return null;
 			}
 			return $this->with_targets( [ self::row( $holder, (string) $post->post_type, $path ) ] )[0];
@@ -196,13 +210,10 @@ final class Records {
 	 * - unpublished: the page the record points to is not published, or its
 	 *   holder is in the Trash, which the resolver passes over. A row whose
 	 *   own holder is in the Trash reads so before anything else;
-	 * - refused: the server can't send it, whether built-in redirects are on
-	 *   or off: a path deeper than its segment cap, which it refuses before
-	 *   it looks, counting for a top-level root-list entry the segment of the
-	 *   URLs under it; a URL target at the old URL itself; or a URL target
-	 *   that is another old URL this plugin redirects, which the server
-	 *   never sends (Server::redirected());
-	 * - off: built-in redirects are off, or the site has plain permalinks;
+	 * - what the server refuses, Server::refusal(): too deep, loop and
+	 *   chained whether built-in redirects are on or off and whatever the
+	 *   permalinks, counting for a top-level root-list entry the segment of
+	 *   the URLs under it; then off; then plain;
 	 * - active: otherwise.
 	 *
 	 * The checks run for these rows only, one page at most: one lookup of
@@ -212,102 +223,99 @@ final class Records {
 	 * @return array<string,string> One of the STATUS_ constants by row ID.
 	 */
 	public function statuses( array $rows ): array {
-		$serving  = Settings::serve_redirects() && '' !== (string) get_option( 'permalink_structure' );
-		$resolver = new Resolver( $this->ledger );
 		Batch_Resolver::prime_with_ancestors( array_values( array_filter( array_column( $rows, 'holder' ) ) ) );
+		// One resolver for the page of rows, so its lookups are shared.
+		$resolver = new Resolver( $this->ledger );
 
 		$out = [];
 		foreach ( $rows as $row ) {
-			$type   = $row['post_type'];
-			$path   = $row['path'];
-			$holder = $row['holder'] > 0 ? get_post( $row['holder'] ) : null;
-			$url    = null !== $row['target'] ? $row['target']['url'] : '';
-			if ( $holder instanceof WP_Post && 'trash' === $holder->post_status ) {
-				// Its own page is why it is not served, whatever else is at its old URL.
-				$status = self::STATUS_UNPUBLISHED;
-			} elseif ( Server::shows_post( self::full_old_url( $type, $path ) ) ) {
-				$status = self::STATUS_IN_USE;
-			} elseif ( $holder instanceof WP_Post && ! self::reachable( $holder, $url ) ) {
-				$status = self::STATUS_UNPUBLISHED;
-			} elseif (
-				// A top-level root-list entry serves only the URLs one segment under it.
-				self::too_deep( $type, $path, self::is_top_level( $row ) ? 1 : 0 )
-				|| self::loops( $type, $path, $url )
-				|| ( '' !== $url && Server::is_here( $url ) && Server::redirected( $resolver, $url ) )
-			) {
-				$status = self::STATUS_REFUSED;
-			} elseif ( ! $serving ) {
-				$status = self::STATUS_OFF;
-			} else {
-				$status = self::STATUS_ACTIVE;
-			}
-			$out[ $row['id'] ] = $status;
+			$out[ $row['id'] ] = self::status_of( $row, $resolver );
 		}
 		return $out;
 	}
 
 	/**
-	 * Whether the server refuses a URL target as a loop: on this host, at
-	 * the old URL's own path, as Server::target_for_current_request() compares them.
+	 * One row's status: the first check of statuses() that applies, what the
+	 * page's state says, then what the server refuses.
 	 *
-	 * @param string $post_type Post type name.
-	 * @param string $path      Normalized old path.
-	 * @param string $url       The URL target.
-	 * @return bool
+	 * @param array{id:string,holder:int,post_type:string,path:string,old:string,target:array{url:string,code:int}|null} $row      Row.
+	 * @param Resolver                                                                                                   $resolver Resolver, shared by the page of rows.
+	 * @return string One of the STATUS_ constants.
 	 */
-	private static function loops( string $post_type, string $path, string $url ): bool {
-		if ( '' === $url || ! Server::is_here( $url ) ) {
-			return false;
-		}
-		return Server::same_path( $url, self::full_old_url( $post_type, $path ) );
+	private static function status_of( array $row, Resolver $resolver ): string {
+		$holder = $row['holder'] > 0 ? get_post( $row['holder'] ) : null;
+		$url    = null !== $row['target'] ? $row['target']['url'] : '';
+		return self::page_reason( $row, $holder, $url )
+			// A top-level root-list entry serves only the URLs one segment under it.
+			?? Server::refusal( $row['post_type'], $row['path'], $url, self::is_top_level( $row ) ? 1 : 0, $resolver )
+			?? self::STATUS_ACTIVE;
 	}
 
 	/**
-	 * A record's old URL in full; under plain permalinks, the URL the old
-	 * path has with pretty ones.
+	 * Why a row isn't served by its page's state: its own page is in the
+	 * Trash, a post is at its old URL, or the page it points to can't be
+	 * reached.
+	 *
+	 * @param array{holder:int,post_type:string,path:string} $row    Row.
+	 * @param WP_Post|null                                   $holder The row's page, if it has one.
+	 * @param string                                         $url    The URL target, or ''.
+	 * @return string|null A STATUS_ constant, or null when the page's state is no reason.
+	 */
+	private static function page_reason( array $row, ?WP_Post $holder, string $url ): ?string {
+		if ( null !== $holder && 'trash' === $holder->post_status ) {
+			// Its own page is why it is not served, whatever else is at its old URL.
+			return self::STATUS_UNPUBLISHED;
+		}
+		if ( Server::shows_post( self::full_old_url( $row['post_type'], $row['path'] ) ) ) {
+			return self::STATUS_IN_USE;
+		}
+		if ( null !== $holder && ! self::reachable( $holder, $url ) ) {
+			return self::STATUS_UNPUBLISHED;
+		}
+		return null;
+	}
+
+	/**
+	 * A record's old URL in full, with the home URL's own scheme whatever
+	 * the request's; under plain permalinks, the URL the old path has with
+	 * pretty ones.
 	 *
 	 * @param string $post_type Post type name.
 	 * @param string $path      Normalized old path.
 	 * @return string
 	 */
 	private static function full_old_url( string $post_type, string $path ): string {
-		$old = Paths::url( $post_type, $path );
-		return '' !== $old ? $old : home_url( self::old_url( $post_type, $path ) );
+		return Paths::home_absolute( Paths::relative( Server::old_url( $post_type, $path ) ) );
 	}
 
 	/**
-	 * Whether an old path is deeper than the server looks: its segments and
-	 * its type's rewrite prefix's, and any it serves only under it, past
-	 * Server::max_segments().
-	 *
-	 * @param string $post_type Post type name.
-	 * @param string $path      Normalized old path.
-	 * @param int    $under     Segments every URL it serves has past the path: 1 for a top-level root-list entry.
-	 * @return bool
-	 */
-	private static function too_deep( string $post_type, string $path, int $under = 0 ): bool {
-		$prefix = self::prefix( $post_type );
-		return substr_count( $path, '/' ) + 1 + $under + ( '' !== $prefix ? substr_count( $prefix, '/' ) + 1 : 0 ) > Server::max_segments();
-	}
-
-	/**
-	 * The URL the Edit view offers for a record: its URL target, or its
-	 * page's URL. A root-list entry without a URL target, whose subpages are
-	 * top level, offers nothing: the field starts empty.
+	 * Where a record points now, as the Edit view says: its URL target, or
+	 * its page's URL, with the home URL's own scheme whatever the request's.
+	 * A root-list entry without a URL target, whose subpages are top level,
+	 * points to no URL.
 	 *
 	 * @param array{holder:int,target:array{url:string,code:int}|null} $record Record.
 	 * @return string
 	 */
 	public static function target_url( array $record ): string {
 		$url = null !== $record['target'] ? $record['target']['url'] : '';
-		if ( '' !== $url ) {
+		if ( '' !== $url || 0 === $record['holder'] ) {
 			return $url;
 		}
-		if ( $record['holder'] > 0 ) {
-			$link = get_permalink( $record['holder'] );
-			return is_string( $link ) ? $link : '';
-		}
-		return '';
+		$link = get_permalink( $record['holder'] );
+		return is_string( $link ) ? Paths::home_absolute( Paths::relative( $link ) ) : '';
+	}
+
+	/**
+	 * The page a page target points to while the server can't serve it
+	 * there: not published, not viewable by anyone, under the Trash or in it.
+	 *
+	 * @param array{holder:int,target:array{url:string,code:int}|null} $record Record.
+	 * @return WP_Post|null Null for a page served, or a URL target or a root-list entry.
+	 */
+	public static function unpublished_page( array $record ): ?WP_Post {
+		$page = $record['holder'] > 0 && ( null === $record['target'] || '' === $record['target']['url'] ) ? get_post( $record['holder'] ) : null;
+		return $page instanceof WP_Post && ! self::reachable( $page, '' ) ? $page : null;
 	}
 
 	/**
@@ -322,94 +330,126 @@ final class Records {
 	}
 
 	/**
-	 * Saves an edit. A path starting with one slash is a URL on this site,
-	 * resolved against the home URL. The URL the Edit view offered, unchanged,
-	 * keeps the target and saves the code; so does an empty field for a
-	 * top-level root-list entry, whose field starts empty. A URL that
-	 * url_to_postid() resolves to a page of the record's own type makes a page
-	 * target: the record moves onto that page, out of the root list or off
-	 * its old holder, and its code goes with it, while the page is published
-	 * and anyone can view it, not under the Trash; a link to any other, a
-	 * draft's preview or a page in the Trash, is refused. The holder's own URL makes it
-	 * a page target again. Any other http(s) URL with a host makes a URL
-	 * target, stored beside the record, unless it is the old URL itself,
-	 * which the server would refuse as a loop, or another old URL this
-	 * plugin redirects, which the server never sends. Anything else is
-	 * refused and nothing is written.
+	 * Saves an edit. An empty field keeps where the record points now and
+	 * saves the code. Anything typed sets a new target: a path starting with
+	 * one slash is a URL on this site, read against the home URL. A URL
+	 * that url_to_postid() resolves to a page of the record's own type makes
+	 * a page target (set_page()); any other http(s) URL with a host makes a
+	 * URL target (set_url()). Anything else is refused and nothing is
+	 * written.
 	 *
-	 * @param array{id:string,holder:int,post_type:string,path:string,old:string,target:array{url:string,code:int}|null} $record Record from find().
-	 * @param string $url  The URL or path entered.
-	 * @param int    $code 301, 302, or 0 for the automatic code.
+	 * The record is read here, from its ID, so the save writes what is
+	 * stored now; one gone since, or moved, which changes its ID, saves
+	 * nothing.
+	 *
+	 * @param string   $id   Record ID.
+	 * @param string   $url  The URL or path entered, or '' to keep where it points.
+	 * @param int|null $code One of Overrides::CODES, or null to keep the code it has.
+	 * @return true|WP_Error|null Null when no record has that ID.
+	 */
+	public function save( string $id, string $url, ?int $code ) {
+		$record = $this->find( $id );
+		if ( null === $record ) {
+			return null;
+		}
+		$code ??= null !== $record['target'] ? $record['target']['code'] : Overrides::CODE_AUTOMATIC;
+		if ( '' === Overrides::entered( $url ) ) {
+			$this->ledger->set_target( $record['post_type'], $record['path'], $record['holder'], null !== $record['target'] ? $record['target']['url'] : '', $code );
+			return true;
+		}
+		$clean = Overrides::url( $url );
+		if ( '' === $clean ) {
+			return self::refused( self::ERROR_NOT_HTTP, __( 'Enter a URL that starts with http:// or https://, or a path on this site that starts with /.', 'hierarchy-guard' ) );
+		}
+		$page = self::page_at( $clean, $record['post_type'] );
+		return null !== $page ? $this->set_page( $record, $page, $code ) : $this->set_url( $record, $clean, $code );
+	}
+
+	/**
+	 * The page of a type a URL names, as url_to_postid() reads it, whatever
+	 * its status.
+	 *
+	 * @param string $url       A URL.
+	 * @param string $post_type Post type name.
+	 * @return WP_Post|null
+	 */
+	private static function page_at( string $url, string $post_type ): ?WP_Post {
+		// phpcs:ignore WordPressVIPMinimum.Functions.RestrictedFunctions.url_to_postid_url_to_postid -- Once per save on an admin screen, never on the front end.
+		$id   = url_to_postid( $url );
+		$page = $id > 0 ? get_post( $id ) : null;
+		return $page instanceof WP_Post && $page->post_type === $post_type ? $page : null;
+	}
+
+	/**
+	 * Points a record at a URL: another type's page, or any other URL. The
+	 * record stays where it is. Refused at the old URL itself, which the
+	 * server would refuse as a loop, or at another old URL this plugin
+	 * redirects, which the server never sends.
+	 *
+	 * @param array{holder:int,post_type:string,path:string} $record Record from find().
+	 * @param string                                         $url    An http(s) URL with a host.
+	 * @param int                                            $code   One of Overrides::CODES.
 	 * @return true|WP_Error
 	 */
-	public function save( array $record, string $url, int $code ) {
-		$url  = trim( $url );
-		$code = in_array( $code, [ 301, 302 ], true ) ? $code : 0;
-		$type = $record['post_type'];
+	private function set_url( array $record, string $url, int $code ) {
+		$refusal = Server::url_refusal( $record['post_type'], $record['path'], $url, new Resolver( $this->ledger ) );
+		if ( Server::REFUSAL_LOOP === $refusal ) {
+			return self::refused( self::ERROR_OWN_URL, __( 'That URL is the old URL itself.', 'hierarchy-guard' ) );
+		}
+		// Redirects that send each other round would loop.
+		if ( Server::REFUSAL_CHAINED === $refusal ) {
+			return self::refused( self::ERROR_REDIRECTED, __( 'That URL is another old URL this plugin recorded.', 'hierarchy-guard' ) );
+		}
+		$this->ledger->set_target( $record['post_type'], $record['path'], $record['holder'], $url, $code );
+		return true;
+	}
+
+	/**
+	 * Points a record at a page of its own type. Its holder makes it a page
+	 * target again. Any other page takes the record: it moves onto that
+	 * page, out of the root list or off its old holder, and its code goes
+	 * with it, while the page is published and anyone can view it, not
+	 * under the Trash; a draft's preview or a page in the Trash is refused.
+	 *
+	 * @param array{id:string,holder:int,post_type:string,path:string,old:string,target:array{url:string,code:int}|null} $record Record from find().
+	 * @param WP_Post $page The page.
+	 * @param int     $code One of Overrides::CODES.
+	 * @return true|WP_Error
+	 */
+	private function set_page( array $record, WP_Post $page, int $code ) {
 		$path = $record['path'];
-		if ( '' === $url && self::is_top_level( $record ) ) {
-			$this->ledger->set_target( $type, $path, 0, '', $code );
-			return true;
-		}
-		if ( '' === $url ) {
-			return new WP_Error( 'hierarchy_guard_no_url', __( 'Enter the URL or path to redirect to.', 'hierarchy-guard' ) );
-		}
-		if ( str_starts_with( $url, '/' ) && ! str_starts_with( $url, '//' ) ) {
-			$url = home_url( $url );
-		}
-
-		$kept    = null !== $record['target'] ? $record['target']['url'] : '';
-		$offered = self::target_url( $record );
-		// An empty offer never matches: esc_url_raw() also returns '' for a refused protocol.
-		if ( '' !== $offered && untrailingslashit( esc_url_raw( $url ) ) === untrailingslashit( esc_url_raw( $offered ) ) ) {
-			$this->ledger->set_target( $type, $path, $record['holder'], $kept, $code );
-			return true;
-		}
-
-		// esc_url_raw() would read `company/about` as http://company/about: the scheme must be typed.
-		$typed = strtolower( (string) wp_parse_url( $url, PHP_URL_SCHEME ) );
-		$clean = esc_url_raw( $url, [ 'http', 'https' ] );
-		// A URL with no host, such as http:/path, would be sent as it is.
-		if ( '' === $clean || ! in_array( $typed, [ 'http', 'https' ], true ) || ! in_array( strtolower( (string) wp_parse_url( $clean, PHP_URL_SCHEME ) ), [ 'http', 'https' ], true ) || '' === (string) wp_parse_url( $clean, PHP_URL_HOST ) ) {
-			return new WP_Error( 'hierarchy_guard_not_http', __( 'Enter a URL that starts with http:// or https://, or a path on this site that starts with /.', 'hierarchy-guard' ) );
-		}
-
-		// phpcs:ignore WordPressVIPMinimum.Functions.RestrictedFunctions.url_to_postid_url_to_postid -- Once per save on an admin screen, never on the front end.
-		$id   = url_to_postid( $clean );
-		$page = $id > 0 ? get_post( $id ) : null;
-		if ( ! $page instanceof WP_Post || $page->post_type !== $type ) {
-			// The server refuses a redirect to the URL being requested, as a loop.
-			if ( self::loops( $type, $path, $clean ) ) {
-				return new WP_Error( 'hierarchy_guard_own_url', __( 'That URL is the old URL itself.', 'hierarchy-guard' ) );
-			}
-			// Nor to another old URL this plugin redirects: the server never sends that, as redirects that send each other round would loop.
-			if ( Server::is_here( $clean ) && Server::redirected( new Resolver( $this->ledger ), $clean ) ) {
-				return new WP_Error( 'hierarchy_guard_redirected', __( 'That URL is another old URL this plugin recorded.', 'hierarchy-guard' ) );
-			}
-			// Another type's page, or any other URL: the record stays where it is.
-			$this->ledger->set_target( $type, $path, $record['holder'], $clean, $code );
-			return true;
-		}
 		if ( (int) $page->ID === $record['holder'] ) {
-			$this->ledger->set_target( $type, $path, $record['holder'], '', $code );
+			$this->ledger->set_target( $record['post_type'], $path, $record['holder'], '', $code );
 			return true;
 		}
 		if ( Paths::uri( $page ) === $path ) {
 			/* translators: %s: the old URL, such as /about/team/. */
-			return new WP_Error( 'hierarchy_guard_same_path', sprintf( __( 'That page is at %s, so it needs no redirect.', 'hierarchy-guard' ), $record['old'] ) );
+			return self::refused( self::ERROR_SAME_PATH, sprintf( __( 'That page is at %s, so it needs no redirect.', 'hierarchy-guard' ), $record['old'] ) );
 		}
 		// url_to_postid() reads ?page_id= whatever the page's status: the record would move where nothing is served from, a page in the Trash taking another holder's redirect with it.
 		if ( ! self::reachable( $page, '' ) ) {
-			return new WP_Error( 'hierarchy_guard_unpublished', __( 'That page isn’t published.', 'hierarchy-guard' ) );
+			return self::refused( self::ERROR_UNPUBLISHED, __( 'That page isn’t published.', 'hierarchy-guard' ) );
 		}
 
 		$this->ledger->record( (int) $page->ID, $path );
-		if ( ! metadata_exists( 'post', (int) $page->ID, Ledger::key( $type, $path ) ) ) {
-			return new WP_Error( 'hierarchy_guard_not_saved', __( 'The redirect could not be saved.', 'hierarchy-guard' ) );
+		if ( ! $this->ledger->holds( (int) $page->ID, $path ) ) {
+			return self::refused( self::ERROR_NOT_SAVED, __( 'The redirect could not be saved.', 'hierarchy-guard' ), false );
 		}
 		$this->delete( $record );
-		$this->ledger->set_target( $type, $path, (int) $page->ID, '', $code );
+		$this->ledger->set_target( $record['post_type'], $path, (int) $page->ID, '', $code );
 		return true;
+	}
+
+	/**
+	 * A refused save: why, and whether what was entered is at fault.
+	 *
+	 * @param string $code    One of the ERROR_ constants.
+	 * @param string $message Why, for the screen.
+	 * @param bool   $invalid Whether what was entered is at fault; a save that fails to store isn't.
+	 * @return WP_Error
+	 */
+	private static function refused( string $code, string $message, bool $invalid = true ): WP_Error {
+		return new WP_Error( $code, $message, [ 'invalid' => $invalid ] );
 	}
 
 	/**
@@ -453,7 +493,7 @@ final class Records {
 	private function window( array $types ): array {
 		global $wpdb;
 
-		$recent = $this->ledger->recent( $types );
+		$recent = Recent_Records::newest( $types );
 		if ( [] === $recent['ids'] ) {
 			return [ [], $recent['more'] ];
 		}
@@ -478,7 +518,7 @@ final class Records {
 		$path = Paths::normalize( (string) wp_parse_url( Paths::relative( $search ), PHP_URL_PATH ) );
 		$keys = [];
 		foreach ( $types as $type ) {
-			$prefix = self::prefix( $type );
+			$prefix = Server::old_prefix( $type );
 			if ( '' === $prefix ) {
 				$keys[] = Ledger::key( $type, $path );
 			} elseif ( str_starts_with( $path, $prefix . '/' ) ) {
@@ -523,11 +563,10 @@ final class Records {
 	 * @return array<string,array<string,mixed>> Rows by ID.
 	 */
 	private function roots( array $types ): array {
-		$out   = [];
-		$roots = $this->ledger->root_paths();
+		$out = [];
 		foreach ( $types as $type ) {
-			foreach ( (array) ( $roots[ $type ] ?? [] ) as $path ) {
-				$row               = self::row( 0, $type, (string) $path );
+			foreach ( Root_List::paths( $type ) as $path ) {
+				$row               = self::row( 0, $type, $path );
 				$out[ $row['id'] ] = $row;
 			}
 		}
@@ -568,10 +607,10 @@ final class Records {
 		if ( [] !== $holders ) {
 			_prime_post_caches( $holders, false, false );
 			$keys = array_values( array_unique( array_map( static fn( array $row ): string => Ledger::target_key( (string) $row['post_type'], (string) $row['path'] ), $rows ) ) );
-			$ids  = implode( ',', array_map( 'intval', $holders ) );
+			$ids  = implode( ',', array_fill( 0, count( $holders ), '%d' ) );
 			$in   = implode( ',', array_fill( 0, count( $keys ), '%s' ) );
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- $ids holds integers only and $in only %s, one per row of the page.
-			$overrides = (array) $wpdb->get_results( $wpdb->prepare( "SELECT post_id, meta_key, meta_value FROM {$wpdb->postmeta} WHERE post_id IN ( {$ids} ) AND meta_key IN ( {$in} )", $keys ), ARRAY_A );
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- $ids holds only %d and $in only %s, one per row of the page.
+			$overrides = (array) $wpdb->get_results( $wpdb->prepare( "SELECT post_id, meta_key, meta_value FROM {$wpdb->postmeta} WHERE post_id IN ( {$ids} ) AND meta_key IN ( {$in} )", ...array_merge( array_map( 'intval', $holders ), $keys ) ), ARRAY_A );
 			foreach ( $overrides as $override ) {
 				$found[ (int) $override['post_id'] ][ (string) $override['meta_key'] ] = maybe_unserialize( (string) $override['meta_value'] );
 			}
@@ -580,8 +619,8 @@ final class Records {
 		$out = [];
 		foreach ( $rows as $row ) {
 			$row['target'] = $row['holder'] > 0
-				? Ledger::clean_target( $found[ $row['holder'] ][ Ledger::target_key( $row['post_type'], $row['path'] ) ] ?? null )
-				: $this->ledger->target( $row['post_type'], $row['path'], 0 );
+				? Overrides::from_store( $found[ $row['holder'] ][ Ledger::target_key( $row['post_type'], $row['path'] ) ] ?? null )
+				: Root_List::target( $row['post_type'], $row['path'] );
 			$out[]         = $row;
 		}
 		return $out;
@@ -589,8 +628,8 @@ final class Records {
 
 	/**
 	 * Whether the resolver can serve a record through its holder: never from
-	 * the trash; for a page target, only to a page anyone can view that is
-	 * not under the trash.
+	 * the Trash, where the resolver passes a holder over; for a page target,
+	 * only to a page the resolver redirects to (Rules::accepts()).
 	 *
 	 * @param WP_Post $holder The record's holder.
 	 * @param string  $url    The record's URL target, or ''.
@@ -600,9 +639,6 @@ final class Records {
 		if ( 'trash' === $holder->post_status ) {
 			return false;
 		}
-		if ( '' !== $url ) {
-			return true;
-		}
-		return is_post_publicly_viewable( $holder ) && ! Paths::has_trashed_segment( Paths::uri( $holder ) );
+		return '' !== $url || Rules::accepts( new Live_View( new Ledger() ), $holder, (string) $holder->post_type );
 	}
 }

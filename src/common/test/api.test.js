@@ -1,12 +1,21 @@
 /**
  * Routes and download URLs.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
-import { csvUrl, hierarchyPath, sourceRoute } from '../api';
-import config from '../config';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock( '@wordpress/api-fetch', () => ( {
+	default: vi.fn( () => Promise.resolve( {} ) ),
+} ) );
+
+const { default: apiFetch } = await import( '@wordpress/api-fetch' );
+const { csvUrl, hierarchyPath, sourceRoute, trashPreview } =
+	await import( '../api' );
+const { default: config } = await import( '../config' );
 
 describe( 'routes', () => {
 	beforeEach( () => {
+		// As the server prints them.
+		config.namespace = 'hierarchy-guard/v1';
 		config.restNonce = 'abc';
 	} );
 
@@ -55,5 +64,23 @@ describe( 'routes', () => {
 		expect( csvUrl( { change: 'x-1' }, 'generic' ) ).toBe(
 			'https://example.org/index.php?rest_route=%2Fhierarchy-guard%2Fv1%2Fchanges%2Fx-1%2Fcsv&format=generic&_wpnonce=abc'
 		);
+	} );
+} );
+
+describe( 'the trash preview', () => {
+	it( 'sends every page it asks about in the body of a POST, as many as a screen holds', () => {
+		config.namespace = 'hierarchy-guard/v1';
+		const ids = Array.from(
+			{ length: 999 },
+			( _, index ) => 100000 + index
+		);
+
+		trashPreview( ids );
+
+		expect( apiFetch ).toHaveBeenCalledWith( {
+			path: '/hierarchy-guard/v1/trash-preview',
+			method: 'POST',
+			data: { ids },
+		} );
 	} );
 } );

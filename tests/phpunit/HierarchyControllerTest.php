@@ -13,6 +13,7 @@ use HierarchyGuard\Ledger;
 use HierarchyGuard\Overview;
 use HierarchyGuard\Post_Types;
 use HierarchyGuard\REST\Csv_Download;
+use HierarchyGuard\Root_List;
 use HierarchyGuard\Settings;
 use HierarchyGuard\Trash\Change_Log;
 use WP_REST_Request;
@@ -40,9 +41,9 @@ final class HierarchyControllerTest extends WP_UnitTestCase {
 	public function set_up(): void {
 		parent::set_up();
 		delete_option( Settings::OPTION );
-		delete_option( Ledger::ROOT_OPTION );
+		delete_option( Root_List::OPTION );
 		Post_Types::reset();
-		Change_Log::reset_request();
+		Harness::new_request();
 		$this->set_permalink_structure( '/%postname%/' );
 		$this->admin = self::factory()->user->create( [ 'role' => 'administrator' ] );
 		wp_set_current_user( $this->admin );
@@ -64,6 +65,21 @@ final class HierarchyControllerTest extends WP_UnitTestCase {
 	private function get( string $route, array $params = [] ): WP_REST_Response {
 		$request = new WP_REST_Request( 'GET', '/hierarchy-guard/v1' . $route );
 		$request->set_query_params( $params );
+		return rest_do_request( $request );
+	}
+
+	/**
+	 * Asks for the trash preview as the dialog does: a POST with a JSON body.
+	 *
+	 * @param array<string,mixed> $body The body, such as [ 'ids' => [ 42 ] ]; none when empty.
+	 * @return WP_REST_Response
+	 */
+	private function preview( array $body = [] ): WP_REST_Response {
+		$request = new WP_REST_Request( 'POST', '/hierarchy-guard/v1/trash-preview' );
+		$request->set_header( 'Content-Type', 'application/json' );
+		if ( [] !== $body ) {
+			$request->set_body( (string) wp_json_encode( $body ) );
+		}
 		return rest_do_request( $request );
 	}
 
@@ -117,14 +133,19 @@ final class HierarchyControllerTest extends WP_UnitTestCase {
 		$this->assertNull( $data['latest_change'] );
 		$this->assertSame(
 			[
-				'serving'      => false,
-				'pairs_served' => false,
-				'provider'     => null,
+				'served'   => false,
+				'provider' => null,
 			],
 			$data['redirects']
 		);
-		$this->assertSame( Settings::POLICY_REPARENT, $data['trash_policy'] );
-		$this->assertSame( 'Company', $data['trash_to']['title'] );
+		$this->assertTrue( $data['urls_change'], 'A published page with pretty permalinks.' );
+		$this->assertSame( [ true, true ], array_column( $data['children'], 'urls_change' ) );
+		$this->assertSame( Settings::POLICY_REPARENT, $data['trash_outcome'] );
+		$this->assertSame( 'Trashing this page moves its 2 subpages under “Company”.', $data['trash_note'] );
+		$this->assertTrue( $data['show_all'], 'Three subpages in all, two of them listed.' );
+		$this->assertArrayNotHasKey( 'trash_policy', $data, 'The outcome is the one code; the note is its sentence.' );
+		$this->assertArrayNotHasKey( 'trash_fallback', $data );
+		$this->assertArrayNotHasKey( 'trash_to', $data );
 		$this->assertStringContainsString( 'hierarchy_guard_under=' . $this->ids['about'], $data['list_url'] );
 	}
 
@@ -139,7 +160,7 @@ final class HierarchyControllerTest extends WP_UnitTestCase {
 		$this->assertNull( $this->get( '/posts/' . $this->ids['about'] . '/hierarchy' )->get_data()['latest_change'], 'Another user’s change is not this user’s.' );
 		wp_set_current_user( $this->admin );
 
-		Change_Log::reset_request();
+		Harness::new_request();
 		wp_trash_post( $this->ids['team'] );
 		$this->assertNull( $this->get( '/posts/' . $this->ids['about'] . '/hierarchy' )->get_data()['latest_change'], 'A trash replaced the save.' );
 	}
@@ -788,6 +809,42 @@ final class HierarchyControllerTest extends WP_UnitTestCase {
 		$this->assertSame( [ 'iedit', 'author-self', 'post-' . $this->ids['team'], 'type-page', 'status-publish', 'hentry' ], $children[ $this->ids['team'] ]['classes'], 'Not the bare type name core adds outside wp-admin.' );
 	}
 
+	public function test_each_child_s_subpages_are_counted_up_to_the_cap_with_whether_more_exist(): void {
+		add_filter( 'hierarchy_guard_count_cap', static fn(): int => 1 );
+		// Team, with one subpage, comes before History among About's subpages.
+		wp_update_post(
+			[
+				'ID'         => $this->ids['history'],
+				'menu_order' => 1,
+			]
+		);
+
+		$about = $this->get( '/posts/' . $this->ids['company'] . '/hierarchy' )->get_data()['children'][0];
+		$team  = $this->get( '/posts/' . $this->ids['about'] . '/hierarchy' )->get_data()['children'][0];
+
+		$this->assertSame( [ $this->ids['about'], 1, true ], [ $about['id'], $about['children_count'], $about['children_capped'] ], 'Two subpages over a cap of 1: 1, and more exist.' );
+		$this->assertSame( [ $this->ids['team'], 1, false ], [ $team['id'], $team['children_count'], $team['children_capped'] ], 'One subpage, the cap itself: no more.' );
+	}
+
+	public function test_a_child_s_password_and_tag_classes_are_core_s(): void {
+		register_taxonomy_for_object_type( 'post_tag', 'page' );
+		wp_set_post_tags( $this->ids['team'], [ 'News' ] );
+		wp_update_post(
+			[
+				'ID'            => $this->ids['history'],
+				'post_password' => 'secret',
+			]
+		);
+		// As for a user whose browser holds the page's password.
+		add_filter( 'post_password_required', '__return_false' );
+
+		$children = array_column( $this->get( '/posts/' . $this->ids['about'] . '/hierarchy' )->get_data()['children'], 'classes', 'id' );
+		unregister_taxonomy_for_object_type( 'post_tag', 'page' );
+
+		$this->assertSame( [ 'iedit', 'author-self', 'post-' . $this->ids['history'], 'type-page', 'status-publish', 'post-password-protected', 'hentry' ], $children[ $this->ids['history'] ] );
+		$this->assertContains( 'tag-news', $children[ $this->ids['team'] ], 'As core: a tag takes the tag- prefix.' );
+	}
+
 	public function test_a_term_whose_slug_is_0_gives_no_class_as_core_gives_none(): void {
 		global $wpdb;
 		register_taxonomy_for_object_type( 'category', 'page' );
@@ -869,29 +926,33 @@ final class HierarchyControllerTest extends WP_UnitTestCase {
 		$this->assertSame( [ 'Team' ], array_column( $data['children'], 'title' ) );
 	}
 
-	public function test_a_page_under_a_trashed_ancestor_is_not_served_redirects(): void {
+	public function test_whether_redirects_are_served_is_the_type_s_answer_whatever_the_page_s_state(): void {
 		update_option( Settings::OPTION, [ 'serve_redirects' => true ] );
 		$route = '/posts/' . $this->ids['team'] . '/hierarchy';
-		$this->assertTrue( $this->get( $route )->get_data()['redirects']['serving'] );
+		$this->assertTrue( $this->get( $route )->get_data()['redirects']['served'] );
 
 		$this->trash_raw( $this->ids['about'] );
-
-		$this->assertFalse( $this->get( $route )->get_data()['redirects']['serving'] );
-	}
-
-	public function test_a_page_nobody_can_view_is_not_served_redirects(): void {
-		update_option( Settings::OPTION, [ 'serve_redirects' => true ] );
-		$route = '/posts/' . $this->ids['about'] . '/hierarchy';
-		$this->assertTrue( $this->get( $route )->get_data()['redirects']['serving'] );
-
 		wp_update_post(
 			[
-				'ID'          => $this->ids['about'],
+				'ID'          => $this->ids['team'],
 				'post_status' => 'private',
 			]
 		);
 
-		$this->assertFalse( $this->get( $route )->get_data()['redirects']['serving'] );
+		$data = $this->get( $route )->get_data();
+		$this->assertTrue( $data['redirects']['served'], 'Before a save, where the page will be is not known: its type is served.' );
+		$this->assertFalse( $data['urls_change'], 'A private page has no URL to change.' );
+	}
+
+	public function test_under_plain_permalinks_no_url_changes_and_nothing_is_served(): void {
+		update_option( Settings::OPTION, [ 'serve_redirects' => true ] );
+		$this->set_permalink_structure( '' );
+
+		$data = $this->get( '/posts/' . $this->ids['about'] . '/hierarchy' )->get_data();
+
+		$this->assertFalse( $data['redirects']['served'] );
+		$this->assertFalse( $data['urls_change'] );
+		$this->assertSame( [ false, false ], array_column( $data['children'], 'urls_change' ) );
 	}
 
 	public function test_the_trash_policy_shows_the_fallback_for_a_large_subtree(): void {
@@ -900,9 +961,81 @@ final class HierarchyControllerTest extends WP_UnitTestCase {
 
 		$data = $this->get( '/posts/' . $this->ids['about'] . '/hierarchy' )->get_data();
 
-		$this->assertSame( Settings::POLICY_REPARENT, $data['trash_policy'] );
-		$this->assertTrue( $data['trash_fallback'] );
+		$this->assertSame( Settings::POLICY_REPARENT, $data['trash_outcome'] );
+		$this->assertSame( 'Trashing this page moves its 2 subpages under “Company”.', $data['trash_note'] );
 		$this->assertTrue( $data['descendants']['capped'] );
+	}
+
+	/**
+	 * What the panel and the box say trashing does, by the policy that applies.
+	 *
+	 * @return array<string,array{string,string,string}>
+	 */
+	public static function trash_notes(): array {
+		return [
+			'move up, under a parent' => [ 'reparent', 'about', 'Trashing this page moves its 2 subpages under “Company”.' ],
+			'move up, to the top'     => [ 'reparent', 'company', 'Trashing this page makes its 1 subpage a top-level page.' ],
+			'trash them too'          => [ 'trash_children', 'about', 'Trashing this page moves its 3 subpages to the Trash too.' ],
+			'trash one too'           => [ 'trash_children', 'team', 'Trashing this page moves its 1 subpage to the Trash too.' ],
+			'leave them'              => [ 'keep', 'about', 'Trashing this page leaves its 2 subpages where they are.' ],
+			'leave one'               => [ 'keep', 'team', 'Trashing this page leaves its 1 subpage where it is.' ],
+		];
+	}
+
+	/**
+	 * @dataProvider trash_notes
+	 *
+	 * @param string $policy Policy.
+	 * @param string $page   Page, by slug.
+	 * @param string $note   What the note says.
+	 */
+	public function test_the_trash_note_says_what_trashing_does( string $policy, string $page, string $note ): void {
+		update_option( Settings::OPTION, [ Settings::KEY_TRASH_POLICY => $policy ] );
+
+		$data = $this->get( '/posts/' . $this->ids[ $page ] . '/hierarchy' )->get_data();
+
+		$this->assertSame( $policy, $data['trash_outcome'] );
+		$this->assertSame( $note, $data['trash_note'] );
+	}
+
+	public function test_each_child_holds_its_own_trash_policy_for_the_dialog(): void {
+		$team = $this->ids['team'];
+		add_filter( 'hierarchy_guard_trash_policy', static fn( string $policy, \WP_Post $post ): string => $team === (int) $post->ID ? Settings::POLICY_KEEP : $policy, 10, 2 );
+
+		$data = $this->get( '/posts/' . $this->ids['about'] . '/hierarchy' )->get_data();
+
+		$this->assertSame( [ 'History', 'Team' ], array_column( $data['children'], 'title' ) );
+		$this->assertSame( [ Settings::POLICY_REPARENT, Settings::POLICY_KEEP ], array_column( $data['children'], 'policy' ) );
+	}
+
+	public function test_under_a_parent_in_the_trash_the_note_names_the_nearest_live_ancestor(): void {
+		$this->trash_raw( $this->ids['about'] );
+
+		$data = $this->get( '/posts/' . $this->ids['team'] . '/hierarchy' )->get_data();
+
+		$this->assertSame( 'Trashing this page moves its 1 subpage under “Company”.', $data['trash_note'], 'Not under About, which is in the Trash.' );
+	}
+
+	public function test_a_page_without_subpages_has_no_trash_note_and_nothing_more_to_view(): void {
+		$data = $this->get( '/posts/' . $this->ids['history'] . '/hierarchy' )->get_data();
+
+		$this->assertNull( $data['trash_outcome'] );
+		$this->assertSame( '', $data['trash_note'] );
+		$this->assertFalse( $data['show_all'] );
+	}
+
+	public function test_view_all_shows_when_the_list_holds_more_than_the_panel(): void {
+		$flat = $this->page( 'flat' );
+		$this->page( 'one', $flat );
+		$this->page( 'two', $flat );
+		$route = '/posts/' . $flat . '/hierarchy';
+
+		$this->assertFalse( $this->get( $route )->get_data()['show_all'], 'Both subpages are listed.' );
+		$this->assertTrue( $this->get( $route, [ 'children_per_page' => 1 ] )->get_data()['show_all'], 'A second page of subpages.' );
+		$this->assertTrue( $this->get( '/posts/' . $this->ids['about'] . '/hierarchy' )->get_data()['show_all'], 'A grandchild is not listed.' );
+
+		add_filter( 'hierarchy_guard_count_cap', static fn(): int => 1 );
+		$this->assertTrue( $this->get( $route )->get_data()['show_all'], 'Past the cap, one listed of more than one.' );
 	}
 
 	public function test_a_page_has_no_routes_for_its_old_urls(): void {
@@ -939,9 +1072,9 @@ final class HierarchyControllerTest extends WP_UnitTestCase {
 
 		$data = $this->get( '/posts/' . $this->ids['about'] . '/hierarchy' )->get_data();
 
-		$this->assertSame( [ '(private page)' ], array_column( $data['ancestors'], 'title' ) );
+		$this->assertSame( [ '(private)' ], array_column( $data['ancestors'], 'title' ) );
 		$this->assertArrayNotHasKey( 'status', $data['ancestors'][0], 'Nothing reads it, and the user may not read the ancestor.' );
-		$this->assertSame( '(private page)', $data['trash_to']['title'] );
+		$this->assertSame( 'Trashing this page moves its 2 subpages under “(private)”.', $data['trash_note'] );
 	}
 
 	public function test_an_ancestor_in_the_trash_has_no_edit_link(): void {
@@ -966,11 +1099,10 @@ final class HierarchyControllerTest extends WP_UnitTestCase {
 
 		$data = $this->get( '/posts/' . $this->ids['about'] . '/hierarchy' )->get_data();
 
-		$this->assertFalse( $data['redirects']['serving'], 'Nothing redirects to the page itself.' );
-		$this->assertTrue( $data['redirects']['pairs_served'], 'Its published subpages are redirected to.' );
+		$this->assertTrue( $data['redirects']['served'], 'Its published subpages are redirected to.' );
 
 		delete_option( Settings::OPTION );
-		$this->assertFalse( $this->get( '/posts/' . $this->ids['about'] . '/hierarchy' )->get_data()['redirects']['pairs_served'] );
+		$this->assertFalse( $this->get( '/posts/' . $this->ids['about'] . '/hierarchy' )->get_data()['redirects']['served'] );
 	}
 
 	public function test_titles_carry_no_private_or_protected_prefix(): void {
@@ -1001,11 +1133,193 @@ final class HierarchyControllerTest extends WP_UnitTestCase {
 		$this->assertFalse( has_filter( 'protected_title_format' ) );
 	}
 
+	/**
+	 * Query values the panel and the Tree view never send, each refused
+	 * before the route reads the page.
+	 *
+	 * @return array<string,array{0:array<string,mixed>,1:string}>
+	 */
+	public static function crafted_hierarchy_queries(): array {
+		return [
+			'page zero'             => [ [ 'children_page' => '0' ], 'children_page' ],
+			'page negative'         => [ [ 'children_page' => '-1' ], 'children_page' ],
+			'page not a number'     => [ [ 'children_page' => 'abc' ], 'children_page' ],
+			'page a fraction'       => [ [ 'children_page' => '1.5' ], 'children_page' ],
+			'page empty'            => [ [ 'children_page' => '' ], 'children_page' ],
+			'page an array'         => [ [ 'children_page' => [ '2' ] ], 'children_page' ],
+			'page slashed'          => [ [ 'children_page' => "2\\'" ], 'children_page' ],
+			'per page zero'         => [ [ 'children_per_page' => '0' ], 'children_per_page' ],
+			'per page past the max' => [ [ 'children_per_page' => '51' ], 'children_per_page' ],
+			'per page not a number' => [ [ 'children_per_page' => 'ten' ], 'children_per_page' ],
+			'per page empty'        => [ [ 'children_per_page' => '' ], 'children_per_page' ],
+			'per page an array'     => [ [ 'children_per_page' => [ '10' ] ], 'children_per_page' ],
+			'per page slashed'      => [ [ 'children_per_page' => "10\\'" ], 'children_per_page' ],
+			'tree unknown'          => [ [ 'tree' => 'yes' ], 'tree' ],
+			'tree empty'            => [ [ 'tree' => '' ], 'tree' ],
+			'tree an array'         => [ [ 'tree' => [ '1' ] ], 'tree' ],
+			'tree slashed'          => [ [ 'tree' => "1\\'" ], 'tree' ],
+		];
+	}
+
+	/**
+	 * @dataProvider crafted_hierarchy_queries
+	 *
+	 * @param array<string,mixed> $query The query.
+	 * @param string              $param The parameter refused.
+	 */
+	public function test_a_hierarchy_query_the_screens_never_send_is_refused( array $query, string $param ): void {
+		$response = $this->get( '/posts/' . $this->ids['about'] . '/hierarchy', $query );
+
+		$this->assertSame( 400, $response->get_status() );
+		$this->assertSame( 'rest_invalid_param', $response->get_data()['code'] );
+		$this->assertSame( [ $param ], array_keys( $response->get_data()['data']['params'] ) );
+	}
+
+	/**
+	 * Query values read as the value they spell.
+	 *
+	 * @return array<string,array{0:array<string,mixed>,1:bool,2:array<int,string>}>
+	 */
+	public static function hierarchy_queries_read_as_spelled(): array {
+		return [
+			'none'                 => [ [], false, [ 'History', 'Team' ] ],
+			'tree on'              => [ [ 'tree' => '1' ], true, [ 'History', 'Team' ] ],
+			'tree in capitals'     => [ [ 'tree' => 'TRUE' ], true, [ 'History', 'Team' ] ],
+			'tree off'             => [ [ 'tree' => 'false' ], false, [ 'History', 'Team' ] ],
+			'per page at the max'  => [ [ 'children_per_page' => '50' ], false, [ 'History', 'Team' ] ],
+			'one per page'         => [ [ 'children_per_page' => '1' ], false, [ 'History' ] ],
+			'a page past the last' => [
+				[
+					'children_page' => '2',
+					'tree'          => '1',
+				],
+				true,
+				[],
+			],
+		];
+	}
+
+	/**
+	 * @dataProvider hierarchy_queries_read_as_spelled
+	 *
+	 * @param array<string,mixed> $query  The query.
+	 * @param bool                $tree   Whether the Tree view's answer comes back.
+	 * @param array<int,string>   $titles The subpages' titles.
+	 */
+	public function test_a_hierarchy_query_is_read_as_the_value_it_spells( array $query, bool $tree, array $titles ): void {
+		$response = $this->get( '/posts/' . $this->ids['about'] . '/hierarchy', $query );
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( $titles, array_column( $response->get_data()['children'], 'title' ) );
+		$this->assertSame( ! $tree, array_key_exists( 'ancestors', $response->get_data() ), 'Only the panel’s answer names the ancestors; the Tree view’s has the subpages alone.' );
+	}
+
+	public function test_a_hierarchy_path_the_screens_never_send_is_refused(): void {
+		$this->assertSame( 404, $this->get( '/posts/abc/hierarchy' )->get_status(), 'No route matches.' );
+		$this->assertSame( 'rest_no_route', $this->get( '/posts/abc/hierarchy' )->get_data()['code'] );
+		$this->assertSame( 404, $this->get( '/posts/-' . $this->ids['about'] . '/hierarchy' )->get_status() );
+		$this->assertSame( 400, $this->get( '/posts/0/hierarchy' )->get_status() );
+		$this->assertSame( 'rest_invalid_param', $this->get( '/posts/0/hierarchy' )->get_data()['code'] );
+		$this->assertSame( 200, $this->get( '/posts/00' . $this->ids['about'] . '/hierarchy' )->get_status(), 'Leading zeros read as the same ID.' );
+	}
+
+	/**
+	 * IDs the list screens never send, each refused.
+	 *
+	 * @return array<string,array{0:mixed}>
+	 */
+	public static function crafted_preview_ids(): array {
+		return [
+			'zero'           => [ [ '0' ] ],
+			'negative'       => [ [ '-5' ] ],
+			'not a number'   => [ [ 'abc' ] ],
+			'a fraction'     => [ [ '1.5' ] ],
+			'nested'         => [ [ [ '5' ] ] ],
+			'slashed'        => [ [ "5\\'" ] ],
+			'one past 1000'  => [ range( 1, 1001 ) ],
+			'zero, a number' => [ [ 0 ] ],
+			'an object'      => [ [ 'a' => 'b' ] ],
+			'a number alone' => [ 4.5 ],
+		];
+	}
+
+	/**
+	 * @dataProvider crafted_preview_ids
+	 *
+	 * @param mixed $ids The ids the JSON body sends.
+	 */
+	public function test_preview_ids_the_list_never_sends_are_refused( $ids ): void {
+		$response = $this->preview( [ 'ids' => $ids ] );
+
+		$this->assertSame( 400, $response->get_status() );
+		$this->assertSame( 'rest_invalid_param', $response->get_data()['code'] );
+		$this->assertSame( [ 'ids' ], array_keys( $response->get_data()['data']['params'] ) );
+	}
+
+	/**
+	 * IDs read as the pages they name, written as names from make_tree().
+	 *
+	 * @return array<string,array{0:string,1:array<int,string>}>
+	 */
+	public static function preview_ids_read_as_spelled(): array {
+		return [
+			'one'                     => [ 'about', [ 'about' ] ],
+			'a comma list'            => [ 'about,team', [ 'about', 'team' ] ],
+			'the same page twice'     => [ 'about,about', [ 'about' ] ],
+			'an unknown ID'           => [ '999999999', [] ],
+			'a page with no subpages' => [ 'history', [] ],
+			'empty'                   => [ '', [] ],
+		];
+	}
+
+	/**
+	 * @dataProvider preview_ids_read_as_spelled
+	 *
+	 * @param string            $names    Page names, or IDs, comma-separated, as a body may spell them.
+	 * @param array<int,string> $previews The pages previewed.
+	 */
+	public function test_preview_ids_are_read_as_the_pages_they_name( string $names, array $previews ): void {
+		$ids = implode( ',', array_map( fn( string $name ): string => (string) ( $this->ids[ $name ] ?? $name ), array_filter( explode( ',', $names ) ) ) );
+
+		$response = $this->preview( [ 'ids' => $ids ] );
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( array_map( fn( string $name ): int => $this->ids[ $name ], $previews ), array_column( $response->get_data()['pages'], 'id' ) );
+	}
+
+	public function test_a_preview_without_ids_is_refused(): void {
+		$response = $this->preview();
+
+		$this->assertSame( 400, $response->get_status() );
+		$this->assertSame( 'rest_missing_callback_param', $response->get_data()['code'] );
+		$this->assertSame( [ 'ids' ], $response->get_data()['data']['params'] );
+	}
+
+	public function test_the_same_preview_asked_twice_answers_the_same(): void {
+		$query = [ 'ids' => [ $this->ids['about'], $this->ids['team'] ] ];
+
+		$this->assertSame( $this->preview( $query )->get_data(), $this->preview( $query )->get_data() );
+	}
+
+	public function test_a_page_already_in_the_trash_is_not_previewed(): void {
+		$query = [ 'ids' => [ $this->ids['about'], $this->ids['team'] ] ];
+		$this->assertSame( [ $this->ids['about'], $this->ids['team'] ], array_column( $this->preview( $query )->get_data()['pages'], 'id' ), 'Before the trash, both are previewed.' );
+
+		$this->trash_raw( $this->ids['about'] );
+		$data = $this->preview( $query )->get_data();
+
+		$this->assertSame( [ $this->ids['team'] ], array_column( $data['pages'], 'id' ), 'Trashing about again moves nothing.' );
+		$this->assertSame(
+			[
+				'count'  => 1,
+				'capped' => false,
+			],
+			$data['total']
+		);
+	}
+
 	public function test_the_trash_preview_describes_each_page_with_subpages(): void {
-		$data = $this->get(
-			'/trash-preview',
-			[ 'ids' => [ $this->ids['about'], $this->ids['history'], $this->ids['team'] ] ]
-		)->get_data();
+		$data = $this->preview( [ 'ids' => [ $this->ids['about'], $this->ids['history'], $this->ids['team'] ] ] )->get_data();
 
 		$this->assertSame( [ $this->ids['about'], $this->ids['team'] ], array_column( $data['pages'], 'id' ), 'History has no subpages.' );
 		$about = $data['pages'][0];
@@ -1018,6 +1332,7 @@ final class HierarchyControllerTest extends WP_UnitTestCase {
 			[
 				'from' => '/company/about/team/',
 				'to'   => '/company/team/',
+				'kept' => '/company/about__trashed/team/',
 			],
 			$about['example']
 		);
@@ -1033,6 +1348,24 @@ final class HierarchyControllerTest extends WP_UnitTestCase {
 		$this->assertSame( Settings::POLICY_REPARENT, $data['policy'] );
 	}
 
+	public function test_the_kept_example_follows_core_s_trashed_slug(): void {
+		$long = $this->page( str_repeat( 'b', 200 ), $this->ids['company'] );
+		$this->page( 'kid', $long );
+
+		$data = $this->preview( [ 'ids' => [ $long ] ] )->get_data();
+
+		$this->assertSame( '/company/' . str_repeat( 'b', 191 ) . '__trashed/kid/', $data['pages'][0]['example']['kept'], 'Core cuts the slug to 191 bytes before the suffix.' );
+	}
+
+	public function test_under_plain_permalinks_the_preview_shows_no_url(): void {
+		$this->set_permalink_structure( '' );
+
+		$about = $this->preview( [ 'ids' => [ $this->ids['about'] ] ] )->get_data()['pages'][0];
+
+		$this->assertSame( '', $about['path'] );
+		$this->assertNull( $about['example'], 'No URL changes, so the dialog shows none.' );
+	}
+
 	public function test_the_trash_preview_says_when_some_subpages_cannot_be_moved(): void {
 		$locked = $this->ids['team'];
 		add_filter(
@@ -1044,7 +1377,7 @@ final class HierarchyControllerTest extends WP_UnitTestCase {
 			4
 		);
 
-		$data = $this->get( '/trash-preview', [ 'ids' => [ $this->ids['about'] ] ] )->get_data();
+		$data = $this->preview( [ 'ids' => [ $this->ids['about'] ] ] )->get_data();
 
 		$this->assertTrue( $data['pages'][0]['denied'] );
 	}
@@ -1052,7 +1385,7 @@ final class HierarchyControllerTest extends WP_UnitTestCase {
 	public function test_the_trash_preview_shares_one_capped_budget(): void {
 		add_filter( 'hierarchy_guard_count_cap', static fn(): int => 2 );
 
-		$data = $this->get( '/trash-preview', [ 'ids' => [ $this->ids['about'], $this->ids['team'] ] ] )->get_data();
+		$data = $this->preview( [ 'ids' => [ $this->ids['about'], $this->ids['team'] ] ] )->get_data();
 
 		$this->assertTrue( $data['pages'][0]['fallback'], 'About has more subpages than the cap.' );
 		$this->assertSame(
@@ -1064,19 +1397,44 @@ final class HierarchyControllerTest extends WP_UnitTestCase {
 		);
 	}
 
-	public function test_the_trash_preview_skips_pages_the_user_cannot_trash(): void {
+	public function test_the_trash_preview_answers_only_users_who_can_trash_some_supported_type(): void {
+		wp_set_current_user( 0 );
+		$this->assertSame( 401, $this->preview( [ 'ids' => [ $this->ids['about'] ] ] )->get_status(), 'A visitor is asked to log in.' );
+
 		wp_set_current_user( self::factory()->user->create( [ 'role' => 'subscriber' ] ) );
+		$this->assertSame( 403, $this->preview( [ 'ids' => [ $this->ids['about'] ] ] )->get_status(), 'A subscriber can trash nothing, so the preview refuses before reading any ID.' );
 
-		$data = $this->get( '/trash-preview', [ 'ids' => [ $this->ids['about'] ] ] )->get_data();
+		wp_set_current_user( self::factory()->user->create( [ 'role' => 'author' ] ) );
+		$this->assertSame( 403, $this->preview( [ 'ids' => [ $this->ids['about'] ] ] )->get_status(), 'An author can’t trash pages.' );
+	}
 
-		$this->assertSame( [], $data['pages'] );
+	public function test_the_trash_preview_skips_pages_the_user_cannot_trash(): void {
+		$editor = self::factory()->user->create( [ 'role' => 'editor' ] );
+		$mine   = self::factory()->post->create(
+			[
+				'post_type'   => 'page',
+				'post_author' => $editor,
+			]
+		);
+		wp_set_current_user( self::factory()->user->create( [ 'role' => 'contributor' ] ) );
+		add_filter(
+			'user_has_cap',
+			static function ( array $caps ) {
+				$caps['delete_pages'] = true;
+				return $caps;
+			}
+		);
+
+		$data = $this->preview( [ 'ids' => [ $this->ids['about'], $mine ] ] )->get_data();
+
+		$this->assertSame( [], $data['pages'], 'Allowed to ask, but not to trash these pages.' );
 	}
 
 	public function test_the_trash_preview_carries_each_page_s_own_policy(): void {
 		$about = $this->ids['about'];
 		add_filter( 'hierarchy_guard_trash_policy', static fn( string $policy, \WP_Post $post ): string => $about === (int) $post->ID ? Settings::POLICY_KEEP : $policy, 10, 2 );
 
-		$data = $this->get( '/trash-preview', [ 'ids' => [ $about, $this->ids['team'] ] ] )->get_data();
+		$data = $this->preview( [ 'ids' => [ $about, $this->ids['team'] ] ] )->get_data();
 
 		$this->assertSame( [ Settings::POLICY_KEEP, Settings::POLICY_REPARENT ], array_column( $data['pages'], 'policy' ) );
 		$this->assertSame( Settings::POLICY_REPARENT, $data['policy'], 'The site default, for a bulk dialog.' );
@@ -1093,7 +1451,7 @@ final class HierarchyControllerTest extends WP_UnitTestCase {
 			4
 		);
 
-		$page = $this->get( '/trash-preview', [ 'ids' => [ $this->ids['about'] ] ] )->get_data()['pages'][0];
+		$page = $this->preview( [ 'ids' => [ $this->ids['about'] ] ] )->get_data()['pages'][0];
 
 		$this->assertFalse( $page['denied'], 'Team can be moved.' );
 		$this->assertTrue( $page['denied_trash'], 'Team can’t be trashed.' );
@@ -1102,21 +1460,37 @@ final class HierarchyControllerTest extends WP_UnitTestCase {
 	public function test_the_trash_preview_reports_pages_past_its_limit(): void {
 		$ids = array_merge( [ $this->ids['about'] ], range( 900000, 900050 ) );
 
-		$data = $this->get( '/trash-preview', [ 'ids' => $ids ] )->get_data();
+		$data = $this->preview( [ 'ids' => $ids ] )->get_data();
 
 		$this->assertSame( 2, $data['more'] );
 		$this->assertTrue( $data['total']['capped'] );
 	}
 
+	public function test_the_trash_preview_takes_a_whole_selection_in_the_body_of_a_post(): void {
+		// A screen of 999 rows: the dialog sends every selected page with subpages, too many for a query string.
+		$response = $this->preview( [ 'ids' => array_merge( [ $this->ids['about'] ], range( 900000, 900997 ) ) ] );
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( [ $this->ids['about'] ], array_column( $response->get_data()['pages'], 'id' ) );
+		$this->assertSame( 949, $response->get_data()['more'], 'The pages past the first 50, which the dialog counts as it is told.' );
+	}
+
 	public function test_the_trash_preview_takes_at_most_a_thousand_ids(): void {
-		$this->assertSame( 200, $this->get( '/trash-preview', [ 'ids' => range( 1, 1000 ) ] )->get_status() );
-		$this->assertSame( 400, $this->get( '/trash-preview', [ 'ids' => range( 1, 1001 ) ] )->get_status() );
+		$this->assertSame( 200, $this->preview( [ 'ids' => range( 1, 1000 ) ] )->get_status() );
+		$this->assertSame( 400, $this->preview( [ 'ids' => range( 1, 1001 ) ] )->get_status() );
+	}
+
+	public function test_the_trash_preview_is_asked_for_with_a_post_only(): void {
+		$request = new WP_REST_Request( 'GET', '/hierarchy-guard/v1/trash-preview' );
+		$request->set_query_params( [ 'ids' => [ $this->ids['about'] ] ] );
+
+		$this->assertSame( 404, rest_do_request( $request )->get_status(), 'No route answers a GET: the dialog posts.' );
 	}
 
 	public function test_a_page_counted_past_the_shared_budget_has_an_unknown_fallback(): void {
 		add_filter( 'hierarchy_guard_count_cap', static fn(): int => 3 );
 
-		$data = $this->get( '/trash-preview', [ 'ids' => [ $this->ids['team'], $this->ids['about'] ] ] )->get_data();
+		$data = $this->preview( [ 'ids' => [ $this->ids['team'], $this->ids['about'] ] ] )->get_data();
 
 		$this->assertFalse( $data['pages'][0]['fallback'], 'Team was counted in full.' );
 		$this->assertNull( $data['pages'][1]['fallback'], 'About was counted against what was left.' );
@@ -1134,7 +1508,7 @@ final class HierarchyControllerTest extends WP_UnitTestCase {
 			4
 		);
 
-		$data = $this->get( '/trash-preview', [ 'ids' => [ $this->ids['about'], $this->ids['team'] ] ] )->get_data();
+		$data = $this->preview( [ 'ids' => [ $this->ids['about'], $this->ids['team'] ] ] )->get_data();
 
 		$this->assertFalse( $data['pages'][1]['denied'], 'About used the whole batch, so Team’s subpages were not checked.' );
 	}
@@ -1152,7 +1526,7 @@ final class HierarchyControllerTest extends WP_UnitTestCase {
 		);
 		$this->page( 'live', $parent );
 
-		$example = $this->get( '/trash-preview', [ 'ids' => [ $parent ] ] )->get_data()['pages'][0]['example'];
+		$example = $this->preview( [ 'ids' => [ $parent ] ] )->get_data()['pages'][0]['example'];
 
 		$this->assertSame( '/parent/live/', $example['from'] );
 		$this->assertNotSame( '/parent/', $example['from'], 'The draft is not the example.' );
@@ -1170,7 +1544,7 @@ final class HierarchyControllerTest extends WP_UnitTestCase {
 			]
 		);
 
-		$page = $this->get( '/trash-preview', [ 'ids' => [ $parent ] ] )->get_data()['pages'][0];
+		$page = $this->preview( [ 'ids' => [ $parent ] ] )->get_data()['pages'][0];
 
 		$this->assertNull( $page['example'] );
 	}

@@ -1,18 +1,18 @@
 /**
- * The plugin's settings, printed by Admin\Assets before each bundle.
+ * The plugin's settings, printed by Admin\Assets before each bundle, keyed
+ * by the contract's CONFIG_ names. The server always prints every value;
+ * these empty ones stand in only where nothing was printed.
  */
-const defaults = {
-	namespace: 'hierarchy-guard/v1',
-	serving: false,
+const empty = {
+	served: false,
+	urlsChange: false,
 	provider: null,
-	settingsUrl: '',
+	setupUrl: '',
 	policyUrl: '',
-	policy: 'reparent',
+	policyCopy: {},
 	postTypes: [],
-	cap: 1000,
 	locale: '',
 	restNonce: '',
-	restUrl: '/wp-json/',
 };
 
-export default { ...defaults, ...( globalThis.hierarchyGuard || {} ) };
+export default { ...empty, ...( globalThis.hierarchyGuard || {} ) };

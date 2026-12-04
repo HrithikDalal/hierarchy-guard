@@ -242,6 +242,7 @@ describe( 'a loaded subpage’s row', () => {
 			child( 5, 'About', {
 				children_count: 1000,
 				children_capped: true,
+				policy: 'keep',
 			} ),
 			context( { position: null, setsize: null } )
 		);
@@ -252,9 +253,10 @@ describe( 'a loaded subpage’s row', () => {
 			'View the 1,000+ subpages of “About”'
 		);
 		expect( { ...cell.dataset } ).toEqual( {
-			id: '5',
-			children: '1001',
-			status: 'publish',
+			children: '1000',
+			capped: '1',
+			urlsChange: '1',
+			policy: 'keep',
 			level: '1',
 			parent: '4',
 			page: '1',

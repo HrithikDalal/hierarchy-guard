@@ -9,8 +9,12 @@ declare( strict_types=1 );
 
 namespace HierarchyGuard\Tests;
 
+use HierarchyGuard\Edge_Purge;
 use HierarchyGuard\Ledger;
+use HierarchyGuard\Paths;
 use HierarchyGuard\Post_Types;
+use HierarchyGuard\Recent_Records;
+use HierarchyGuard\Root_List;
 use HierarchyGuard\Settings;
 use WP_UnitTestCase;
 
@@ -26,11 +30,11 @@ final class LedgerTest extends WP_UnitTestCase {
 	public function set_up(): void {
 		parent::set_up();
 		delete_option( Settings::OPTION );
-		delete_option( Ledger::ROOT_OPTION );
-		delete_option( Ledger::ROOT_TARGETS );
-		delete_option( Ledger::RECENT );
-		delete_option( Ledger::RECENT_STATE );
-		wp_clear_scheduled_hook( Ledger::REBUILD_HOOK );
+		delete_option( Root_List::OPTION );
+		delete_option( Root_List::TARGETS );
+		delete_option( Recent_Records::OPTION );
+		delete_option( Recent_Records::STATE );
+		wp_clear_scheduled_hook( Recent_Records::REBUILD_HOOK );
 		Post_Types::reset();
 		$this->set_permalink_structure( '/%postname%/' );
 		$this->ledger = new Ledger();
@@ -56,9 +60,303 @@ final class LedgerTest extends WP_UnitTestCase {
 	}
 
 	public function test_record_stores_one_entry(): void {
-		$this->assertTrue( $this->ledger->record( $this->about, '/About-Us/' ) );
+		$this->assertTrue( $this->ledger->record( $this->about, 'about-us' ) );
 		$this->assertSame( [ 'about-us' ], $this->ledger->paths_for( $this->about ) );
 		$this->assertSame( 'about-us', get_post_meta( $this->about, Ledger::key( 'page', 'about-us' ), true ) );
+	}
+
+	/**
+	 * Each method that changes an old URL's record, and the URL it purges.
+	 *
+	 * @return array<string,string[]>
+	 */
+	public static function purge_sites(): array {
+		return [
+			'record'                   => [ '/old-about/' ],
+			'record_root'              => [ '/section/' ],
+			'set_target'               => [ '/old-about/' ],
+			'forget'                   => [ '/old-about/' ],
+			'forget_root'              => [ '/section/' ],
+			'claim'                    => [ '/spot/' ],
+			'prune'                    => [ '/about-us/' ],
+			'record_root past the cap' => [ '/root-1/', '/newest/' ],
+		];
+	}
+
+	/**
+	 * Each method alone, after this request's purges are forgotten, so the
+	 * URL it purges is its own. In a process of its own, so VIP's functions
+	 * exist for this test only.
+	 *
+	 * @dataProvider purge_sites
+	 * @runInSeparateProcess
+	 * @preserveGlobalState disabled
+	 *
+	 * @param string ...$urls The URLs the method purges, in order.
+	 */
+	public function test_each_change_to_an_old_url_s_record_purges_it_from_a_vip_edge_cache( string ...$urls ): void {
+		require_once __DIR__ . '/stubs/vip.php';
+		$site = (string) $this->dataName();
+		$spot = $this->arrange_purge_site( $site );
+		$this->forget_purges();
+
+		$this->purge_site( $site, $spot );
+
+		$this->assertSame( array_map( 'home_url', $urls ), $GLOBALS['hierarchy_guard_purged'], 'VIP\'s current function, for each URL this method changed.' );
+		$this->assertSame( [], $GLOBALS['hierarchy_guard_purged_deprecated'] );
+	}
+
+	/**
+	 * What the site's method needs in place before it runs: the record it
+	 * changes, or the page that takes or is back at a recorded path.
+	 *
+	 * @param string $site The method, as the data set names it.
+	 * @return int The page claim() takes the path for; 0 for the others.
+	 */
+	private function arrange_purge_site( string $site ): int {
+		global $wpdb;
+		switch ( $site ) {
+			case 'set_target':
+			case 'forget':
+				$this->ledger->record( $this->about, 'old-about' );
+				break;
+			case 'forget_root':
+				$this->ledger->record_root( 'page', 'section' );
+				break;
+			case 'claim':
+				$this->ledger->record( $this->about, 'spot' );
+				$spot = self::factory()->post->create(
+					[
+						'post_type' => 'page',
+						'post_name' => 'spot-new',
+					]
+				);
+				// Takes the path without a save, so only claim() acts on it.
+				$wpdb->update( $wpdb->posts, [ 'post_name' => 'spot' ], [ 'ID' => $spot ] );
+				clean_post_cache( $spot );
+				return $spot;
+			case 'record_root past the cap':
+				update_option( Root_List::OPTION, [ 'page' => array_map( static fn( int $i ): string => "root-{$i}", range( 1, Root_List::CAP ) ) ], false );
+				break;
+			case 'prune':
+				$this->ledger->record( $this->about, 'about-us' );
+				// Back at the recorded path without a save, so only prune() acts on it.
+				$wpdb->update( $wpdb->posts, [ 'post_name' => 'about-us' ], [ 'ID' => $this->about ] );
+				clean_post_cache( $this->about );
+				break;
+		}
+		return 0;
+	}
+
+	/**
+	 * Runs the site's method.
+	 *
+	 * @param string $site The method, as the data set names it.
+	 * @param int    $spot The page claim() takes the path for.
+	 */
+	private function purge_site( string $site, int $spot ): void {
+		switch ( $site ) {
+			case 'record':
+				$this->ledger->record( $this->about, 'old-about' );
+				break;
+			case 'record_root':
+				$this->ledger->record_root( 'page', 'section' );
+				break;
+			case 'set_target':
+				$this->ledger->set_target( 'page', 'old-about', $this->about, 'https://example.org/', 302 );
+				break;
+			case 'forget':
+				$this->ledger->forget( $this->about, 'old-about' );
+				break;
+			case 'forget_root':
+				$this->ledger->forget_root( 'page', 'section' );
+				break;
+			case 'claim':
+				$this->ledger->claim( get_post( $spot ) );
+				break;
+			case 'prune':
+				$this->ledger->prune( $this->about );
+				break;
+			case 'record_root past the cap':
+				$this->ledger->record_root( 'page', 'newest' );
+				break;
+		}
+	}
+
+	/**
+	 * In a process of its own, so VIP's functions exist for this test only.
+	 *
+	 * @runInSeparateProcess
+	 * @preserveGlobalState disabled
+	 */
+	public function test_a_page_moved_back_to_its_old_url_purges_that_url_from_a_vip_edge_cache(): void {
+		require_once __DIR__ . '/stubs/vip.php';
+		wp_update_post(
+			[
+				'ID'        => $this->about,
+				'post_name' => 'about-us',
+			]
+		);
+		$this->forget_purges();
+
+		wp_update_post(
+			[
+				'ID'        => $this->about,
+				'post_name' => 'about',
+			]
+		);
+
+		$this->assertSame( [ home_url( '/about-us/' ), home_url( '/about/' ) ], $GLOBALS['hierarchy_guard_purged'], 'The edge forgets the redirect it keeps for /about/, which now leads to the page itself.' );
+	}
+
+	/**
+	 * Clears what the VIP stubs recorded and what this request purged.
+	 */
+	private function forget_purges(): void {
+		$GLOBALS['hierarchy_guard_purged']            = [];
+		$GLOBALS['hierarchy_guard_purged_deprecated'] = [];
+		$purged                                       = new \ReflectionProperty( Edge_Purge::class, 'purged' );
+		$purged->setAccessible( true );
+		$purged->setValue( null, [] );
+	}
+
+	public function test_a_url_target_on_this_site_is_kept_as_a_path_and_follows_the_site_to_a_new_domain(): void {
+		$this->ledger->record( $this->about, 'old-about' );
+		$this->ledger->set_target( 'page', 'old-about', $this->about, home_url( '/news/?ref=old#latest' ), 302 );
+		$this->ledger->record_root( 'page', 'archive' );
+		$this->ledger->set_target( 'page', 'archive', 0, home_url( '/blog/' ), 0 );
+		$this->ledger->record( $this->about, 'elsewhere' );
+		$this->ledger->set_target( 'page', 'elsewhere', $this->about, 'https://jobs.example.org/open/', 0 );
+
+		$this->assertSame( '/news/?ref=old#latest', get_post_meta( $this->about, Ledger::target_key( 'page', 'old-about' ), true )['url'], 'Stored as a path.' );
+		$this->assertSame( '/blog/', get_option( Root_List::TARGETS )['page']['archive']['url'] );
+		$this->assertSame( 'https://jobs.example.org/open/', get_post_meta( $this->about, Ledger::target_key( 'page', 'elsewhere' ), true )['url'], 'Another site’s URL stays as it is.' );
+
+		$moved = static fn(): string => 'https://new.example.com';
+		add_filter( 'pre_option_home', $moved );
+		wp_cache_set_last_changed( Ledger::CACHE_GROUP );
+		$target = $this->ledger->target( 'page', 'old-about', $this->about );
+		$root   = $this->ledger->target( 'page', 'archive', 0 );
+		remove_filter( 'pre_option_home', $moved );
+
+		$this->assertSame(
+			[
+				'url'  => 'https://new.example.com/news/?ref=old#latest',
+				'code' => 302,
+			],
+			$target,
+			'Read against the home URL, as after an import on a new domain.'
+		);
+		$this->assertSame( 'https://new.example.com/blog/', $root['url'] );
+	}
+
+	public function test_a_target_kept_as_a_path_is_read_with_the_home_url_s_scheme_whatever_the_request_s(): void {
+		$https = $_SERVER['HTTPS'] ?? null; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Saved as it was, to put back.
+		$home  = static fn(): string => 'http://example.org';
+		add_filter( 'pre_option_home', $home );
+		try {
+			$this->ledger->record( $this->about, 'old-about' );
+			$this->ledger->set_target( 'page', 'old-about', $this->about, 'http://example.org/news/?ref=old#latest', 0 );
+			$_SERVER['HTTPS'] = 'on';
+			wp_cache_set_last_changed( Ledger::CACHE_GROUP );
+
+			$this->assertSame( 'http://example.org/news/?ref=old#latest', $this->ledger->target( 'page', 'old-about', $this->about )['url'], 'An admin forced to SSL reads what the home URL says.' );
+		} finally {
+			remove_filter( 'pre_option_home', $home );
+			if ( null === $https ) {
+				unset( $_SERVER['HTTPS'] );
+			} else {
+				$_SERVER['HTTPS'] = $https;
+			}
+		}
+	}
+
+	/**
+	 * URLs typed for a site at http://example.org/blog, and what is stored.
+	 *
+	 * @return array<string,array{0:string,1:string}>
+	 */
+	public static function same_site_forms(): array {
+		return [
+			'the home URL without its slash' => [ 'http://example.org/blog', '/', 'http://example.org/blog/' ],
+			'the home URL with its slash'    => [ 'http://example.org/blog/', '/', 'http://example.org/blog/' ],
+			'the home URL with a query'      => [ 'http://example.org/blog?ref=1', '/?ref=1', 'http://example.org/blog/?ref=1' ],
+			'a page, query and fragment'     => [ 'http://example.org/blog/about/?a=1#team', '/about/?a=1#team', 'http://example.org/blog/about/?a=1#team' ],
+			'the other scheme'               => [ 'https://example.org/blog/about/', '/about/', 'http://example.org/blog/about/' ],
+			'an upper-case host'             => [ 'http://EXAMPLE.org/blog/about/', '/about/', 'http://example.org/blog/about/' ],
+			'an upper-case home path'        => [ 'http://example.org/BLOG/about/', '/about/', 'http://example.org/blog/about/' ],
+			'another port'                   => [ 'http://example.org:8080/blog/about/', 'http://example.org:8080/blog/about/', 'http://example.org:8080/blog/about/' ],
+			'the www host'                   => [ 'http://www.example.org/blog/about/', 'http://www.example.org/blog/about/', 'http://www.example.org/blog/about/' ],
+			'a path outside the home path'   => [ 'http://example.org/other/', 'http://example.org/other/', 'http://example.org/other/' ],
+			'a path starting like the home'  => [ 'http://example.org/blogroll/', 'http://example.org/blogroll/', 'http://example.org/blogroll/' ],
+			'a doubled slash after the home' => [ 'http://example.org/blog//about/?a=1', '/about/?a=1', 'http://example.org/blog/about/?a=1' ],
+			'slashes that look like a host'  => [ 'http://example.org/blog///evil.example/x', '/evil.example/x', 'http://example.org/blog/evil.example/x' ],
+		];
+	}
+
+	/**
+	 * @dataProvider same_site_forms
+	 *
+	 * @param string $typed  URL entered as the target.
+	 * @param string $stored What the record keeps.
+	 * @param string $read   What it is read back as.
+	 */
+	public function test_a_target_on_a_site_in_a_subdirectory_is_kept_as_a_path_only_when_it_is_under_the_home_url( string $typed, string $stored, string $read ): void {
+		$home = static fn(): string => 'http://example.org/blog';
+		add_filter( 'pre_option_home', $home );
+		$this->ledger->record( $this->about, 'old-about' );
+		$this->ledger->set_target( 'page', 'old-about', $this->about, $typed, 0 );
+		wp_cache_set_last_changed( Ledger::CACHE_GROUP );
+		$target = $this->ledger->target( 'page', 'old-about', $this->about );
+		remove_filter( 'pre_option_home', $home );
+
+		$this->assertSame( $stored, get_post_meta( $this->about, Ledger::target_key( 'page', 'old-about' ), true )['url'] );
+		$this->assertSame( $read, $target['url'] );
+	}
+
+	public function test_a_row_another_plugin_refuses_is_no_entry_and_changes_nothing_else(): void {
+		$refuse = static fn( $check, $object_id, $meta_key ) => str_starts_with( (string) $meta_key, Ledger::KEY_PREFIX ) ? false : $check;
+		add_filter( 'add_post_metadata', $refuse, 20, 3 );
+		$before = wp_cache_get_last_changed( Ledger::CACHE_GROUP );
+
+		$recorded = $this->ledger->record( $this->about, 'refused' );
+		$aliased  = $this->ledger->record_alias( 'page', $this->about, 'refused-alias' );
+		remove_filter( 'add_post_metadata', $refuse, 20 );
+
+		$this->assertFalse( $recorded, 'Nothing was written.' );
+		$this->assertFalse( $aliased, 'So the trash does not remember an alias that does not exist.' );
+		$this->assertSame( $before, wp_cache_get_last_changed( Ledger::CACHE_GROUP ), 'No cached lookup is dropped for it.' );
+		$this->assertFalse( $this->ledger->holds( $this->about, 'refused' ) );
+	}
+
+	public function test_holds_says_whether_a_post_holds_a_path(): void {
+		$other = self::factory()->post->create( [ 'post_type' => 'page' ] );
+		$this->ledger->record( $this->about, 'about-us' );
+
+		$this->assertTrue( $this->ledger->holds( $this->about, 'about-us' ) );
+		$this->assertFalse( $this->ledger->holds( $other, 'about-us' ), 'Another post does not.' );
+		$this->assertFalse( $this->ledger->holds( $this->about, 'about-them' ) );
+		$this->assertFalse( $this->ledger->holds( 999999, 'about-us' ), 'An unknown post holds nothing.' );
+	}
+
+	public function test_forget_and_prune_report_a_delete_another_plugin_refuses(): void {
+		global $wpdb;
+		$this->ledger->record( $this->about, 'kept' );
+		$this->ledger->record( $this->about, 'about-us' );
+		$wpdb->update( $wpdb->posts, [ 'post_name' => 'about-us' ], [ 'ID' => $this->about ] );
+		clean_post_cache( $this->about );
+		$refuse = static fn( $check, $object_id, $meta_key ) => str_starts_with( (string) $meta_key, Ledger::KEY_PREFIX ) ? false : $check;
+		add_filter( 'delete_post_metadata', $refuse, 20, 3 );
+		$before = wp_cache_get_last_changed( Ledger::CACHE_GROUP );
+
+		$forgot = $this->ledger->forget( $this->about, 'kept' );
+		$pruned = $this->ledger->prune( $this->about );
+		remove_filter( 'delete_post_metadata', $refuse, 20 );
+
+		$this->assertFalse( $forgot );
+		$this->assertSame( 0, $pruned );
+		$this->assertSame( $before, wp_cache_get_last_changed( Ledger::CACHE_GROUP ) );
+		$this->assertSame( [ 'kept', 'about-us' ], $this->ledger->paths_for( $this->about ) );
 	}
 
 	public function test_record_is_idempotent(): void {
@@ -69,7 +367,7 @@ final class LedgerTest extends WP_UnitTestCase {
 
 	public function test_record_refuses_the_current_path_and_empty_paths(): void {
 		$this->assertFalse( $this->ledger->record( $this->about, 'about' ) );
-		$this->assertFalse( $this->ledger->record( $this->about, '/' ) );
+		$this->assertFalse( $this->ledger->record( $this->about, '' ) );
 		$this->assertSame( [], $this->ledger->paths_for( $this->about ) );
 	}
 
@@ -101,7 +399,6 @@ final class LedgerTest extends WP_UnitTestCase {
 		$this->ledger->record( $this->about, 'about-us' );
 
 		$this->assertSame( $this->about, $this->ledger->find( 'page', 'about-us' ) );
-		$this->assertSame( $this->about, $this->ledger->find( 'page', '/About-Us/' ), 'find() normalizes its input.' );
 		$this->assertNull( $this->ledger->find( 'page', 'nope' ) );
 		$this->assertNull( $this->ledger->find( 'post', 'about-us' ), 'Lookups are scoped by post type.' );
 	}
@@ -119,19 +416,66 @@ final class LedgerTest extends WP_UnitTestCase {
 		$this->assertSame( $other, $this->ledger->find( 'page', 'shared' ) );
 	}
 
-	public function test_find_caches_misses_until_the_ledger_changes(): void {
+	public function test_find_caches_a_hit_until_the_ledger_changes_and_never_a_miss(): void {
 		$this->assertNull( $this->ledger->find( 'page', 'later' ) );
-
 		$queries = get_num_queries();
 		$this->assertNull( $this->ledger->find( 'page', 'later' ) );
-		$this->assertSame( $queries, get_num_queries(), 'A repeated miss must be served from cache.' );
+		$this->assertSame( 1, get_num_queries() - $queries, 'A miss is read again: caching it would let a crawl fill the cache.' );
 
 		$this->ledger->record( $this->about, 'later' );
-		$this->assertSame( $this->about, $this->ledger->find( 'page', 'later' ), 'Recording must invalidate the cached miss.' );
+		$this->assertSame( $this->about, $this->ledger->find( 'page', 'later' ) );
+		$queries = get_num_queries();
+		$this->assertSame( $this->about, $this->ledger->find( 'page', 'later' ) );
+		$this->assertSame( 0, get_num_queries() - $queries, 'A repeated hit is served from cache.' );
+
+		$this->ledger->forget( $this->about, 'later' );
+		$this->assertNull( $this->ledger->find( 'page', 'later' ), 'A ledger write invalidates the cached hit.' );
+	}
+
+	public function test_any_record_is_a_post_entry_or_a_root_entry_of_any_type_read_once_until_the_ledger_changes(): void {
+		$this->assertFalse( Ledger::has_any_record(), 'Nothing recorded yet.' );
+
+		$this->ledger->record_root( 'hg_docs', 'manuals' );
+		$this->assertTrue( Ledger::has_any_record(), 'A root entry alone, of a type not ticked.' );
+		$queries = get_num_queries();
+		$this->assertTrue( Ledger::has_any_record() );
+		$this->assertSame( $queries, get_num_queries(), 'Asked again, served from cache.' );
+
+		$this->ledger->forget_root( 'hg_docs', 'manuals' );
+		$this->assertFalse( Ledger::has_any_record(), 'The last root entry gone.' );
+
+		$this->ledger->record( $this->about, 'old-about' );
+		$this->assertTrue( Ledger::has_any_record(), 'A post entry alone.' );
+	}
+
+	public function test_a_lookup_reads_the_root_list_once_for_all_the_prefixes_it_reads(): void {
+		$this->ledger->record_root( 'page', 'old' );
+		$this->ledger->record_root( 'page', 'old/a/b' );
+		$reads = 0;
+		$count = static function ( $value ) use ( &$reads ) {
+			++$reads;
+			return $value;
+		};
+		add_filter( 'option_' . Root_List::OPTION, $count );
+
+		$found = $this->ledger->find_prefixes( 'page', 'old/a/b/c/d' );
+		remove_filter( 'option_' . Root_List::OPTION, $count );
+
+		$this->assertSame(
+			[
+				'old/a/b/c/d' => null,
+				'old/a/b/c'   => null,
+				'old/a/b'     => 0,
+				'old/a'       => null,
+				'old'         => 0,
+			],
+			$found
+		);
+		$this->assertSame( 1, $reads );
 	}
 
 	public function test_root_paths_are_found_as_zero_and_capped(): void {
-		$this->ledger->record_root( 'page', '/Company/' );
+		$this->ledger->record_root( 'page', 'company' );
 
 		$this->assertSame( 0, $this->ledger->find( 'page', 'company' ) );
 		$this->assertNull( $this->ledger->find( 'hg_docs', 'company' ) );
@@ -139,7 +483,7 @@ final class LedgerTest extends WP_UnitTestCase {
 		for ( $i = 0; $i < 205; $i++ ) {
 			$this->ledger->record_root( 'page', 'old-' . $i );
 		}
-		$stored = get_option( Ledger::ROOT_OPTION );
+		$stored = get_option( Root_List::OPTION );
 		$this->assertCount( 200, $stored['page'] );
 		$this->assertNull( $this->ledger->find( 'page', 'company' ), 'The oldest entries fall off the end.' );
 		$this->assertSame( 0, $this->ledger->find( 'page', 'old-204' ) );
@@ -166,7 +510,7 @@ final class LedgerTest extends WP_UnitTestCase {
 		$this->ledger->record_alias( 'page', 0, 'gone' );
 		$this->ledger->record_root( 'page', 'kept' );
 
-		$this->assertTrue( $this->ledger->forget_alias( 'page', $this->about, '/About/Old/' ) );
+		$this->assertTrue( $this->ledger->forget_alias( 'page', $this->about, 'about/old' ) );
 		$this->assertTrue( $this->ledger->forget_alias( 'page', 0, 'gone' ) );
 
 		$this->assertNull( $this->ledger->find( 'page', 'about/old' ) );
@@ -177,7 +521,7 @@ final class LedgerTest extends WP_UnitTestCase {
 	}
 
 	public function test_deferred_invalidates_cached_lookups_once_at_the_end(): void {
-		$this->assertNull( $this->ledger->find( 'page', 'one' ), 'Precondition: a cached miss.' );
+		$this->assertNull( $this->ledger->find( 'page', 'one' ) );
 		$before = wp_cache_get_last_changed( Ledger::CACHE_GROUP );
 		$inside = null;
 
@@ -191,7 +535,7 @@ final class LedgerTest extends WP_UnitTestCase {
 
 		$this->assertSame( $before, $inside, 'No invalidation while deferred.' );
 		$this->assertNotSame( $before, wp_cache_get_last_changed( Ledger::CACHE_GROUP ) );
-		$this->assertSame( $this->about, $this->ledger->find( 'page', 'one' ), 'The cached miss is gone.' );
+		$this->assertSame( $this->about, $this->ledger->find( 'page', 'one' ) );
 	}
 
 	public function test_a_live_holder_answers_and_a_trashed_one_does_not(): void {
@@ -209,7 +553,7 @@ final class LedgerTest extends WP_UnitTestCase {
 		wp_trash_post( $other );
 		$this->ledger->record_root( 'page', 'shared' );
 		$this->assertSame( 0, $this->ledger->find( 'page', 'shared' ), 'With every holder in the trash, the root list answers.' );
-		$this->assertTrue( $this->ledger->held_in_trash( 'page', '/Shared/' ) );
+		$this->assertTrue( $this->ledger->held_in_trash( 'page', 'shared' ) );
 		$this->assertFalse( $this->ledger->held_in_trash( 'page', 'elsewhere' ) );
 		$this->assertFalse( $this->ledger->held_in_trash( 'page', '' ) );
 	}
@@ -270,7 +614,7 @@ final class LedgerTest extends WP_UnitTestCase {
 
 		$this->assertSame( [ 'kept' ], $this->ledger->paths_for( $moved ), 'A live page gives the path up.' );
 		$this->assertSame( [ 'taken' ], $this->ledger->paths_for( $trashed ), 'A page in the trash keeps it, so a redirect stays temporary.' );
-		$this->assertSame( [ 'page' => [] ], get_option( Ledger::ROOT_OPTION ) );
+		$this->assertSame( [ 'page' => [] ], get_option( Root_List::OPTION ) );
 		$this->assertNull( $this->ledger->find( 'page', 'taken' ) );
 		$this->assertNotSame( $taker, $moved );
 	}
@@ -322,13 +666,13 @@ final class LedgerTest extends WP_UnitTestCase {
 		global $wpdb;
 
 		$post = get_post( $this->about );
-		get_option( Ledger::ROOT_OPTION );
+		get_option( Root_List::OPTION );
 		$queries = $wpdb->num_queries;
 		$this->ledger->claim( $post );
 
 		$this->assertSame( 1, $wpdb->num_queries - $queries, 'Nothing to drop costs one query.' );
 
-		wp_cache_delete( Ledger::ROOT_OPTION, 'options' );
+		wp_cache_delete( Root_List::OPTION, 'options' );
 		wp_cache_delete( 'notoptions', 'options' );
 		$queries = $wpdb->num_queries;
 		$this->ledger->claim( $post );
@@ -338,7 +682,7 @@ final class LedgerTest extends WP_UnitTestCase {
 
 	public function test_an_override_sits_beside_its_record_with_the_same_hash(): void {
 		$this->ledger->record( $this->about, 'about-us' );
-		$this->ledger->set_target( 'page', '/About-Us/', $this->about, 'https://example.org/jobs/', 302 );
+		$this->ledger->set_target( 'page', Paths::normalize( '/About-Us/' ), $this->about, 'https://example.org/jobs/', 302 );
 
 		$this->assertSame( Ledger::TARGET_PREFIX . md5( 'page:about-us' ), Ledger::target_key( 'page', 'about-us' ) );
 		$this->assertSame(
@@ -377,42 +721,11 @@ final class LedgerTest extends WP_UnitTestCase {
 		$this->assertNull( $this->ledger->target( 'page', 'about-us', $this->about ) );
 	}
 
-	public function test_clean_target_keeps_only_http_urls_and_the_two_codes(): void {
-		$this->assertNull( Ledger::clean_target( 'https://example.org/' ) );
-		$this->assertNull(
-			Ledger::clean_target(
-				[
-					'url'  => 'javascript:alert(1)',
-					'code' => 307,
-				]
-			)
-		);
-		$this->assertSame(
-			[
-				'url'  => '',
-				'code' => 302,
-			],
-			Ledger::clean_target(
-				[
-					'url'  => 'ftp://example.org/',
-					'code' => '302',
-				]
-			)
-		);
-		$this->assertSame(
-			[
-				'url'  => 'HTTP://example.org/',
-				'code' => 0,
-			],
-			Ledger::clean_target( [ 'url' => ' HTTP://example.org/ ' ] )
-		);
-	}
-
 	public function test_a_root_entry_s_override_lives_in_its_own_option(): void {
 		global $wpdb;
 
 		$this->ledger->record_root( 'page', 'archive' );
-		$this->ledger->set_target( 'page', '/Archive/', 0, 'https://example.org/archive/', 0 );
+		$this->ledger->set_target( 'page', Paths::normalize( '/Archive/' ), 0, 'https://example.org/archive/', 0 );
 
 		$this->assertSame(
 			[
@@ -423,15 +736,15 @@ final class LedgerTest extends WP_UnitTestCase {
 					],
 				],
 			],
-			get_option( Ledger::ROOT_TARGETS )
+			get_option( Root_List::TARGETS )
 		);
 		$this->assertSame( 'https://example.org/archive/', $this->ledger->target( 'page', 'archive', 0 )['url'] );
 		$this->assertNull( $this->ledger->target( 'hg_docs', 'archive', 0 ), 'Overrides are scoped by post type.' );
-		$autoload = $wpdb->get_var( $wpdb->prepare( "SELECT autoload FROM {$wpdb->options} WHERE option_name = %s", Ledger::ROOT_TARGETS ) );
+		$autoload = $wpdb->get_var( $wpdb->prepare( "SELECT autoload FROM {$wpdb->options} WHERE option_name = %s", Root_List::TARGETS ) );
 		$this->assertContains( $autoload, [ 'no', 'off' ], 'The option is not autoloaded.' );
 
 		$this->ledger->set_target( 'page', 'archive', 0, '', 0 );
-		$this->assertFalse( get_option( Ledger::ROOT_TARGETS ), 'The last override gone, the option goes too.' );
+		$this->assertFalse( get_option( Root_List::TARGETS ), 'The last override gone, the option goes too.' );
 	}
 
 	public function test_forgetting_or_pruning_a_record_deletes_its_override(): void {
@@ -461,11 +774,11 @@ final class LedgerTest extends WP_UnitTestCase {
 		$this->assertNull( $this->ledger->target( 'page', 'second', 0 ) );
 		$this->assertSame( 301, $this->ledger->target( 'page', 'first', 0 )['code'] );
 
-		for ( $i = 0; $i < Ledger::ROOT_CAP; $i++ ) {
+		for ( $i = 0; $i < Root_List::CAP; $i++ ) {
 			$this->ledger->record_root( 'page', 'later-' . $i );
 		}
 		$this->assertNull( $this->ledger->find( 'page', 'first' ), 'Precondition: the oldest entry fell off the end.' );
-		$this->assertFalse( get_option( Ledger::ROOT_TARGETS ), 'Its override went with it.' );
+		$this->assertFalse( get_option( Root_List::TARGETS ), 'Its override went with it.' );
 	}
 
 	public function test_a_page_that_takes_a_path_drops_the_overrides_with_the_entries(): void {
@@ -488,7 +801,7 @@ final class LedgerTest extends WP_UnitTestCase {
 		);
 
 		$this->assertFalse( metadata_exists( 'post', $moved, Ledger::target_key( 'page', 'taken' ) ) );
-		$this->assertFalse( get_option( Ledger::ROOT_TARGETS ) );
+		$this->assertFalse( get_option( Root_List::TARGETS ) );
 	}
 
 	public function test_an_override_is_read_once_and_re_read_after_any_ledger_write(): void {
@@ -503,767 +816,5 @@ final class LedgerTest extends WP_UnitTestCase {
 		$this->ledger->set_target( 'page', 'about-us', $this->about, '', 302 );
 		$this->assertNotSame( $before, wp_cache_get_last_changed( Ledger::CACHE_GROUP ), 'An edit bumps the ledger cache key.' );
 		$this->assertSame( 302, $this->ledger->target( 'page', 'about-us', $this->about )['code'] );
-	}
-
-	/**
-	 * The meta ID of a post's entry for a path.
-	 *
-	 * @param int    $post_id Post.
-	 * @param string $path    Normalized path.
-	 * @param string $type    Post type.
-	 * @return int
-	 */
-	private function meta_id( int $post_id, string $path, string $type = 'page' ): int {
-		global $wpdb;
-		return (int) $wpdb->get_var( $wpdb->prepare( "SELECT meta_id FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s", $post_id, Ledger::key( $type, $path ) ) );
-	}
-
-	public function test_each_entry_recorded_goes_first_on_its_type_s_newest_list(): void {
-		global $wpdb;
-
-		$doc = self::factory()->post->create(
-			[
-				'post_type' => 'hg_docs',
-				'post_name' => 'guide',
-			]
-		);
-		$this->ledger->record( $this->about, 'one' );
-		$this->ledger->record( $doc, 'manual' );
-		$this->ledger->record( $this->about, 'two' );
-
-		$one    = $this->meta_id( $this->about, 'one' );
-		$two    = $this->meta_id( $this->about, 'two' );
-		$manual = $this->meta_id( $doc, 'manual', 'hg_docs' );
-		$this->assertSame(
-			[
-				'ids'  => [ $two, $one ],
-				'more' => false,
-			],
-			$this->ledger->recent( [ 'page' ] )
-		);
-		$this->assertSame( [ $two, $manual, $one ], $this->ledger->recent( [ 'page', 'hg_docs' ] )['ids'], 'Types merge newest first.' );
-		$this->assertSame( [], $this->ledger->recent( [ 'post' ] )['ids'] );
-		$autoload = $wpdb->get_var( $wpdb->prepare( "SELECT autoload FROM {$wpdb->options} WHERE option_name = %s", Ledger::RECENT ) );
-		$this->assertContains( $autoload, [ 'no', 'off' ], 'The list is not autoloaded.' );
-	}
-
-	public function test_the_newest_list_keeps_the_cap_and_says_older_entries_exist(): void {
-		$cap = static fn(): int => 2;
-		add_filter( 'hierarchy_guard_count_cap', $cap );
-		foreach ( [ 'one', 'two', 'three' ] as $path ) {
-			$this->ledger->record( $this->about, $path );
-		}
-		remove_filter( 'hierarchy_guard_count_cap', $cap );
-
-		$this->assertSame(
-			[
-				'ids'  => [ $this->meta_id( $this->about, 'three' ), $this->meta_id( $this->about, 'two' ) ],
-				'more' => true,
-			],
-			$this->ledger->recent( [ 'page' ] )
-		);
-	}
-
-	public function test_an_entry_leaves_the_newest_list_however_its_row_goes(): void {
-		global $wpdb;
-
-		$other = self::factory()->post->create(
-			[
-				'post_type' => 'page',
-				'post_name' => 'other',
-			]
-		);
-		foreach ( [ 'forgotten', 'pruned', 'taken', 'kept' ] as $path ) {
-			$this->ledger->record( $this->about, $path );
-		}
-		$this->ledger->record( $other, 'deleted-with-its-page' );
-		$kept = $this->meta_id( $this->about, 'kept' );
-
-		$this->ledger->forget( $this->about, 'forgotten' );
-		$wpdb->update( $wpdb->posts, [ 'post_name' => 'pruned' ], [ 'ID' => $this->about ] );
-		clean_post_cache( $this->about );
-		$this->ledger->prune( $this->about );
-		self::factory()->post->create(
-			[
-				'post_type' => 'page',
-				'post_name' => 'taken',
-			]
-		);
-		wp_delete_post( $other, true );
-
-		$this->assertSame( [ $kept ], $this->ledger->recent( [ 'page' ] )['ids'] );
-	}
-
-	public function test_entries_recorded_in_a_batch_join_the_newest_list_at_its_end(): void {
-		$inside = null;
-		Ledger::deferred(
-			function () use ( &$inside ): void {
-				$this->ledger->record( $this->about, 'one' );
-				$this->ledger->record( $this->about, 'two' );
-				$inside = get_option( Ledger::RECENT );
-			}
-		);
-
-		$this->assertFalse( $inside, 'Nothing is written while deferred.' );
-		$this->assertSame( [ $this->meta_id( $this->about, 'two' ), $this->meta_id( $this->about, 'one' ) ], $this->ledger->recent( [ 'page' ] )['ids'] );
-	}
-
-	/**
-	 * An entry written straight into post meta, as records made before the
-	 * newest-records list existed are: not on the list.
-	 *
-	 * @param int    $post_id Post.
-	 * @param string $path    Normalized path.
-	 * @return int Meta ID.
-	 */
-	private function old_entry( int $post_id, string $path ): int {
-		return (int) add_post_meta( $post_id, Ledger::key( 'page', $path ), $path, true );
-	}
-
-	/**
-	 * Runs the rebuild's WP-Cron event, as WP-Cron does.
-	 */
-	private static function run_rebuild(): void {
-		do_action( Ledger::REBUILD_HOOK ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.DynamicHooknameFound -- The plugin's own hook, by its constant: hierarchy_guard_rebuild_recent.
-	}
-
-	/**
-	 * The rebuild's events scheduled now, single or recurring.
-	 *
-	 * @return array<int,array<string,mixed>> Each event, with its time.
-	 */
-	private static function rebuild_events(): array {
-		$out = [];
-		foreach ( (array) _get_cron_array() as $time => $hooks ) {
-			foreach ( (array) ( $hooks[ Ledger::REBUILD_HOOK ] ?? [] ) as $event ) {
-				$out[] = [ 'time' => (int) $time ] + (array) $event;
-			}
-		}
-		return $out;
-	}
-
-	public function test_records_made_before_the_list_reach_it_on_the_first_rebuild(): void {
-		$first  = $this->old_entry( $this->about, 'first' );
-		$second = $this->old_entry( $this->about, 'second' );
-		$this->assertSame( [], $this->ledger->recent( [ 'page' ] )['ids'], 'Precondition: not on the list.' );
-
-		Ledger::schedule_rebuild();
-		$this->assertTrue( Ledger::building(), 'Until the first build, the tab says the list is being built.' );
-		$this->assertLessThanOrEqual( time(), wp_next_scheduled( Ledger::REBUILD_HOOK ), 'The first build runs on the next cron run.' );
-		$this->assertFalse( wp_get_schedule( Ledger::REBUILD_HOOK ), 'A single event, which schedules the next one when it runs.' );
-
-		$this->assertSame( 'hierarchy_guard_rebuild_recent', Ledger::REBUILD_HOOK );
-		self::run_rebuild();
-
-		$this->assertSame( [ $second, $first ], $this->ledger->recent( [ 'page' ] )['ids'] );
-		$this->assertFalse( Ledger::building() );
-		$this->assertSame( 'done:page', get_option( Ledger::RECENT_STATE ), 'Done, for the types it covered.' );
-		$this->assertCount( 1, self::rebuild_events(), 'The run scheduled the next one.' );
-	}
-
-	public function test_the_rebuild_schedules_its_own_next_run_a_day_later_and_only_one(): void {
-		wp_clear_scheduled_hook( Ledger::REBUILD_HOOK );
-
-		self::run_rebuild();
-
-		$events = self::rebuild_events();
-		$this->assertCount( 1, $events );
-		$this->assertFalse( $events[0]['schedule'] ?? false, 'A single event: once the plugin is inactive, nothing schedules it again.' );
-		$this->assertGreaterThan( time() + DAY_IN_SECONDS - MINUTE_IN_SECONDS, $events[0]['time'] );
-
-		self::run_rebuild();
-		Ledger::schedule_rebuild();
-		$this->ledger->record( $this->about, 'one' );
-		$this->ledger->forget( $this->about, 'one' );
-		$this->assertCount( 1, self::rebuild_events(), 'Never more than one.' );
-	}
-
-	public function test_an_old_recurring_rebuild_event_is_replaced_by_a_single_one(): void {
-		Ledger::schedule_rebuild();
-		Ledger::rebuild_recent();
-		wp_clear_scheduled_hook( Ledger::REBUILD_HOOK );
-		wp_schedule_event( time() + HOUR_IN_SECONDS, 'daily', Ledger::REBUILD_HOOK );
-
-		Ledger::schedule_rebuild();
-
-		$events = self::rebuild_events();
-		$this->assertCount( 1, $events );
-		$this->assertFalse( $events[0]['schedule'] ?? false );
-	}
-
-	/**
-	 * Runs the rebuild while another request writes the list right after
-	 * the rebuild's own write: $write runs once then, and returns the list
-	 * that request writes.
-	 *
-	 * @param callable $write Returns the page list the other request writes: fn(): array{ids:int[],more:bool}.
-	 */
-	private function rebuild_with_a_write_after( callable $write ): void {
-		global $wpdb;
-
-		$after = static function () use ( $wpdb, $write ): void {
-			static $done = false;
-			if ( $done ) {
-				return;
-			}
-			$done = true;
-			$wpdb->update( $wpdb->options, [ 'option_value' => maybe_serialize( [ 'page' => $write() ] ) ], [ 'option_name' => Ledger::RECENT ] );
-		};
-		add_action( 'update_option_' . Ledger::RECENT, $after );
-		self::run_rebuild();
-		remove_action( 'update_option_' . Ledger::RECENT, $after );
-		wp_cache_delete( Ledger::RECENT, 'options' );
-	}
-
-	public function test_the_merge_back_reads_more_from_the_rebuild_not_a_stale_write(): void {
-		$a = $this->old_entry( $this->about, 'a' );
-		$b = $this->old_entry( $this->about, 'b' );
-		update_option( Ledger::RECENT, [], false );
-
-		$this->rebuild_with_a_write_after(
-			static fn(): array => [
-				'ids'  => [ $b, $a ],
-				'more' => true,
-			]
-		);
-
-		$this->assertSame(
-			[
-				'ids'  => [ $b, $a ],
-				'more' => false,
-			],
-			$this->ledger->recent( [ 'page' ] ),
-			'Every entry fits: the other request’s more was read before the rebuild.'
-		);
-	}
-
-	public function test_the_merge_back_keeps_an_entry_only_the_other_write_holds_while_its_row_exists(): void {
-		$a = $this->old_entry( $this->about, 'a' );
-		update_option( Ledger::RECENT, [], false );
-		$late = 0;
-
-		$this->rebuild_with_a_write_after(
-			function () use ( $a, &$late ): array {
-				// Recorded after the rebuild's query read the entries.
-				$late = $this->old_entry( $this->about, 'late' );
-				return [
-					'ids'  => [ $late, $a ],
-					'more' => false,
-				];
-			}
-		);
-		$this->assertSame( [ $late, $a ], $this->ledger->recent( [ 'page' ] )['ids'], 'Kept: its row exists.' );
-
-		update_option( Ledger::RECENT, [], false );
-		$gone = 0;
-		$this->rebuild_with_a_write_after(
-			function () use ( $a, &$gone ): array {
-				global $wpdb;
-				$gone = $this->old_entry( $this->about, 'gone' );
-				$wpdb->delete( $wpdb->postmeta, [ 'meta_id' => $gone ] );
-				return [
-					'ids'  => [ $gone, $a ],
-					'more' => false,
-				];
-			}
-		);
-		$this->assertNotContains( $gone, $this->ledger->recent( [ 'page' ] )['ids'], 'Dropped: its row was deleted.' );
-		$this->assertContains( $late, $this->ledger->recent( [ 'page' ] )['ids'] );
-	}
-
-	public function test_a_write_made_while_the_rebuild_writes_does_not_undo_it(): void {
-		global $wpdb;
-
-		$a = $this->old_entry( $this->about, 'a' );
-		$b = $this->old_entry( $this->about, 'b' );
-		$this->ledger->record( $this->about, 'meanwhile' );
-		$meanwhile = $this->meta_id( $this->about, 'meanwhile' );
-		Ledger::schedule_rebuild();
-		// Another request read the list before the rebuild wrote it, and writes after:
-		// it records an entry, and its view knew nothing of a or b, whose row it deleted.
-		$new   = (int) add_post_meta( $this->about, Ledger::key( 'page', 'new' ), 'new', true );
-		$after = static function () use ( $wpdb, $new, $meanwhile, $b ): void {
-			static $done = false;
-			if ( $done ) {
-				return;
-			}
-			$done = true;
-			$wpdb->delete( $wpdb->postmeta, [ 'meta_id' => $b ] );
-			$wpdb->update(
-				$wpdb->options,
-				[
-					'option_value' => maybe_serialize(
-						[
-							'page' => [
-								'ids'  => [ $new, $meanwhile ],
-								'more' => false,
-							],
-						]
-					),
-				],
-				[ 'option_name' => Ledger::RECENT ]
-			);
-		};
-		add_action( 'update_option_' . Ledger::RECENT, $after );
-
-		self::run_rebuild();
-		remove_action( 'update_option_' . Ledger::RECENT, $after );
-		wp_cache_delete( Ledger::RECENT, 'options' );
-
-		$this->assertSame( [ $new, $meanwhile, $a ], $this->ledger->recent( [ 'page' ] )['ids'], 'The rebuilt entries are merged back; the one whose row went is not.' );
-		$this->assertFalse( Ledger::building(), 'Done once the merged list is written.' );
-	}
-
-	public function test_the_rebuild_is_idempotent_keeps_what_was_recorded_and_stops_at_the_cap(): void {
-		$old = [];
-		foreach ( [ 'a', 'b', 'c' ] as $path ) {
-			$old[] = $this->old_entry( $this->about, $path );
-		}
-		$this->ledger->record( $this->about, 'meanwhile' );
-		$meanwhile = $this->meta_id( $this->about, 'meanwhile' );
-
-		Ledger::rebuild_recent();
-		$once = get_option( Ledger::RECENT );
-		Ledger::rebuild_recent();
-
-		$this->assertSame( $once, get_option( Ledger::RECENT ), 'Running it again changes nothing.' );
-		$this->assertSame( [ $meanwhile, $old[2], $old[1], $old[0] ], $this->ledger->recent( [ 'page' ] )['ids'] );
-
-		delete_option( Ledger::RECENT );
-		$cap = static fn(): int => 2;
-		add_filter( 'hierarchy_guard_count_cap', $cap );
-		Ledger::rebuild_recent();
-		remove_filter( 'hierarchy_guard_count_cap', $cap );
-		$this->assertSame(
-			[
-				'ids'  => [ $meanwhile, $old[2] ],
-				'more' => true,
-			],
-			$this->ledger->recent( [ 'page' ] ),
-			'One bounded query per type: the newest, and whether there are older ones.'
-		);
-	}
-
-	public function test_once_built_a_normal_load_runs_nothing(): void {
-		global $wp_filter;
-
-		Ledger::schedule_rebuild();
-		Ledger::rebuild_recent();
-		$next = wp_next_scheduled( Ledger::REBUILD_HOOK );
-
-		$queries = get_num_queries();
-		Ledger::schedule_rebuild();
-		$this->assertSame( $queries, get_num_queries(), 'Reads of autoloaded options only.' );
-		$this->assertSame( $next, wp_next_scheduled( Ledger::REBUILD_HOOK ), 'The daily run is left where it is.' );
-
-		wp_clear_scheduled_hook( Ledger::REBUILD_HOOK );
-		Ledger::schedule_rebuild();
-		$this->assertCount( 1, self::rebuild_events(), 'A missing daily run is scheduled again.' );
-		$this->assertGreaterThan( time() + HOUR_IN_SECONDS, wp_next_scheduled( Ledger::REBUILD_HOOK ), 'A day ahead: the list is built.' );
-		$this->assertFalse( Ledger::building() );
-
-		// At any priority.
-		$hooked = static function ( string $hook, string $method ) use ( $wp_filter ): bool {
-			foreach ( isset( $wp_filter[ $hook ] ) ? $wp_filter[ $hook ]->callbacks : [] as $callbacks ) {
-				foreach ( $callbacks as $callback ) {
-					if ( [ Ledger::class, $method ] === $callback['function'] ) {
-						return true;
-					}
-				}
-			}
-			return false;
-		};
-		$this->assertTrue( $hooked( 'admin_init', 'schedule_rebuild' ) );
-		$this->assertTrue( $hooked( Ledger::REBUILD_HOOK, 'rebuild_recent' ) );
-		foreach ( [ 'init', 'wp', 'template_redirect', 'admin_init' ] as $hook ) {
-			$this->assertFalse( $hooked( $hook, 'rebuild_recent' ), "The rebuild never runs on $hook." );
-		}
-	}
-
-	public function test_a_first_build_whose_query_fails_is_not_done_and_runs_again(): void {
-		global $wpdb;
-
-		$first = $this->old_entry( $this->about, 'first' );
-		Ledger::schedule_rebuild();
-		$break  = static fn( string $query ): string => str_contains( $query, 'ORDER BY pm.meta_id DESC LIMIT' ) ? 'SELECT nope FROM nowhere' : $query;
-		add_filter( 'query', $break );
-		$errors = $wpdb->suppress_errors( true );
-		self::run_rebuild();
-		$wpdb->suppress_errors( $errors );
-		remove_filter( 'query', $break );
-
-		$this->assertTrue( Ledger::building(), 'A failed query does not mark the list built.' );
-		wp_clear_scheduled_hook( Ledger::REBUILD_HOOK );
-		wp_schedule_single_event( time() + DAY_IN_SECONDS, Ledger::REBUILD_HOOK );
-		Ledger::schedule_rebuild();
-		$this->assertLessThanOrEqual( time() + MINUTE_IN_SECONDS, wp_next_scheduled( Ledger::REBUILD_HOOK ), 'The next admin load has it run again soon.' );
-
-		self::run_rebuild();
-		$this->assertFalse( Ledger::building() );
-		$this->assertSame( [ $first ], $this->ledger->recent( [ 'page' ] )['ids'] );
-	}
-
-	public function test_a_type_supported_after_the_first_build_is_built_then(): void {
-		$doc   = self::factory()->post->create(
-			[
-				'post_type' => 'hg_docs',
-				'post_name' => 'guide',
-			]
-		);
-		$entry = (int) add_post_meta( $doc, Ledger::key( 'hg_docs', 'manual' ), 'manual', true );
-		$only  = static fn(): array => [ 'page' ];
-		add_filter( 'hierarchy_guard_post_types', $only );
-		Post_Types::reset();
-		Ledger::schedule_rebuild();
-		self::run_rebuild();
-		$this->assertFalse( Ledger::building() );
-		$this->assertSame( [], $this->ledger->recent( [ 'hg_docs' ] )['ids'], 'Precondition: the type was not supported then.' );
-
-		remove_filter( 'hierarchy_guard_post_types', $only );
-		$both = static fn(): array => [ 'page', 'hg_docs' ];
-		add_filter( 'hierarchy_guard_post_types', $both );
-		Post_Types::reset();
-		$next = wp_next_scheduled( Ledger::REBUILD_HOOK );
-		Ledger::schedule_rebuild();
-
-		$this->assertFalse( Ledger::building(), 'A first build is done: no notice comes back for a type supported later.' );
-		$this->assertSame( $next, wp_next_scheduled( Ledger::REBUILD_HOOK ), 'The next daily run builds it.' );
-		self::run_rebuild();
-		remove_filter( 'hierarchy_guard_post_types', $both );
-		Post_Types::reset();
-		$this->assertSame( [ $entry ], $this->ledger->recent( [ 'hg_docs' ] )['ids'] );
-	}
-
-	public function test_types_wp_cron_sees_differently_from_wp_admin_never_keep_the_notice_on(): void {
-		Ledger::schedule_rebuild();
-		// WP-Cron supports only pages; wp-admin also a type registered there alone.
-		$cron = static fn(): array => [ 'page' ];
-		add_filter( 'hierarchy_guard_post_types', $cron );
-		Post_Types::reset();
-		// WP-Cron takes a single event off before it runs it.
-		wp_clear_scheduled_hook( Ledger::REBUILD_HOOK );
-		self::run_rebuild();
-		remove_filter( 'hierarchy_guard_post_types', $cron );
-
-		$admin = static fn(): array => [ 'page', 'hg_admin_only' ];
-		add_filter( 'hierarchy_guard_post_types', $admin );
-		Post_Types::reset();
-		Ledger::schedule_rebuild();
-		Ledger::schedule_rebuild();
-		remove_filter( 'hierarchy_guard_post_types', $admin );
-		Post_Types::reset();
-
-		$this->assertFalse( Ledger::building(), 'The notice asks only whether a first build completed.' );
-		$this->assertGreaterThan( time() + HOUR_IN_SECONDS, wp_next_scheduled( Ledger::REBUILD_HOOK ), 'And wp-admin does not keep bringing the run forward.' );
-	}
-
-	public function test_a_full_list_that_loses_entries_is_filled_again_from_older_ones(): void {
-		$cap = static fn(): int => 2;
-		add_filter( 'hierarchy_guard_count_cap', $cap );
-		foreach ( [ 'one', 'two', 'three' ] as $path ) {
-			$this->ledger->record( $this->about, $path );
-		}
-		Ledger::rebuild_recent();
-		$this->assertTrue( $this->ledger->recent( [ 'page' ] )['more'], 'Precondition: older entries exist than the list holds.' );
-
-		wp_clear_scheduled_hook( Ledger::REBUILD_HOOK );
-		wp_schedule_single_event( time() + DAY_IN_SECONDS, Ledger::REBUILD_HOOK );
-
-		$this->ledger->forget( $this->about, 'three' );
-
-		$this->assertLessThanOrEqual( time() + MINUTE_IN_SECONDS, wp_next_scheduled( Ledger::REBUILD_HOOK ), 'The list fell below the cap with older entries left out: the rebuild runs soon.' );
-		$this->assertCount( 1, self::rebuild_events(), 'Brought forward, not added.' );
-		$this->assertFalse( Ledger::building(), 'Quietly: the tab does not say the list is being built for a refill.' );
-		self::run_rebuild();
-		remove_filter( 'hierarchy_guard_count_cap', $cap );
-		$this->assertSame(
-			[
-				'ids'  => [ $this->meta_id( $this->about, 'two' ), $this->meta_id( $this->about, 'one' ) ],
-				'more' => false,
-			],
-			$this->ledger->recent( [ 'page' ] ),
-			'Every entry fits now, so the list no longer says older ones exist.'
-		);
-	}
-
-	public function test_a_short_list_of_a_type_no_longer_supported_is_not_filled_again(): void {
-		$this->ledger->record( $this->about, 'one' );
-		$one = $this->meta_id( $this->about, 'one' );
-		update_option(
-			Ledger::RECENT,
-			[
-				'retired' => [
-					'ids'  => [ $one ],
-					'more' => true,
-				],
-			],
-			false
-		);
-		wp_clear_scheduled_hook( Ledger::REBUILD_HOOK );
-		wp_schedule_single_event( time() + DAY_IN_SECONDS, Ledger::REBUILD_HOOK );
-
-		$this->ledger->forget( $this->about, 'one' );
-
-		$this->assertSame( [], $this->ledger->recent( [ 'retired' ] )['ids'], 'Precondition: the entry left the list.' );
-		$this->assertGreaterThan( time() + HOUR_IN_SECONDS, wp_next_scheduled( Ledger::REBUILD_HOOK ), 'The rebuild reads supported types only, so it is not brought forward for this one.' );
-	}
-
-	public function test_scheduling_the_daily_rebuild_clears_what_earlier_builds_left_once(): void {
-		Ledger::schedule_rebuild();
-		Ledger::rebuild_recent();
-		wp_clear_scheduled_hook( Ledger::REBUILD_HOOK );
-		// Left by a build of the plugin from before the daily rebuild.
-		wp_schedule_single_event( time() + HOUR_IN_SECONDS, 'hierarchy_guard_backfill_recent' );
-		add_option( 'hierarchy_guard_recent_lock', (string) ( time() + 10 ), '', false );
-		add_option( 'hierarchy_guard_recent_queue', '["add","page",[1]]', '', false );
-
-		Ledger::schedule_rebuild();
-
-		$this->assertFalse( wp_next_scheduled( 'hierarchy_guard_backfill_recent' ) );
-		$this->assertFalse( get_option( 'hierarchy_guard_recent_lock' ) );
-		$this->assertFalse( get_option( 'hierarchy_guard_recent_queue' ) );
-		$this->assertCount( 1, self::rebuild_events() );
-
-		$queries = get_num_queries();
-		Ledger::schedule_rebuild();
-		$this->assertSame( $queries, get_num_queries(), 'Once: with the daily run scheduled, nothing is cleared again.' );
-	}
-
-	public function test_the_daily_rebuild_restores_an_entry_a_lost_update_dropped(): void {
-		$this->ledger->record( $this->about, 'one' );
-		$this->ledger->record( $this->about, 'two' );
-		Ledger::schedule_rebuild();
-		Ledger::rebuild_recent();
-		$one = $this->meta_id( $this->about, 'one' );
-		// Two writes at the same moment: one of them is lost.
-		update_option(
-			Ledger::RECENT,
-			[
-				'page' => [
-					'ids'  => [ $one ],
-					'more' => false,
-				],
-			],
-			false
-		);
-
-		self::run_rebuild();
-
-		$this->assertSame( [ $this->meta_id( $this->about, 'two' ), $one ], $this->ledger->recent( [ 'page' ] )['ids'] );
-		$this->assertFalse( Ledger::building(), 'A daily rebuild is quiet.' );
-	}
-
-	public function test_the_daily_rebuild_drops_an_entry_whose_row_is_gone(): void {
-		global $wpdb;
-
-		$this->ledger->record( $this->about, 'one' );
-		$this->ledger->record( $this->about, 'two' );
-		$two = $this->meta_id( $this->about, 'two' );
-		// Deleted without its hook, as a direct query does.
-		$wpdb->delete( $wpdb->postmeta, [ 'meta_id' => $two ] );
-		$this->assertContains( $two, $this->ledger->recent( [ 'page' ] )['ids'], 'Precondition: still listed.' );
-
-		self::run_rebuild();
-
-		$this->assertSame( [ $this->meta_id( $this->about, 'one' ) ], $this->ledger->recent( [ 'page' ] )['ids'] );
-	}
-
-	public function test_a_write_to_the_newest_list_keeps_what_another_request_wrote_meanwhile(): void {
-		global $wpdb;
-
-		$this->ledger->record( $this->about, 'one' );
-		$one = $this->meta_id( $this->about, 'one' );
-		get_option( Ledger::RECENT );
-		// Another request records an entry: the row is in the database, this request's cache is stale.
-		$other = (int) add_post_meta( $this->about, Ledger::key( 'page', 'other' ), 'other', true );
-		$wpdb->update(
-			$wpdb->options,
-			[
-				'option_value' => maybe_serialize(
-					[
-						'page' => [
-							'ids'  => [ $other, $one ],
-							'more' => false,
-						],
-					]
-				),
-			],
-			[ 'option_name' => Ledger::RECENT ]
-		);
-
-		$this->ledger->record( $this->about, 'two' );
-
-		$this->assertSame( [ $this->meta_id( $this->about, 'two' ), $other, $one ], $this->ledger->recent( [ 'page' ] )['ids'] );
-	}
-
-	public function test_a_write_keeps_the_newest_entries_whatever_order_the_list_was_in(): void {
-		$cap = static fn(): int => 2;
-		add_filter( 'hierarchy_guard_count_cap', $cap );
-		foreach ( [ 'one', 'two', 'three' ] as $path ) {
-			$this->ledger->record( $this->about, $path );
-		}
-		$one   = $this->meta_id( $this->about, 'one' );
-		$three = $this->meta_id( $this->about, 'three' );
-		// Out of order, as a merge of two lists could leave it.
-		update_option(
-			Ledger::RECENT,
-			[
-				'page' => [
-					'ids'  => [ $one, $three ],
-					'more' => true,
-				],
-			],
-			false
-		);
-
-		$this->ledger->record( $this->about, 'four' );
-		remove_filter( 'hierarchy_guard_count_cap', $cap );
-
-		$this->assertSame( [ $this->meta_id( $this->about, 'four' ), $three ], $this->ledger->recent( [ 'page' ] )['ids'], 'Newest first before the cap is applied, so the oldest goes.' );
-	}
-
-	public function test_deactivation_clears_the_rebuild_and_an_unfinished_first_build(): void {
-		Ledger::schedule_rebuild();
-
-		Ledger::unschedule_rebuild();
-
-		$this->assertFalse( wp_next_scheduled( Ledger::REBUILD_HOOK ) );
-		$this->assertFalse( get_option( Ledger::RECENT_STATE ), 'The next activation schedules it again.' );
-	}
-
-	public function test_an_entry_recorded_and_deleted_in_the_same_batch_never_reaches_the_newest_list(): void {
-		$kept = null;
-		Ledger::deferred(
-			function () use ( &$kept ): void {
-				$this->ledger->record( $this->about, 'kept' );
-				$this->ledger->record( $this->about, 'forgotten' );
-				$this->ledger->record( $this->about, 'pruned' );
-				$kept = $this->meta_id( $this->about, 'kept' );
-
-				$this->ledger->forget( $this->about, 'forgotten' );
-				global $wpdb;
-				$wpdb->update( $wpdb->posts, [ 'post_name' => 'pruned' ], [ 'ID' => $this->about ] );
-				clean_post_cache( $this->about );
-				$this->ledger->prune( $this->about );
-			}
-		);
-
-		$this->assertSame( [ $kept ], $this->ledger->recent( [ 'page' ] )['ids'], 'Only the entry that still exists is listed.' );
-	}
-
-	public function test_a_post_deleted_for_good_leaves_the_newest_list_before_core_deletes_its_meta(): void {
-		global $wp_filter;
-		$hooked = static function ( string $hook, int $priority, string $method ) use ( $wp_filter ): bool {
-			foreach ( $wp_filter[ $hook ]->callbacks[ $priority ] ?? [] as $callback ) {
-				if ( [ Ledger::class, $method ] === $callback['function'] ) {
-					return true;
-				}
-			}
-			return false;
-		};
-
-		$this->assertTrue( $hooked( 'before_delete_post', PHP_INT_MIN, 'begin_delete' ), 'First on before_delete_post, before core deletes the meta and before other handlers move paths off the post.' );
-		$this->assertTrue( $hooked( 'delete_post', PHP_INT_MAX, 'end_delete' ), 'Last on delete_post, once the meta is gone.' );
-	}
-
-	public function test_deleting_a_holder_reads_and_writes_the_newest_list_once_however_many_entries_it_holds(): void {
-		$this->assertSame( $this->queries_to_delete_a_holder( 5 ), $this->queries_to_delete_a_holder( 50 ), 'Core deletes the meta rows one by one; the list costs the same for each holder.' );
-	}
-
-	/**
-	 * Queries deleting a page with this many listed entries costs, beyond
-	 * deleting one with as many other meta rows.
-	 *
-	 * @param int $entries Entries on the page.
-	 * @return int
-	 */
-	private function queries_to_delete_a_holder( int $entries ): int {
-		global $wpdb;
-
-		$keep   = self::factory()->post->create( [ 'post_type' => 'page' ] );
-		$holder = self::factory()->post->create( [ 'post_type' => 'page' ] );
-		$plain  = self::factory()->post->create( [ 'post_type' => 'page' ] );
-		$this->ledger->record( $keep, 'kept-' . $entries );
-		for ( $i = 1; $i <= $entries; $i++ ) {
-			$this->ledger->record( $holder, 'gone-' . $entries . '-' . $i );
-			add_post_meta( $plain, '_plain_' . $i, 'x' );
-		}
-		$kept = $this->meta_id( $keep, 'kept-' . $entries );
-
-		$queries = get_num_queries();
-		wp_delete_post( $holder, true );
-		$listed  = get_num_queries() - $queries;
-		$queries = get_num_queries();
-		wp_delete_post( $plain, true );
-		$other = get_num_queries() - $queries;
-
-		$ids = $this->ledger->recent( [ 'page' ] )['ids'];
-		$this->assertContains( $kept, $ids, 'Another page’s entry stays.' );
-		foreach ( $ids as $id ) {
-			$this->assertNotNull( $wpdb->get_var( $wpdb->prepare( "SELECT meta_id FROM {$wpdb->postmeta} WHERE meta_id = %d", $id ) ), 'The deleted page’s entries left the list.' );
-		}
-		return $listed - $other;
-	}
-
-	public function test_deleting_a_holder_with_subpages_writes_the_newest_list_once(): void {
-		foreach ( [ 5, 30 ] as $entries ) {
-			$holder = self::factory()->post->create(
-				[
-					'post_type'   => 'page',
-					'post_name'   => 'holder-' . $entries,
-					'post_parent' => $this->about,
-				]
-			);
-			self::factory()->post->create(
-				[
-					'post_type'   => 'page',
-					'post_name'   => 'kid-' . $entries,
-					'post_parent' => $holder,
-				]
-			);
-			for ( $i = 1; $i <= $entries; $i++ ) {
-				$this->ledger->record( $holder, 'gone-' . $entries . '-' . $i );
-			}
-
-			$writes = 0;
-			$count  = static function ( string $query ) use ( &$writes ): string {
-				if ( 1 === preg_match( '/^\s*(UPDATE|INSERT)\b/i', $query ) && str_contains( $query, Ledger::RECENT ) ) {
-					++$writes;
-				}
-				return $query;
-			};
-			add_filter( 'query', $count );
-			wp_delete_post( $holder, true );
-			remove_filter( 'query', $count );
-
-			$this->assertSame( 1, $writes, $entries . ' entries: the holder’s entries leave the list and the paths moved to its parent join it in one write.' );
-			$this->assertNotEmpty( $this->ledger->paths_for( $this->about ), 'Precondition: its paths moved to the parent, for its subpage.' );
-			foreach ( $this->ledger->recent( [ 'page' ] )['ids'] as $id ) {
-				$this->assertNotNull( get_metadata_by_mid( 'post', $id ), 'Every listed entry exists.' );
-			}
-			$this->assertContains( $this->meta_id( $this->about, 'about/holder-' . $entries ), $this->ledger->recent( [ 'page' ] )['ids'], 'The holder’s own path, now on its parent, is listed.' );
-		}
-	}
-
-	public function test_the_merge_back_writes_the_list_again_when_another_request_deleted_its_row(): void {
-		global $wpdb;
-
-		$a = $this->old_entry( $this->about, 'a' );
-		$b = $this->old_entry( $this->about, 'b' );
-		update_option( Ledger::RECENT, [], false );
-		$after = static function () use ( $wpdb ): void {
-			static $done = false;
-			if ( $done ) {
-				return;
-			}
-			$done = true;
-			$wpdb->delete( $wpdb->options, [ 'option_name' => Ledger::RECENT ] );
-		};
-		add_action( 'update_option_' . Ledger::RECENT, $after );
-		self::run_rebuild();
-		remove_action( 'update_option_' . Ledger::RECENT, $after );
-		wp_cache_delete( Ledger::RECENT, 'options' );
-
-		$this->assertSame( [ $b, $a ], $this->ledger->recent( [ 'page' ] )['ids'], 'The merged list is written as a new row.' );
 	}
 }

@@ -26,6 +26,14 @@
 	<rule ref="WordPress-VIP-Go"/>
 	<rule ref="PHPCompatibilityWP"/>
 
+	<!-- Every function, tests included, stays at a cyclomatic complexity of 9 or less. -->
+	<rule ref="Generic.Metrics.CyclomaticComplexity">
+		<properties>
+			<property name="complexity" value="9"/>
+			<property name="absoluteComplexity" value="9"/>
+		</properties>
+	</rule>
+
 	<rule ref="WordPress.WP.I18n">
 		<properties>
 			<property name="text_domain" type="array">
