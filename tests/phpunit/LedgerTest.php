@@ -416,6 +416,29 @@ final class LedgerTest extends WP_UnitTestCase {
 		$this->assertTrue( $this->ledger->set_target( 'page', 'section', 0, '', 302 ), 'A root-list entry\'s override.' );
 	}
 
+	public function test_a_read_of_an_override_that_fails_is_not_kept_as_none(): void {
+		global $wpdb;
+		$this->ledger->record( $this->about, 'old-about' );
+		$this->ledger->set_target( 'page', 'old-about', $this->about, 'https://example.org/new/', 302 );
+		$key    = Ledger::target_key( 'page', 'old-about' );
+		$break  = static fn( string $query ): string => str_starts_with( $query, 'SELECT meta_value FROM' ) && str_contains( $query, $key ) ? 'SELECT nope FROM nowhere' : $query;
+		$errors = $wpdb->suppress_errors( true );
+		add_filter( 'query', $break );
+		$failed = $this->ledger->target( 'page', 'old-about', $this->about );
+		remove_filter( 'query', $break );
+		$wpdb->suppress_errors( $errors );
+
+		$this->assertNull( $failed, 'A read that failed finds no override for this load.' );
+		$this->assertSame(
+			[
+				'url'  => 'https://example.org/new/',
+				'code' => 302,
+			],
+			$this->ledger->target( 'page', 'old-about', $this->about ),
+			'The next read reads again: the failure was not cached.'
+		);
+	}
+
 	public function test_record_is_idempotent(): void {
 		$this->assertTrue( $this->ledger->record( $this->about, 'about-us' ) );
 		$this->assertFalse( $this->ledger->record( $this->about, 'about-us' ) );

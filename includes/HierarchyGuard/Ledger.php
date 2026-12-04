@@ -601,7 +601,8 @@ final class Ledger {
 	 * WordPress import, as Overrides::from_store() reads it: a URL target, a
 	 * chosen code, or both. A post's record keeps it in the
 	 * sibling meta row with the entry's hash, read with one seek and cached
-	 * until the ledger changes; a root-list entry's is read from Root_List.
+	 * until the ledger changes, unless the read failed, which reads as none
+	 * and is read again next time; a root-list entry's is read from Root_List.
 	 *
 	 * @param string $post_type Post type name.
 	 * @param string $path      Normalized path.
@@ -622,8 +623,12 @@ final class Ledger {
 		}
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Point lookup on the post_id index, one row; cached below.
-		$raw    = $wpdb->get_var( $wpdb->prepare( "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s LIMIT 1", $holder, self::target_key( $post_type, $path ) ) );
-		$target = null === $raw ? null : maybe_unserialize( (string) $raw );
+		$read = self::checked( static fn(): array => [ $wpdb->get_var( $wpdb->prepare( "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s LIMIT 1", $holder, self::target_key( $post_type, $path ) ) ) ] );
+		if ( null === $read ) {
+			// A read that failed is no answer: nothing is cached, and the next request reads again.
+			return Overrides::from_store( null );
+		}
+		$target = null === $read[0] ? null : maybe_unserialize( (string) $read[0] );
 		// phpcs:ignore WordPressVIPMinimum.Performance.LowExpiryCacheTime.CacheTimeUndetermined -- CACHE_TTL is 12 hours, well above 300 seconds.
 		wp_cache_set( $cache_key, [ 'target' => $target ], self::CACHE_GROUP, self::CACHE_TTL );
 
