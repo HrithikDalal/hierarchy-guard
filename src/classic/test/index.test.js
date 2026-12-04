@@ -15,16 +15,17 @@ beforeAll( () => {
  * Parent fields (a top-level page's Parent is the empty "(no parent)"),
  * starts the script, and edits the fields.
  *
- * @param {Object<string,string>} box           The box's data attributes.
- * @param {Object}                fields        The fields.
- * @param {string}                fields.loaded The slug in the field when the script starts, as the browser left it.
- * @param {string}                fields.parent The Parent field's value when the script starts.
- * @param {string|null}           fields.typed  The slug typed afterwards, or null.
+ * @param {Object<string,string>} box            The box's data attributes.
+ * @param {Object}                fields         The fields.
+ * @param {string}                fields.loaded  The slug in the field when the script starts, as the browser left it.
+ * @param {string}                fields.parent  The Parent field's value when the script starts.
+ * @param {string|null}           fields.typed   The slug typed afterwards, or null.
+ * @param {string}                fields.preview The hidden field core sets to dopreview for Preview Changes.
  * @return {Promise<() => boolean>} Submits the form, saying whether the submit was stopped.
  */
 async function screen(
 	box,
-	{ loaded = 'about', parent = '', typed = 'about-us' } = {}
+	{ loaded = 'about', parent = '', typed = 'about-us', preview = '' } = {}
 ) {
 	const attributes = Object.entries( {
 		'data-slug': 'about',
@@ -36,6 +37,7 @@ async function screen(
 	window.document.body.innerHTML = `<form id="post"><input name="post_name" type="text" id="post_name" value="about"><select name="parent_id" id="parent_id"><option value="">(no parent)</option><option class="level-0" value="7">Company</option></select><input type="hidden" name="wp-preview" id="wp-preview" value=""><div class="hierarchy-guard-box" ${ attributes }></div></form>`;
 	window.document.getElementById( 'post_name' ).value = loaded;
 	window.document.getElementById( 'parent_id' ).value = parent;
+	window.document.getElementById( 'wp-preview' ).value = preview;
 	const handlers = {};
 	window.jQuery = ( selector ) => ( {
 		on: ( event, handler ) => {
@@ -108,6 +110,22 @@ describe( 'the classic confirmation', () => {
 		expect( confirm ).toHaveBeenCalledWith(
 			'Saving will change the URLs of this page and of its 3 subpages. After you save, you’ll see the redirects to add. Continue?'
 		);
+	} );
+
+	it( 'asks nothing for Preview Changes, which saves nothing, though the slug is edited', async () => {
+		const confirm = ( window.confirm = vi.fn( () => false ) );
+		const submit = await screen(
+			{
+				'data-descendants': '3',
+				'data-capped': '0',
+				'data-urls-change': '1',
+				'data-served': '1',
+			},
+			{ preview: 'dopreview' }
+		);
+
+		expect( submit() ).toBe( false );
+		expect( confirm ).not.toHaveBeenCalled();
 	} );
 
 	it( 'compares with the saved slug and parent the box prints, not with fields the browser restored', async () => {
