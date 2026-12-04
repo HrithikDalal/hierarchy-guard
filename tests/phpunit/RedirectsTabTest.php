@@ -157,6 +157,24 @@ final class RedirectsTabTest extends WP_UnitTestCase {
 		$this->assertStringNotContainsString( 'options.php', $html, 'The Settings tab’s form is not on this tab.' );
 	}
 
+	public function test_the_list_form_s_own_hidden_fields_keep_the_redirects_tab(): void {
+		$_GET[ Settings_Page::TAB_ARG ] = Settings_Page::TAB_REDIRECTS;
+		$doc                            = new \DOMDocument();
+		libxml_use_internal_errors( true );
+		$doc->loadHTML( '<?xml encoding="utf-8"?><div>' . $this->rendered() . '</div>' );
+		libxml_clear_errors();
+		unset( $_GET[ Settings_Page::TAB_ARG ] );
+		$this->assertSame( Settings_Page::TAB_SETTINGS, Settings_Page::current_tab(), 'Precondition: no tab asked for.' );
+
+		// Sent as a browser sends the list's form, a search or a bulk action: its hidden fields as printed.
+		foreach ( ( new \DOMXPath( $doc ) )->query( '//form[@id="hierarchy-guard-redirects-list"]/input[@type="hidden"]' ) as $input ) {
+			$_GET[ $input->getAttribute( 'name' ) ] = $input->getAttribute( 'value' );
+		}
+
+		$this->assertSame( Settings_Page::TAB_REDIRECTS, Settings_Page::current_tab() );
+		unset( $_GET['page'] );
+	}
+
 	public function test_a_redirect_s_page_titled_0_is_named_as_core_s_list_names_it(): void {
 		global $wpdb;
 		$wpdb->update( $wpdb->posts, [ 'post_title' => '0' ], [ 'ID' => $this->ids['about'] ] );

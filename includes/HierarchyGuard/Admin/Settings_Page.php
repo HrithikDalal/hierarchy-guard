@@ -48,6 +48,12 @@ final class Settings_Page {
 	public const TAB_REDIRECTS = 'redirects';
 
 	/**
+	 * The query argument that names the tab: its links build it, the
+	 * Redirects tab's list form sends it, and current_tab() reads it.
+	 */
+	public const TAB_ARG = 'tab';
+
+	/**
 	 * The ids the page's links lead to: the Built-in redirects field and the
 	 * trash-policy field, both on the Settings tab.
 	 */
@@ -124,7 +130,7 @@ final class Settings_Page {
 	public static function url( string $tab = self::TAB_SETTINGS ): string {
 		$args = [ 'page' => self::SLUG ];
 		if ( self::TAB_SETTINGS !== $tab ) {
-			$args['tab'] = $tab;
+			$args[ self::TAB_ARG ] = $tab;
 		}
 		return add_query_arg( $args, admin_url( 'options-general.php' ) );
 	}
@@ -154,7 +160,7 @@ final class Settings_Page {
 	 */
 	public static function current_tab(): string {
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Which tab to show; it changes nothing.
-		return isset( $_GET['tab'] ) && self::TAB_REDIRECTS === sanitize_key( wp_unslash( $_GET['tab'] ) ) ? self::TAB_REDIRECTS : self::TAB_SETTINGS;
+		return isset( $_GET[ self::TAB_ARG ] ) && self::TAB_REDIRECTS === sanitize_key( wp_unslash( $_GET[ self::TAB_ARG ] ) ) ? self::TAB_REDIRECTS : self::TAB_SETTINGS;
 	}
 
 	/**
@@ -302,7 +308,7 @@ final class Settings_Page {
 		$bulk = __( 'Delete the selected redirects?', 'hierarchy-guard' ) . ' ' . __( 'This can’t be undone.', 'hierarchy-guard' );
 		printf( '<form method="get" id="hierarchy-guard-redirects-list"%s>', Contract::attributes( [ Contract::DATA_CONFIRM => $bulk ] ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped by Contract::attributes().
 		printf( '<input type="hidden" name="page" value="%s">', esc_attr( self::SLUG ) );
-		printf( '<input type="hidden" name="tab" value="%s">', esc_attr( self::TAB_REDIRECTS ) );
+		printf( '<input type="hidden" name="%1$s" value="%2$s">', esc_attr( self::TAB_ARG ), esc_attr( self::TAB_REDIRECTS ) );
 		$table->search_box( __( 'Search Redirects', 'hierarchy-guard' ), 'hierarchy-guard-search' );
 		$table->display();
 		echo '</form>';

@@ -114,8 +114,8 @@ final class Redirect_Edit {
 	 */
 	private static function action_url( string $action, string $id, ?array $listing, string $nonce ): string {
 		$args = [
-			'action'                 => $action,
-			Contract::PARAM_REDIRECT => $id,
+			Contract::CORE_BULK_ACTION => $action,
+			Contract::PARAM_REDIRECT   => $id,
 		];
 		return wp_nonce_url( add_query_arg( $args + ( $listing ?? Redirects_Table::list_args() ), Settings_Page::url( Settings_Page::TAB_REDIRECTS ) ), $nonce . $id );
 	}
@@ -211,8 +211,8 @@ final class Redirect_Edit {
 
 		echo '<h2>' . esc_html__( 'Edit redirect', 'hierarchy-guard' ) . '</h2>';
 		printf( '<form method="post" action="%s">', esc_url( Settings_Page::url( Settings_Page::TAB_REDIRECTS ) ) );
-		printf( '<input type="hidden" name="action" value="%s">', esc_attr( self::ACTION_SAVE ) );
-		printf( '<input type="hidden" name="redirect" value="%s">', esc_attr( (string) $record['id'] ) );
+		printf( '<input type="hidden" name="%1$s" value="%2$s">', esc_attr( Contract::CORE_BULK_ACTION ), esc_attr( self::ACTION_SAVE ) );
+		printf( '<input type="hidden" name="%1$s" value="%2$s">', esc_attr( Contract::PARAM_REDIRECT ), esc_attr( (string) $record['id'] ) );
 		// The list's search, filter and page, for Save to return to.
 		foreach ( Redirects_Table::list_args() as $key => $value ) {
 			printf( '<input type="hidden" name="%1$s" value="%2$s">', esc_attr( $key ), esc_attr( rawurldecode( $value ) ) );
