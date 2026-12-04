@@ -469,9 +469,11 @@ final class Redirect_Edit {
 	}
 
 	/**
-	 * Deletes a record found by its ID. A delete that deleted nothing is told
-	 * apart by finding the record again: still there, another plugin refused
-	 * it; gone, another tab or administrator deleted it since it was found.
+	 * Deletes a record found by its ID. A post's record whose delete deleted
+	 * nothing is told apart by finding it again: still there, another plugin
+	 * refused it; gone, another tab or administrator deleted it since it was
+	 * found. A root-list entry's delete is never refused (Option_Writer
+	 * throws when it can't write), so a false there means it is gone.
 	 *
 	 * @param array<string,mixed> $record Record from Records::find().
 	 * @return bool|null True when deleted, false when refused, null when gone.
@@ -480,7 +482,7 @@ final class Redirect_Edit {
 		if ( $this->records->delete( $record ) ) {
 			return true;
 		}
-		return null !== $this->records->find( (string) $record['id'] ) ? false : null;
+		return $record['holder'] > 0 && null !== $this->records->find( (string) $record['id'] ) ? false : null;
 	}
 
 	/**
