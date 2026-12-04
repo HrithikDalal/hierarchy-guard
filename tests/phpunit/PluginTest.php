@@ -21,6 +21,7 @@ use HierarchyGuard\Recent_Records;
 use HierarchyGuard\Redirects\Pairs;
 use HierarchyGuard\Redirects\Records;
 use HierarchyGuard\Redirects\Server;
+use HierarchyGuard\Root_List;
 use HierarchyGuard\Settings;
 use HierarchyGuard\Subtree;
 use HierarchyGuard\Trash\Change_Log;
@@ -332,6 +333,102 @@ final class PluginTest extends WP_UnitTestCase {
 			$reads,
 			'Server::switch_refusals() lists every switch that stops the server; where "Set up redirects" leads and the Redirects tab\'s notices follow each one it lists.'
 		);
+	}
+
+	public function test_the_root_list_its_overrides_and_the_newest_records_are_written_only_by_their_owners_through_the_option_writer(): void {
+		$this->assertSame(
+			[
+				"Recent_Records::OPTION uses 'hierarchy_guard_recent_records'"       => 1,
+				'Recent_Records::names_any get_option Recent_Records::OPTION'        => 1,
+				'Recent_Records::newest get_option Recent_Records::OPTION'           => 1,
+				'Recent_Records::rebuild Option_Writer::apply Recent_Records::OPTION' => 1,
+				'Recent_Records::write Option_Writer::apply Recent_Records::OPTION'  => 1,
+				"Root_List::OPTION uses 'hierarchy_guard_root_paths'"                => 1,
+				"Root_List::TARGETS uses 'hierarchy_guard_root_targets'"             => 1,
+				'Root_List::add Option_Writer::apply Root_List::OPTION'              => 1,
+				'Root_List::any get_option Root_List::OPTION'                        => 1,
+				'Root_List::drop_targets Option_Writer::apply Root_List::TARGETS'    => 1,
+				'Root_List::paths get_option Root_List::OPTION'                      => 1,
+				'Root_List::remove Option_Writer::apply Root_List::OPTION'           => 1,
+				'Root_List::set_target Option_Writer::apply Root_List::TARGETS'      => 1,
+				'Root_List::target get_option Root_List::TARGETS'                    => 1,
+			],
+			self::option_uses(),
+			'Root_List and Recent_Records each write their options only through Option_Writer::apply(), which reads the row as stored before it writes; every other use is a read through get_option().'
+		);
+	}
+
+	/**
+	 * Every use in includes/ of the options Option_Writer writes, by the
+	 * method it sits in and the call it is the first argument of, or
+	 * "uses" for any other place: a constant that names one, read through
+	 * its class, self or static, or a string that spells one.
+	 *
+	 * @return array<string,int> "Class::method call name" => uses.
+	 */
+	private static function option_uses(): array {
+		$options = [
+			Root_List::OPTION      => 'Root_List::OPTION',
+			Root_List::TARGETS     => 'Root_List::TARGETS',
+			Recent_Records::OPTION => 'Recent_Records::OPTION',
+		];
+		$found   = [];
+		self::each_token(
+			static function ( array $tokens, int $i, string $owner, string $method ) use ( $options, &$found ): void {
+				$name = self::option_named_at( $tokens, $i, $owner, $options );
+				if ( null === $name ) {
+					return;
+				}
+				// A constant's use starts at its class, two tokens back.
+				$at           = $method . ' ' . self::called_with( $tokens, str_starts_with( $name, "'" ) ? $i : $i - 2 ) . ' ' . $name;
+				$found[ $at ] = ( $found[ $at ] ?? 0 ) + 1;
+			}
+		);
+		ksort( $found );
+		return $found;
+	}
+
+	/**
+	 * The option a token names: "Class::CONSTANT" for a constant, the
+	 * option's name in quotes for a string that spells it; null for none.
+	 *
+	 * @param array<int,mixed>     $tokens  The file's code tokens.
+	 * @param int                  $i       Index.
+	 * @param string               $owner   The class it sits in.
+	 * @param array<string,string> $options Option name => the constant that names it.
+	 */
+	private static function option_named_at( array $tokens, int $i, string $owner, array $options ): ?string {
+		$token = $tokens[ $i ];
+		if ( is_array( $token ) && in_array( $token[0], [ T_CONSTANT_ENCAPSED_STRING, T_ENCAPSED_AND_WHITESPACE ], true ) ) {
+			foreach ( array_keys( $options ) as $option ) {
+				if ( str_contains( $token[1], $option ) ) {
+					return "'" . $option . "'";
+				}
+			}
+			return null;
+		}
+		if ( ! is_array( $token ) || T_STRING !== $token[0] || '::' !== self::text_at( $tokens, $i - 1 ) ) {
+			return null;
+		}
+		$class = self::text_at( $tokens, $i - 2 );
+		$class = in_array( strtolower( $class ), [ 'self', 'static' ], true ) ? $owner : substr( (string) strrchr( '\\' . $class, '\\' ), 1 );
+		$name  = $class . '::' . $token[1];
+		return in_array( $name, $options, true ) ? $name : null;
+	}
+
+	/**
+	 * The call an expression is the first argument of, as written, such as
+	 * get_option or Option_Writer::apply; "uses" when it is not one.
+	 *
+	 * @param array<int,mixed> $tokens The file's code tokens.
+	 * @param int              $start  Where the expression starts.
+	 */
+	private static function called_with( array $tokens, int $start ): string {
+		if ( '(' !== self::text_at( $tokens, $start - 1 ) ) {
+			return 'uses';
+		}
+		$callee = self::text_at( $tokens, $start - 2 );
+		return '::' === self::text_at( $tokens, $start - 3 ) ? self::text_at( $tokens, $start - 4 ) . '::' . $callee : $callee;
 	}
 
 	public function test_each_closed_set_s_values_are_written_only_where_its_constants_are_declared(): void {
