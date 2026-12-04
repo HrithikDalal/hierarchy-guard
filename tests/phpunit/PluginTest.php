@@ -287,6 +287,24 @@ final class PluginTest extends WP_UnitTestCase {
 		);
 	}
 
+	public function test_which_page_a_redirect_is_served_to_is_decided_once(): void {
+		$reads = [];
+		self::each_token(
+			static function ( array $tokens, int $i, string $owner, string $method ) use ( &$reads ): void {
+				$token = $tokens[ $i ];
+				if ( is_array( $token ) && T_STRING === $token[0] && in_array( $token[1], [ 'is_post_publicly_viewable', 'has_trashed_segment' ], true ) ) {
+					$reads[ $method ][ $token[1] ] = true;
+				}
+			}
+		);
+
+		$this->assertSame(
+			[ 'Rules::accepts' ],
+			array_keys( array_filter( $reads, static fn( array $read ): bool => 2 === count( $read ) ) ),
+			'Rules::accepts() is the one rule for a page a redirect may be sent to, viewable by anyone and not under the Trash; the Redirects tab\'s statuses and the Edit view read it.'
+		);
+	}
+
 	public function test_each_closed_set_s_values_are_written_only_where_its_constants_are_declared(): void {
 		$this->assertSame(
 			[

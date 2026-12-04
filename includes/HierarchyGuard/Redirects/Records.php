@@ -628,8 +628,8 @@ final class Records {
 
 	/**
 	 * Whether the resolver can serve a record through its holder: never from
-	 * the trash; for a page target, only to a page anyone can view that is
-	 * not under the trash.
+	 * the Trash, where the resolver passes a holder over; for a page target,
+	 * only to a page the resolver redirects to (Rules::accepts()).
 	 *
 	 * @param WP_Post $holder The record's holder.
 	 * @param string  $url    The record's URL target, or ''.
@@ -639,9 +639,6 @@ final class Records {
 		if ( 'trash' === $holder->post_status ) {
 			return false;
 		}
-		if ( '' !== $url ) {
-			return true;
-		}
-		return is_post_publicly_viewable( $holder ) && ! Paths::has_trashed_segment( Paths::uri( $holder ) );
+		return '' !== $url || Rules::accepts( new Live_View( new Ledger() ), $holder, (string) $holder->post_type );
 	}
 }
