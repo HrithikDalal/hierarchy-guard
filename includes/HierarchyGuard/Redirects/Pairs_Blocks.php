@@ -375,9 +375,8 @@ final class Pairs_Blocks {
 		if ( [] === $ids ) {
 			return [];
 		}
-		$in   = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
-		$live = Subtree::live_sql();
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- $in holds only %d, one per post, bounded by the cap; a primary-key range. $live is Subtree::live_sql(), built from constants.
-		return (array) $wpdb->get_results( $wpdb->prepare( "SELECT ID, post_parent, post_name, post_status FROM {$wpdb->posts} WHERE ID IN ( {$in} ) AND post_type = %s AND {$live} ORDER BY menu_order ASC, post_title ASC, ID ASC", ...array_merge( $ids, [ $type ] ) ), ARRAY_A );
+		$in = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $in holds only %d, one per post, bounded by the cap; a primary-key range.
+		return (array) $wpdb->get_results( $wpdb->prepare( "SELECT ID, post_parent, post_name, post_status FROM {$wpdb->posts} WHERE ID IN ( {$in} ) AND post_type = %s AND post_status NOT IN ( " . implode( ', ', array_fill( 0, count( Subtree::NOT_LIVE ), '%s' ) ) . ' ) ORDER BY menu_order ASC, post_title ASC, ID ASC', ...array_merge( $ids, [ $type ], Subtree::NOT_LIVE ) ), ARRAY_A );
 	}
 }
