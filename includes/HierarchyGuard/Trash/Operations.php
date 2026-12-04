@@ -282,7 +282,7 @@ final class Operations {
 
 	/**
 	 * Moves the trashed root's live children up, where
-	 * Trash_Handler::moves_under() put them when the page was trashed.
+	 * Trash_Handler::trash_moved_under() put them when the page was trashed.
 	 *
 	 * @param array<string,mixed> $job   Job.
 	 * @param int                 $moves Most children to look at.
@@ -355,7 +355,8 @@ final class Operations {
 	/**
 	 * The job with a live target: one that went to the trash or away since
 	 * the last step is passed for where the subpages move now, as
-	 * Trash_Handler::moves_under() decides it.
+	 * Trash_Handler::trash_moved_under() decides it for the page in the
+	 * Trash, whatever the Trash is set to now.
 	 *
 	 * @param array<string,mixed> $job Job.
 	 * @return array<string,mixed>
@@ -366,7 +367,7 @@ final class Operations {
 			return $job;
 		}
 		$post           = get_post( (int) $job['root'] );
-		$job['to']      = $post instanceof WP_Post ? Trash_Handler::moves_under( $post ) : 0;
+		$job['to']      = $post instanceof WP_Post ? Trash_Handler::trash_moved_under( $post ) : 0;
 		$job['aliased'] = false;
 		return $job;
 	}
