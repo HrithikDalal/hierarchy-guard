@@ -201,8 +201,10 @@ final class ProvidersTest extends WP_UnitTestCase {
 	public function test_a_bad_filter_is_told_once_a_request_however_often_the_provider_is_asked_for(): void {
 		$this->setExpectedIncorrectUsage( 'HierarchyGuard\\Redirects\\Providers::detect' );
 		$told   = 0;
-		$count  = static function () use ( &$told ): void {
+		$said   = [];
+		$count  = static function ( string $function_name, string $message ) use ( &$told, &$said ): void {
 			++$told;
+			$said[] = $message;
 		};
 		$filter = static function ( array $providers ): array {
 			$providers['custom'] = [
@@ -211,7 +213,7 @@ final class ProvidersTest extends WP_UnitTestCase {
 			];
 			return $providers;
 		};
-		add_action( 'doing_it_wrong_run', $count );
+		add_action( 'doing_it_wrong_run', $count, 10, 2 );
 		add_filter( 'hierarchy_guard_redirect_providers', $filter );
 
 		$first  = ( new Providers() )->detect();
@@ -222,6 +224,7 @@ final class ProvidersTest extends WP_UnitTestCase {
 		remove_action( 'doing_it_wrong_run', $count );
 
 		$this->assertSame( 1, $told, 'Read once while the filter is the same.' );
+		$this->assertSame( [ 'The hierarchy_guard_redirect_providers filter gives the redirect plugin “custom” a “name” value Hierarchy Guard can’t use.' ], $said );
 		$this->assertSame( [ '', '' ], $names );
 		$this->assertNull( $after, 'A change to the filter is read again.' );
 		$this->assertSame( 10, has_action( 'switch_blog', [ Providers::class, 'reset' ] ), 'And another site, whose active plugins may differ.' );
