@@ -488,7 +488,9 @@ final class Trash_Handler {
 	}
 
 	/**
-	 * Starts the restore of a page that left the trash, if the trash flow changed anything under it.
+	 * Starts the restore of a page that left the trash, if the trash flow
+	 * changed anything under it; with nothing to bring back, only removes
+	 * what its trash recorded (Operations::forget_aliases()).
 	 *
 	 * @param int    $root_id Restored page.
 	 * @param string $type    Its post type.
@@ -497,6 +499,7 @@ final class Trash_Handler {
 	private function start_restore( int $root_id, string $type, bool $inline ): void {
 		$size = Markers::count( $root_id, Subtree::count_cap() );
 		if ( 0 === $size ) {
+			$this->operations->forget_aliases( $root_id, $type );
 			return;
 		}
 		$this->dispatch( Operations::new_job( Operations::TYPE_RESTORE, $root_id, $type, get_current_user_id(), [ 'total' => $size ] ), $inline );
