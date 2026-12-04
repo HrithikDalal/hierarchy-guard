@@ -536,8 +536,9 @@ final class Settings_Page {
 	public function render_serve_redirects(): void {
 		$provider = $this->providers->detect();
 
+		// An unticked box sends nothing: the hidden 0 before it says off, as a save that leaves the key out keeps it.
 		printf(
-			'<label><input type="checkbox" id="%1$s" name="%2$s" value="1" %3$s> %4$s</label>',
+			'<input type="hidden" name="%2$s" value="0"><label><input type="checkbox" id="%1$s" name="%2$s" value="1" %3$s> %4$s</label>',
 			esc_attr( self::ANCHOR_REDIRECTS ),
 			esc_attr( Settings::OPTION . '[' . Settings::KEY_SERVE_REDIRECTS . ']' ),
 			checked( Settings::serve_redirects(), true, false ),

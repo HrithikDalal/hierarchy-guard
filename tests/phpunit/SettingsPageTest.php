@@ -254,7 +254,7 @@ final class SettingsPageTest extends WP_UnitTestCase {
 		ob_start();
 		$this->page->render_serve_redirects();
 		$html = (string) ob_get_clean();
-		$this->assertStringContainsString( 'name="hierarchy_guard_settings[serve_redirects]"', $html );
+		$this->assertStringContainsString( '<input type="hidden" name="hierarchy_guard_settings[serve_redirects]" value="0"><label><input type="checkbox" id="hierarchy-guard-redirects" name="hierarchy_guard_settings[serve_redirects]" value="1" >', $html, 'Unticked, the box sends nothing, so the hidden 0 before it says off.' );
 		$this->assertStringNotContainsString( 'checked', $html );
 		$this->assertStringContainsString( 'No redirect plugin was found.', $html );
 

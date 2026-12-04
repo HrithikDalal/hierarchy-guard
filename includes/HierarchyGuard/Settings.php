@@ -185,8 +185,9 @@ final class Settings {
 	 * Sanitize callback for register_setting(): the one place a saved value
 	 * is read. A value it can't read keeps the one stored, or the default
 	 * when none is, and so does a key it isn't sent; input that isn't an
-	 * array keeps every stored value. An unticked box sends nothing, so a
-	 * missing serve_redirects is off.
+	 * array keeps every stored value. The Settings tab sends every key: an
+	 * unticked Built-in redirects box sends the 0 of the hidden input
+	 * before it.
 	 *
 	 * @param mixed $input Raw option value.
 	 * @return array{post_types:string[]|null,trash_policy:string,serve_redirects:bool}
@@ -198,7 +199,7 @@ final class Settings {
 		}
 		$types  = array_key_exists( self::KEY_POST_TYPES, $input ) ? self::read_post_types( $input[ self::KEY_POST_TYPES ], $stored[ self::KEY_POST_TYPES ] ) : false;
 		$policy = self::read_policy( $input[ self::KEY_TRASH_POLICY ] ?? null );
-		$serve  = $input[ self::KEY_SERVE_REDIRECTS ] ?? false;
+		$serve  = $input[ self::KEY_SERVE_REDIRECTS ] ?? null;
 
 		return [
 			self::KEY_POST_TYPES      => false !== $types ? $types : $stored[ self::KEY_POST_TYPES ],
