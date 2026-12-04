@@ -729,6 +729,34 @@ final class RedirectEditTest extends WP_UnitTestCase {
 		$this->assertSame( $back . '&settings-updated=true', $this->edit->handle(), 'Save returns to the same list.' );
 	}
 
+	public function test_the_edit_form_s_own_hidden_fields_save_it(): void {
+		$link = Redirect_Edit::edit_url( $this->id );
+		$this->follow( $link );
+		$html = $this->view();
+		// The link's arguments go: only what the form sends is read.
+		wp_parse_str( (string) wp_parse_url( html_entity_decode( $link ), PHP_URL_QUERY ), $sent );
+		foreach ( array_keys( $sent ) as $key ) {
+			unset( $_GET[ $key ], $_REQUEST[ $key ] );
+		}
+		$_GET['tab'] = Settings_Page::TAB_REDIRECTS;
+		$doc         = new \DOMDocument();
+		libxml_use_internal_errors( true );
+		$doc->loadHTML( '<?xml encoding="utf-8"?>' . $html );
+		libxml_clear_errors();
+
+		// Posted as a browser posts the form: its hidden fields as printed, whatever they are named.
+		foreach ( ( new \DOMXPath( $doc ) )->query( '//form//input[@type="hidden"]' ) as $input ) {
+			$_POST[ $input->getAttribute( 'name' ) ]    = $input->getAttribute( 'value' );
+			$_REQUEST[ $input->getAttribute( 'name' ) ] = $input->getAttribute( 'value' );
+		}
+		$_POST['target']    = 'https://example.org/';
+		$_REQUEST['target'] = 'https://example.org/';
+
+		$this->assertStringContainsString( 'settings-updated=true', (string) $this->edit->handle() );
+		$this->assertSame( 'https://example.org/', $this->ledger->target( 'page', 'old-about', $this->ids['about'] )['url'] );
+		unset( $_POST['_wp_http_referer'], $_REQUEST['_wp_http_referer'] );
+	}
+
 	public function test_a_path_entered_is_saved_as_the_url_on_this_site(): void {
 		$this->submit( '/company/about/history/', '0' );
 
