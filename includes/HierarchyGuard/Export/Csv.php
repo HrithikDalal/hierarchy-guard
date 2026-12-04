@@ -21,8 +21,8 @@ if ( ! defined( 'ABSPATH' ) ) {
  * to what its cells hold: the old URL, the new one, the regex flag, the code
  * or Yoast's format. A plugin whose import format isn't documented gets the
  * plain generic layout. The code is the one the built-in server answers
- * with: 302 while a restore from the trash could still undo the move a
- * redirect follows, 301 otherwise.
+ * with: 302 when the server sends it as a 302, for a chosen code or for
+ * Automatic while a restore could still undo the move; 301 otherwise.
  */
 final class Csv {
 
@@ -123,7 +123,7 @@ final class Csv {
 	 * @param string $layout    One of the LAYOUTS names.
 	 * @param string $old_url   Old URL.
 	 * @param string $new_url   New URL.
-	 * @param bool   $temporary Whether a restore from the trash could still undo it.
+	 * @param bool   $temporary Whether the server sends it as a 302: a chosen code, or Automatic while a restore could still undo the move.
 	 * @return string[]
 	 */
 	public static function row( string $layout, string $old_url, string $new_url, bool $temporary = false ): array {
