@@ -256,9 +256,31 @@ final class Overview {
 	public static function ref( int $post_id ): array {
 		return [
 			'id'        => $post_id,
-			'title'     => current_user_can( 'read_post', $post_id ) ? self::title( $post_id ) : _x( '(private)', 'title of a page the user can’t read', 'hierarchy-guard' ),
+			'title'     => self::readable( $post_id ) ? self::title( $post_id ) : self::private_label(),
 			'edit_link' => 'trash' !== get_post_status( $post_id ) ? self::edit_link( $post_id ) : null,
 		];
+	}
+
+	/**
+	 * Whether the user may read a post: the one rule for whether a screen
+	 * names it, lists it or links to it. In its place, a post the user may
+	 * not read is called private_label(), in every view.
+	 *
+	 * @param int $post_id Post ID.
+	 * @return bool
+	 */
+	public static function readable( int $post_id ): bool {
+		return current_user_can( 'read_post', $post_id );
+	}
+
+	/**
+	 * What a post the user may not read is called where its title would be,
+	 * as plain text.
+	 *
+	 * @return string
+	 */
+	public static function private_label(): string {
+		return _x( '(private)', 'title of a page the user can’t read', 'hierarchy-guard' );
 	}
 
 	/**
@@ -345,7 +367,7 @@ final class Overview {
 
 		$out = [];
 		foreach ( $posts as $index => $child ) {
-			if ( current_user_can( 'read_post', (int) $child->ID ) ) {
+			if ( self::readable( (int) $child->ID ) ) {
 				$out[] = self::child_row( $child, $counts[ (int) $child->ID ] ?? 0, null !== $total ? $offset + $index + 1 : null, $total, $holders[ (int) $child->ID ], $names );
 			}
 		}
