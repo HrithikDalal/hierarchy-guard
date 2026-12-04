@@ -22,12 +22,32 @@ use ReflectionProperty;
 final class Harness {
 
 	/**
-	 * Starts a new request for the change log: what the last one recorded
-	 * is written, and the next record() begins a new change.
+	 * Starts a new request: for the change log, what the last one recorded
+	 * is written, and the next record() begins a new change; the plugin's
+	 * trash handler has its whole inline budget again.
 	 */
 	public static function new_request(): void {
 		Change_Log::flush();
 		self::set( Change_Log::class, null, 'current', [] );
+		$handler = self::handler();
+		if ( null !== $handler ) {
+			self::fresh_budget( $handler );
+		}
+	}
+
+	/**
+	 * The trash handler the plugin hooked, as a request has it.
+	 *
+	 * @return Trash_Handler|null Null when none is hooked.
+	 */
+	public static function handler(): ?Trash_Handler {
+		global $wp_filter;
+		foreach ( isset( $wp_filter['trashed_post'] ) ? $wp_filter['trashed_post']->callbacks[10] ?? [] : [] as $callback ) {
+			if ( is_array( $callback['function'] ) && $callback['function'][0] instanceof Trash_Handler ) {
+				return $callback['function'][0];
+			}
+		}
+		return null;
 	}
 
 	/**

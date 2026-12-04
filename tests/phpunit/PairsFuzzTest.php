@@ -1316,12 +1316,10 @@ final class PairsFuzzTest extends WP_UnitTestCase {
 	 * @return Trash_Handler
 	 */
 	private function handler(): Trash_Handler {
-		global $wp_filter;
-		foreach ( $wp_filter['trashed_post']->callbacks[10] ?? [] as $callback ) {
-			if ( is_array( $callback['function'] ) && $callback['function'][0] instanceof Trash_Handler ) {
-				return $callback['function'][0];
-			}
+		$handler = Harness::handler();
+		if ( null === $handler ) {
+			$this->fail( 'No Trash_Handler registered on trashed_post.' );
 		}
-		$this->fail( 'No Trash_Handler registered on trashed_post.' );
+		return $handler;
 	}
 }
