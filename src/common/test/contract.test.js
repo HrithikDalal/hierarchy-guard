@@ -115,6 +115,12 @@ describe( 'the contract', () => {
 		} );
 	} );
 
+	it( 'reads each data attribute by its name: no script takes a whole dataset', () => {
+		expect( count( /(\.dataset)\b(?!\.[A-Za-z])/g, () => true ) ).toEqual(
+			{}
+		);
+	} );
+
 	it( 'names every setting the scripts read', () => {
 		const keys = named( 'CONFIG_' );
 		expect(
