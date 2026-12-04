@@ -283,6 +283,45 @@ final class SettingsTest extends WP_UnitTestCase {
 		$this->assertContains( 'hg_later', Post_Types::supported(), 'A type registered after saving with every box checked is supported.' );
 	}
 
+	/**
+	 * Stores Pages and Docs ticked, with a third type left out, then takes
+	 * Docs, and the third type when asked, away, as when their plugin is
+	 * inactive during a save.
+	 *
+	 * @param bool $both Whether the third type goes too.
+	 */
+	private function store_pages_and_docs_then_deactivate_docs( bool $both ): void {
+		$this->register_docs();
+		register_post_type(
+			'hg_later',
+			[
+				'public'       => true,
+				'hierarchical' => true,
+			]
+		);
+		Post_Types::reset();
+		update_option( Settings::OPTION, [ 'post_types' => [ 'page', 'hg_docs' ] ] );
+		$this->assertSame( [ 'page', 'hg_docs' ], Settings::post_types(), 'Precondition: a partial choice.' );
+		unregister_post_type( 'hg_docs' );
+		if ( $both ) {
+			unregister_post_type( 'hg_later' );
+		}
+		Post_Types::reset();
+	}
+
+	public function test_a_save_keeps_a_ticked_type_that_is_not_registered_now(): void {
+		$this->store_pages_and_docs_then_deactivate_docs( false );
+
+		$this->assertSame( [ 'page', 'hg_docs' ], Settings::sanitize( [ 'post_types' => [ '', 'page' ] ] )['post_types'], 'The form can\'t show Docs, so it can\'t untick it.' );
+	}
+
+	public function test_a_save_with_every_type_on_offer_ticked_keeps_a_partial_choice_while_a_ticked_type_is_missing(): void {
+		$this->store_pages_and_docs_then_deactivate_docs( true );
+
+		$this->assertSame( [ 'page', 'hg_docs' ], Settings::sanitize( [ 'post_types' => [ '', 'page' ] ] )['post_types'], 'Not every type: the type left out stays out once its plugin is back.' );
+		$this->assertSame( [ 'hg_docs' ], Settings::sanitize( [ 'post_types' => [ '' ] ] )['post_types'], 'Unticking every type on offer keeps the one the form can\'t show.' );
+	}
+
 	public function test_sanitize_without_checkboxes_means_none_selected(): void {
 		// The form's hidden input always submits the key, so "none checked" arrives as [ '' ].
 		$clean = Settings::sanitize( [ 'post_types' => [ '' ] ] );
