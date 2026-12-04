@@ -35,6 +35,13 @@ final class Settings_Page {
 	public const SECTION = 'hierarchy_guard';
 
 	/**
+	 * Who manages the plugin: the page, its Plugins row link, the Settings
+	 * tab's save, the Redirects tab's actions, and the screens and messages
+	 * that point there all ask for it.
+	 */
+	public const CAPABILITY = 'manage_options';
+
+	/**
 	 * The page's tabs, as its tab argument names them.
 	 */
 	public const TAB_SETTINGS  = 'settings';
@@ -95,6 +102,17 @@ final class Settings_Page {
 		add_action( 'admin_menu', [ $this, 'add_page' ] );
 		add_action( 'admin_init', [ $this, 'add_fields' ] );
 		add_filter( 'plugin_action_links_' . plugin_basename( HIERARCHY_GUARD_FILE ), [ $this, 'action_links' ] );
+		add_filter( 'option_page_capability_' . Settings::GROUP, [ self::class, 'capability' ] );
+	}
+
+	/**
+	 * The capability options.php asks for before it saves the Settings tab,
+	 * through core's filter for the tab's group: the page's own.
+	 *
+	 * @return string
+	 */
+	public static function capability(): string {
+		return self::CAPABILITY;
 	}
 
 	/**
@@ -154,7 +172,7 @@ final class Settings_Page {
 	 * names the page.
 	 */
 	public function add_page(): void {
-		$hook = add_options_page( __( 'Hierarchy Guard', 'hierarchy-guard' ), __( 'Hierarchy Guard', 'hierarchy-guard' ), 'manage_options', self::SLUG, [ $this, 'render' ] );
+		$hook = add_options_page( __( 'Hierarchy Guard', 'hierarchy-guard' ), __( 'Hierarchy Guard', 'hierarchy-guard' ), self::CAPABILITY, self::SLUG, [ $this, 'render' ] );
 		if ( is_string( $hook ) ) {
 			self::$screen = $hook;
 			add_action( 'load-' . $hook, [ $this, 'load' ] );
@@ -206,7 +224,7 @@ final class Settings_Page {
 	 * @return array<int|string,string>
 	 */
 	public function action_links( array $links ): array {
-		if ( current_user_can( 'manage_options' ) ) {
+		if ( current_user_can( self::CAPABILITY ) ) {
 			$links = array_merge( [ 'settings' => sprintf( '<a href="%1$s">%2$s</a>', esc_url( self::url() ), esc_html__( 'Settings', 'hierarchy-guard' ) ) ], $links );
 		}
 		return $links;
@@ -227,7 +245,7 @@ final class Settings_Page {
 	 * Prints the page: the heading, the tabs, and the current tab.
 	 */
 	public function render(): void {
-		if ( ! current_user_can( 'manage_options' ) ) {
+		if ( ! current_user_can( self::CAPABILITY ) ) {
 			return;
 		}
 		$tab = self::current_tab();

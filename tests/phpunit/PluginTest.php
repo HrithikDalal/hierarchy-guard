@@ -261,6 +261,26 @@ final class PluginTest extends WP_UnitTestCase {
 		);
 	}
 
+	public function test_who_manages_the_plugin_is_written_once(): void {
+		$found = [];
+		self::each_token(
+			static function ( array $tokens, int $i, string $owner, string $method ) use ( &$found ): void {
+				$token = $tokens[ $i ];
+				if ( is_array( $token ) && in_array( $token[0], [ T_CONSTANT_ENCAPSED_STRING, T_ENCAPSED_AND_WHITESPACE ], true ) && str_contains( $token[1], 'manage_options' ) ) {
+					$at           = $method . ' ' . $token[1];
+					$found[ $at ] = ( $found[ $at ] ?? 0 ) + 1;
+				}
+			}
+		);
+		ksort( $found );
+
+		$this->assertSame(
+			[ "Settings_Page::CAPABILITY 'manage_options'" => 1 ],
+			$found,
+			'The page, the Plugins row link, the Redirects tab\'s actions, the Settings tab\'s save, the nudge, the policy link and the REST message all read Settings_Page::CAPABILITY.'
+		);
+	}
+
 	public function test_the_post_types_on_offer_are_read_in_one_place(): void {
 		$this->assertSame( [ 'Post_Types::candidates calls get_post_types' => 1 ], self::calls( [ 'get_post_types' ] ), 'The Settings tab, its save and the supported list all ask Post_Types::candidates().' );
 	}

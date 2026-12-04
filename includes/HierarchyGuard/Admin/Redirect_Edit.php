@@ -20,11 +20,11 @@ if ( ! defined( 'ABSPATH' ) ) {
 /**
  * The Edit view of a recorded redirect, and the Redirects tab's actions:
  * save an edit, delete one record from its row or the Edit view, or delete
- * in bulk. The view and every action check manage_options and a nonce. An
- * action ends on the Redirects tab, with the list's search, filter and page
- * it came from, and a core notice that core's options header prints; a
- * save the records refuse prints the form again, with what was entered and
- * why it was not saved.
+ * in bulk. The view and every action check Settings_Page::CAPABILITY and a
+ * nonce. An action ends on the Redirects tab, with the list's search,
+ * filter and page it came from, and a core notice that core's options
+ * header prints; a save the records refuse prints the form again, with
+ * what was entered and why it was not saved.
  */
 final class Redirect_Edit {
 
@@ -143,7 +143,7 @@ final class Redirect_Edit {
 			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Only drops the table form's own nonce and referer from the address.
 			return empty( $_REQUEST['_wp_http_referer'] ) ? null : $this->tab_url( false );
 		}
-		if ( ! current_user_can( 'manage_options' ) ) {
+		if ( ! current_user_can( Settings_Page::CAPABILITY ) ) {
 			wp_die( esc_html__( 'Sorry, you are not allowed to change redirects.', 'hierarchy-guard' ), 403 );
 		}
 		return match ( $action ) {

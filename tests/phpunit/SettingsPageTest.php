@@ -85,6 +85,13 @@ final class SettingsPageTest extends WP_UnitTestCase {
 		$this->assertSame( 'hierarchy-guard.php', wp_basename( plugin_basename( HIERARCHY_GUARD_FILE ) ), 'The link follows the plugin’s file, whatever its folder is named.' );
 	}
 
+	public function test_the_settings_tab_s_save_asks_for_the_capability_the_page_asks_for(): void {
+		$this->assertTrue( $this->hooked( 'option_page_capability_hierarchy_guard', static fn( $callback ): bool => [ Settings_Page::class, 'capability' ] === $callback ), 'Core\'s filter for the group options.php saves.' );
+		$this->assertSame( 'hierarchy_guard', Settings::GROUP );
+		$this->assertSame( 'manage_options', Settings_Page::CAPABILITY );
+		$this->assertSame( Settings_Page::CAPABILITY, apply_filters( 'option_page_capability_hierarchy_guard', 'edit_posts' ), 'Whatever core passes, the page\'s own.' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Core's filter for the plugin's group.
+	}
+
 	public function test_the_option_is_registered_on_init_in_the_page_s_group(): void {
 		global $wp_registered_settings;
 

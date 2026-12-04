@@ -10,6 +10,7 @@ declare( strict_types=1 );
 namespace HierarchyGuard\REST;
 
 use HierarchyGuard\Admin\Notices;
+use HierarchyGuard\Admin\Settings_Page;
 use HierarchyGuard\Export\Csv;
 use HierarchyGuard\Redirects\Pairs;
 use HierarchyGuard\Subtree;
@@ -176,7 +177,7 @@ final class Changes_Controller {
 				_n( 'Each change’s redirects are listed for %s minute.', 'Each change’s redirects are listed for %s minutes.', $minutes, 'hierarchy-guard' ),
 				number_format_i18n( $minutes )
 			);
-			if ( current_user_can( 'manage_options' ) ) {
+			if ( current_user_can( Settings_Page::CAPABILITY ) ) {
 				/* translators: "them" are the redirects the user asked for. */
 				$message .= ' ' . __( 'Find them on the Redirects tab.', 'hierarchy-guard' );
 			}
