@@ -121,6 +121,22 @@ describe( 'the contract', () => {
 		);
 	} );
 
+	it( 'has every key the scripts read: none reads a name it lacks', () => {
+		// A key read through the contract, not the contract.json in an import's path.
+		const keys = /(?<![\w$./-])contract\.([A-Za-z_$][\w$]*)/g;
+		expect( count( keys, () => true ) ).toHaveProperty(
+			[ 'classic/index.js CORE_PREVIEW_FIELD' ],
+			1
+		);
+		expect(
+			count( keys, ( key ) => ! Object.hasOwn( contract, key ) )
+		).toEqual( {} );
+		// A key worked out at run time can't be checked.
+		expect( count( /(?<![\w$])(contract)\s*\[/g, () => true ) ).toEqual(
+			{}
+		);
+	} );
+
 	it( 'names every setting the scripts read', () => {
 		const keys = named( 'CONFIG_' );
 		expect(
