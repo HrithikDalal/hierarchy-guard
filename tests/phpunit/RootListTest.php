@@ -23,8 +23,6 @@ use WP_UnitTestCase;
  */
 final class RootListTest extends WP_UnitTestCase {
 
-	private const AUTOLOADED = 'hierarchy_guard_test_autoloaded';
-
 	private Ledger $ledger;
 
 	public function set_up(): void {
@@ -39,7 +37,6 @@ final class RootListTest extends WP_UnitTestCase {
 
 	public function tear_down(): void {
 		remove_all_filters( 'query' );
-		delete_option( self::AUTOLOADED );
 		$this->set_permalink_structure( '' );
 		parent::tear_down();
 	}
@@ -310,18 +307,6 @@ final class RootListTest extends WP_UnitTestCase {
 
 		$this->assertFalse( get_option( Root_List::TARGETS ) );
 		$this->assertNull( $this->ledger->target( 'page', 'one', 0 ) );
-	}
-
-	public function test_an_autoloaded_option_is_read_back_from_the_autoloaded_options(): void {
-		add_option( self::AUTOLOADED, [ 'a' ], '', true );
-		wp_load_alloptions();
-
-		Option_Writer::apply( self::AUTOLOADED, static fn( array $all ): array => array_merge( $all, [ 'b' ] ) );
-		$this->assertSame( [ 'a', 'b' ], get_option( self::AUTOLOADED ) );
-		$this->assertSame( 'on', $this->autoload( self::AUTOLOADED ), 'Still autoloaded.' );
-
-		Option_Writer::apply( self::AUTOLOADED, static fn(): array => [] );
-		$this->assertFalse( get_option( self::AUTOLOADED ) );
 	}
 
 	public function test_a_database_error_stops_the_write_at_once_with_its_message(): void {

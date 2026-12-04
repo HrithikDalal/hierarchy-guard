@@ -52,7 +52,7 @@ final class Option_Writer {
 				return $old;
 			}
 			if ( self::swap( $option, $row, $new ) ) {
-				self::cache( $option, null !== $row && in_array( $row['autoload'], wp_autoload_values_to_autoload(), true ), $new );
+				self::cache( $option, $new );
 				return $new;
 			}
 		}
@@ -63,13 +63,13 @@ final class Option_Writer {
 	 * The option's row as the database holds it, past this request's cache.
 	 *
 	 * @param string $option Option name.
-	 * @return array{option_value:string,autoload:string}|null Null when there is no row.
+	 * @return array{option_value:string}|null Null when there is no row.
 	 */
 	private static function read( string $option ): ?array {
 		global $wpdb;
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- One read of one option row on its primary key, right before it is written.
-		$row = $wpdb->get_row( $wpdb->prepare( "SELECT option_value, autoload FROM {$wpdb->options} WHERE option_name = %s LIMIT 1", $option ), ARRAY_A );
+		$row = $wpdb->get_row( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s LIMIT 1", $option ), ARRAY_A );
 		self::stop_on_error( $option );
 		return is_array( $row ) ? array_map( 'strval', $row ) : null;
 	}
@@ -78,9 +78,9 @@ final class Option_Writer {
 	 * Writes the row if it still holds what was read, byte for byte: adds it
 	 * when there was none, removes it for an empty array.
 	 *
-	 * @param string                                          $option Option name.
-	 * @param array{option_value:string,autoload:string}|null $row    The row as read, null for none.
-	 * @param array<mixed>                                    $value  The array to store.
+	 * @param string                          $option Option name.
+	 * @param array{option_value:string}|null $row    The row as read, null for none.
+	 * @param array<mixed>                    $value  The array to store.
 	 * @return bool Whether the row was written; false when another request changed it first.
 	 */
 	private static function swap( string $option, ?array $row, array $value ): bool {
@@ -119,31 +119,21 @@ final class Option_Writer {
 	}
 
 	/**
-	 * Leaves the new value in the cache as update_option() leaves it: in the
-	 * autoloaded options or the option's own entry. Once the row is gone, the
-	 * option is listed as having no row, as get_option() lists one it finds
-	 * no row for, and its own entry holds false, which get_option() reads as
-	 * no value. A request that read the row before the write then can't
-	 * cache the old value after it: its wp_cache_add() finds the entry taken.
-	 * Older cores read the option's own entry before that list, and the list
-	 * can be evicted, so an entry left empty would take the old value and
-	 * serve it.
+	 * Leaves the new value in the cache as update_option() leaves it for an
+	 * option that isn't autoloaded, as no option written here is: in the
+	 * option's own entry. Once the row is gone, the option is listed as
+	 * having no row, as get_option() lists one it finds no row for, and its
+	 * own entry holds false, which get_option() reads as no value. A request
+	 * that read the row before the write then can't cache the old value
+	 * after it: its wp_cache_add() finds the entry taken. Older cores read
+	 * the option's own entry before that list, and the list can be evicted,
+	 * so an entry left empty would take the old value and serve it.
 	 *
-	 * @param string       $option     Option name.
-	 * @param bool         $autoloaded Whether the row is autoloaded.
-	 * @param array<mixed> $value      What is stored now; [] when the row is gone.
+	 * @param string       $option Option name.
+	 * @param array<mixed> $value  What is stored now; [] when the row is gone.
 	 */
-	private static function cache( string $option, bool $autoloaded, array $value ): void {
-		$all = $autoloaded ? wp_load_alloptions( true ) : null;
-		if ( is_array( $all ) ) {
-			unset( $all[ $option ] );
-			if ( [] !== $value ) {
-				$all[ $option ] = maybe_serialize( $value );
-			}
-			wp_cache_set( 'alloptions', $all, 'options' );
-		} else {
-			wp_cache_set( $option, [] !== $value ? maybe_serialize( $value ) : false, 'options' );
-		}
+	private static function cache( string $option, array $value ): void {
+		wp_cache_set( $option, [] !== $value ? maybe_serialize( $value ) : false, 'options' );
 
 		$missing = wp_cache_get( 'notoptions', 'options' );
 		$missing = is_array( $missing ) ? $missing : [];

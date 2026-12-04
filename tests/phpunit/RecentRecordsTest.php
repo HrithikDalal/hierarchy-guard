@@ -146,7 +146,7 @@ final class RecentRecordsTest extends WP_UnitTestCase {
 
 	public function test_a_list_write_that_fails_is_reported_and_brought_forward_not_fatal(): void {
 		global $wpdb;
-		$break = static fn( string $sql ): string => str_starts_with( $sql, 'SELECT option_value, autoload' ) && str_contains( $sql, Recent_Records::OPTION ) ? 'SELECT nope FROM nowhere' : $sql;
+		$break = static fn( string $sql ): string => str_starts_with( $sql, 'SELECT option_value FROM' ) && str_contains( $sql, Recent_Records::OPTION ) ? 'SELECT nope FROM nowhere' : $sql;
 		$this->ledger->record( $this->about, 'listed' );
 		wp_clear_scheduled_hook( Recent_Records::REBUILD_HOOK );
 		wp_schedule_single_event( time() + DAY_IN_SECONDS, Recent_Records::REBUILD_HOOK );
