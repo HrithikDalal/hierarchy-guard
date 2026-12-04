@@ -763,10 +763,22 @@ final class PairsFuzzTest extends WP_UnitTestCase {
 				$doubts[ $old ] = $id;
 			}
 		}
-		if ( [] === $doubts ) {
-			return $out;
-		}
+		return array_merge( $out, $this->check_doubts( $code, $name, $doubts ) );
+	}
 
+	/**
+	 * Every doubted old URL a real request is redirected to its page for, one line each.
+	 *
+	 * @param string            $code   B or T.
+	 * @param string            $name   The list's name.
+	 * @param array<string,int> $doubts Page by old path.
+	 * @return string[]
+	 */
+	private function check_doubts( string $code, string $name, array $doubts ): array {
+		if ( [] === $doubts ) {
+			return [];
+		}
+		$out  = [];
 		$user = get_current_user_id();
 		wp_set_current_user( 0 );
 		$server = new Server( new Resolver( new Ledger() ) );
