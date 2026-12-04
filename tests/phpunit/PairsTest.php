@@ -1487,6 +1487,37 @@ final class PairsTest extends WP_UnitTestCase {
 		);
 	}
 
+	public function test_a_block_that_ends_at_the_count_cap_leaves_the_next_page_s_own_old_url_unlisted(): void {
+		$b = $this->page( 'b', $this->ids['company'] );
+		$this->page( 'bk', $b );
+		$w = $this->page( 'w', $this->ids['company'] );
+		Harness::new_request();
+		$this->bulk_edit( [ $b, $w ], 0 );
+		$change = $this->log->latest( $this->admin );
+		add_filter( 'hierarchy_guard_count_cap', static fn(): int => 2 );
+
+		$collected = $this->pairs->collect_change( $change );
+		$this->assertSame(
+			[
+				'lines'  => [
+					'/company/b/ -> /b/',
+					'/company/b/bk/ -> /b/bk/',
+				],
+				'count'  => [
+					'count'  => 2,
+					'capped' => true,
+				],
+				'served' => '/w/',
+			],
+			[
+				'lines'  => $this->lines( $collected ),
+				'count'  => $this->pairs->count( $collected ),
+				'served' => $this->served_on_request( 'company/w' ),
+			],
+			'B\'s block fills the cap with its last subpage, so W\'s own old URL, served, is past it and not listed.'
+		);
+	}
+
 	public function test_a_later_page_s_own_old_url_past_the_count_cap_still_reads_as_the_server_serves_it(): void {
 		$x = $this->page( 'x', $this->ids['company'] );
 		Harness::new_request();
@@ -2245,6 +2276,24 @@ final class PairsTest extends WP_UnitTestCase {
 		$this->assertTrue( $records->save( Records::id( $manual, 'hg_docs', 'manual' ), 'https://elsewhere.test/d/', null ) );
 		$url = $this->rename( $this->page( 'manual', $docs ), 'manual-page' );
 
+		// The page's own record sends its old URL to a URL, but the other type's record answers first.
+		$tip = self::factory()->post->create(
+			[
+				'post_type' => 'hg_docs',
+				'post_name' => 'tip',
+			]
+		);
+		wp_update_post(
+			[
+				'ID'        => $tip,
+				'post_name' => 'tip-new',
+			]
+		);
+		$this->assertTrue( $records->save( Records::id( $tip, 'hg_docs', 'tip' ), '', 302 ) );
+		$page = $this->page( 'tip', $docs );
+		$own  = $this->rename( $page, 'tip-page' );
+		$this->assertTrue( $records->save( Records::id( $page, 'page', 'docs/tip' ), 'https://own.test/', null ) );
+
 		$this->assertSame(
 			[
 				'chosen'    => [
@@ -2262,11 +2311,17 @@ final class PairsTest extends WP_UnitTestCase {
 					'unresolved' => [],
 					'statuses'   => [ '/docs/manual/ -> https://elsewhere.test/d/' => [ 301, 301 ] ],
 				],
+				'own'       => [
+					'lines'      => [ '/docs/tip/ -> /docs/tip-new/' ],
+					'unresolved' => [],
+					'statuses'   => [ '/docs/tip/ -> /docs/tip-new/' => [ 302, 302 ] ],
+				],
 			],
 			[
 				'chosen'    => $this->listed_with_statuses( $chosen ),
 				'automatic' => $this->listed_with_statuses( $automatic ),
 				'url'       => $this->listed_with_statuses( $url ),
+				'own'       => $this->listed_with_statuses( $own ),
 			],
 			'The other type\'s record decides where and how the server sends each old URL, and the list says the same.'
 		);
