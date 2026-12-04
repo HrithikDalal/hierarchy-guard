@@ -89,6 +89,49 @@ final class EdgePurgeTest extends WP_UnitTestCase {
 	}
 
 	/**
+	 * Each old URL is purged where visitors reach it, as the post type's
+	 * permalinks build it.
+	 *
+	 * @return array<string,array{0:string,1:array<string,mixed>|null,2:string[]}> The permalink structure, the type registered (null for pages), the URLs purged.
+	 */
+	public static function purge_urls(): array {
+		return [
+			'a page'                     => [ '/%postname%/', null, [ '/old-about/' ] ],
+			'a page under PATHINFO'      => [ '/index.php/%postname%/', null, [ '/index.php/old-about/' ] ],
+			'a type with its own prefix' => [ '/%postname%/', [ 'rewrite' => [ 'slug' => 'docs' ] ], [ '/docs/old-about/' ] ],
+			'a type with no public URLs' => [ '/%postname%/', [ 'rewrite' => false ], [] ],
+		];
+	}
+
+	/**
+	 * @dataProvider purge_urls
+	 * @runInSeparateProcess
+	 * @preserveGlobalState disabled
+	 *
+	 * @param string                    $structure Permalink structure.
+	 * @param array<string,mixed>|null  $type      The hierarchical type's registration, null for pages.
+	 * @param string[]                  $urls      What is purged, from the home URL.
+	 */
+	public function test_an_old_url_is_purged_where_its_type_s_permalinks_put_it( string $structure, ?array $type, array $urls ): void {
+		require_once __DIR__ . '/stubs/vip.php';
+		$this->set_permalink_structure( $structure );
+		if ( null !== $type ) {
+			register_post_type(
+				'hg_docs',
+				$type + [
+					'public'       => true,
+					'hierarchical' => true,
+				]
+			);
+		}
+		$this->forget_purges();
+
+		Edge_Purge::old_url( null !== $type ? 'hg_docs' : 'page', 'old-about' );
+
+		$this->assertSame( array_map( 'home_url', $urls ), $GLOBALS['hierarchy_guard_purged'] );
+	}
+
+	/**
 	 * Clears what the VIP stubs recorded and what this request purged.
 	 */
 	private function forget_purges(): void {
