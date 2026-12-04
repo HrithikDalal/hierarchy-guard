@@ -313,7 +313,7 @@ final class Notices {
 	 * @return string URL, or ''.
 	 */
 	public static function setup_url( ?array $provider ): string {
-		if ( null !== $provider || ! current_user_can( 'manage_options' ) ) {
+		if ( null !== $provider || ! current_user_can( Settings_Page::CAPABILITY ) ) {
 			return '';
 		}
 		$reasons = Server::switch_refusals();
