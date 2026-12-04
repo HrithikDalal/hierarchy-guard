@@ -319,17 +319,32 @@ final class Server {
 	}
 
 	/**
-	 * Why the site's switches stop the server: built-in redirects are off,
-	 * or permalinks are Plain, in that order. Where "Set up redirects" leads
-	 * follows it (Notices::setup_url()).
+	 * Every reason the site's switches stop the server, in order: built-in
+	 * redirects are off, and permalinks are Plain. Where "Set up redirects"
+	 * leads (Notices::setup_url()) and the Redirects tab's notices follow
+	 * them.
+	 *
+	 * @return string[] REFUSAL_OFF and REFUSAL_PLAIN, each when it holds.
+	 */
+	public static function switch_refusals(): array {
+		$reasons = [];
+		if ( ! Settings::serve_redirects() ) {
+			$reasons[] = self::REFUSAL_OFF;
+		}
+		if ( ! Paths::pretty() ) {
+			$reasons[] = self::REFUSAL_PLAIN;
+		}
+		return $reasons;
+	}
+
+	/**
+	 * Why the site's switches stop the server: the first of
+	 * switch_refusals().
 	 *
 	 * @return string|null REFUSAL_OFF, REFUSAL_PLAIN, or null.
 	 */
 	public static function switch_refusal(): ?string {
-		if ( ! Settings::serve_redirects() ) {
-			return self::REFUSAL_OFF;
-		}
-		return Paths::pretty() ? null : self::REFUSAL_PLAIN;
+		return self::switch_refusals()[0] ?? null;
 	}
 
 	/**

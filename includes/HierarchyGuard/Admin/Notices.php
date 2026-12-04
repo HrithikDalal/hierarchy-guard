@@ -13,7 +13,6 @@ use HierarchyGuard\Batch\Queue;
 use HierarchyGuard\Export\Csv;
 use HierarchyGuard\Ledger;
 use HierarchyGuard\Overview;
-use HierarchyGuard\Paths;
 use HierarchyGuard\Post_Types;
 use HierarchyGuard\REST\Hierarchy_Controller;
 use HierarchyGuard\Redirects\Pairs;
@@ -301,7 +300,7 @@ final class Notices {
 
 	/**
 	 * Where to set up redirects, by the site's switches that stop the server
-	 * (Server::switch_refusal()), the same for every type: built-in
+	 * (Server::switch_refusals()), the same for every type: built-in
 	 * redirects off, their checkbox; plain permalinks, whether built-in
 	 * redirects are on or off, the Redirects tab, whose notices name each
 	 * and link to its setting. With the switches on, the server serves the
@@ -317,11 +316,11 @@ final class Notices {
 		if ( null !== $provider || ! current_user_can( 'manage_options' ) ) {
 			return '';
 		}
-		return match ( Server::switch_refusal() ) {
-			Server::REFUSAL_OFF   => Paths::pretty() ? Settings_Page::redirects_url() : Settings_Page::url( Settings_Page::TAB_REDIRECTS ),
-			Server::REFUSAL_PLAIN => Settings_Page::url( Settings_Page::TAB_REDIRECTS ),
-			null                  => '',
-		};
+		$reasons = Server::switch_refusals();
+		if ( in_array( Server::REFUSAL_PLAIN, $reasons, true ) ) {
+			return Settings_Page::url( Settings_Page::TAB_REDIRECTS );
+		}
+		return [] === $reasons ? '' : Settings_Page::redirects_url();
 	}
 
 	/**

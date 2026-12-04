@@ -14,6 +14,7 @@ use HierarchyGuard\Post_Types;
 use HierarchyGuard\Recent_Records;
 use HierarchyGuard\Redirects\Providers;
 use HierarchyGuard\Redirects\Records;
+use HierarchyGuard\Redirects\Server;
 use HierarchyGuard\Settings;
 use HierarchyGuard\Subtree;
 use HierarchyGuard\Trash\Trash_Handler;
@@ -310,17 +311,8 @@ final class Settings_Page {
 			$older     = __( 'Older redirects will appear when it’s finished.', 'hierarchy-guard' );
 			$notices[] = [ esc_html( $building . ' ' . $older ), 'info' ];
 		}
-		if ( ! Settings::serve_redirects() ) {
-			$off = esc_html__( 'Built-in redirects are off, so these redirects aren’t served.', 'hierarchy-guard' );
-			/* translators: %s: URL of the Built-in redirects field on the Settings tab. */
-			$on        = sprintf( __( 'Turn on built-in redirects in the <a href="%s">Settings tab</a>.', 'hierarchy-guard' ), esc_url( self::redirects_url() ) );
-			$notices[] = [ $off . ' ' . $on, 'warning' ];
-		}
-		if ( ! Paths::pretty() ) {
-			$plain = esc_html__( 'Built-in redirects need a permalink structure other than Plain, so these redirects aren’t served.', 'hierarchy-guard' );
-			/* translators: %s: URL of Settings › Permalinks. */
-			$choose    = sprintf( __( 'Choose one in <a href="%s">Permalink settings</a>.', 'hierarchy-guard' ), esc_url( admin_url( 'options-permalink.php' ) ) );
-			$notices[] = [ $plain . ' ' . $choose, 'warning' ];
+		foreach ( Server::switch_refusals() as $reason ) {
+			$notices[] = [ self::switch_notice( $reason ), 'warning' ];
 		}
 		$provider = $this->providers->detect();
 		if ( null !== $provider ) {
@@ -334,6 +326,44 @@ final class Settings_Page {
 			$notices[] = [ esc_html( $only . ' ' . $another ), 'info' ];
 		}
 		return $notices;
+	}
+
+	/**
+	 * The Redirects tab's notice for one switch that stops the server, with
+	 * a link to its setting.
+	 *
+	 * @param string $reason Server::REFUSAL_OFF or Server::REFUSAL_PLAIN.
+	 * @return string Escaped HTML.
+	 */
+	private static function switch_notice( string $reason ): string {
+		return match ( $reason ) {
+			Server::REFUSAL_OFF   => self::off_notice(),
+			Server::REFUSAL_PLAIN => self::plain_notice(),
+		};
+	}
+
+	/**
+	 * The Redirects tab's notice while built-in redirects are off.
+	 *
+	 * @return string Escaped HTML.
+	 */
+	private static function off_notice(): string {
+		$off = esc_html__( 'Built-in redirects are off, so these redirects aren’t served.', 'hierarchy-guard' );
+		/* translators: %s: URL of the Built-in redirects field on the Settings tab. */
+		$on = sprintf( __( 'Turn on built-in redirects in the <a href="%s">Settings tab</a>.', 'hierarchy-guard' ), esc_url( self::redirects_url() ) );
+		return $off . ' ' . $on;
+	}
+
+	/**
+	 * The Redirects tab's notice while permalinks are Plain.
+	 *
+	 * @return string Escaped HTML.
+	 */
+	private static function plain_notice(): string {
+		$plain = esc_html__( 'Built-in redirects need a permalink structure other than Plain, so these redirects aren’t served.', 'hierarchy-guard' );
+		/* translators: %s: URL of Settings › Permalinks. */
+		$choose = sprintf( __( 'Choose one in <a href="%s">Permalink settings</a>.', 'hierarchy-guard' ), esc_url( admin_url( 'options-permalink.php' ) ) );
+		return $plain . ' ' . $choose;
 	}
 
 	/**

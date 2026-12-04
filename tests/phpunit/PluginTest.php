@@ -305,6 +305,27 @@ final class PluginTest extends WP_UnitTestCase {
 		);
 	}
 
+	public function test_what_follows_from_the_switches_that_stop_the_server_reads_their_one_owner(): void {
+		$reads = [];
+		self::each_token(
+			static function ( array $tokens, int $i, string $owner, string $method ) use ( &$reads ): void {
+				$token = $tokens[ $i ];
+				if ( in_array( $method, [ 'Notices::setup_url', 'Settings_Page::redirects_notices' ], true ) && is_array( $token ) && T_STRING === $token[0] && in_array( $token[1], [ 'serve_redirects', 'pretty', 'switch_refusal', 'switch_refusals' ], true ) ) {
+					$reads[] = $method . ' ' . $token[1];
+				}
+			}
+		);
+
+		$this->assertSame(
+			[
+				'Notices::setup_url switch_refusals',
+				'Settings_Page::redirects_notices switch_refusals',
+			],
+			$reads,
+			'Server::switch_refusals() lists every switch that stops the server; where "Set up redirects" leads and the Redirects tab\'s notices follow each one it lists.'
+		);
+	}
+
 	public function test_each_closed_set_s_values_are_written_only_where_its_constants_are_declared(): void {
 		$this->assertSame(
 			[
