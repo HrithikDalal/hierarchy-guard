@@ -528,6 +528,7 @@ final class RecordsTest extends WP_UnitTestCase {
 
 	public function test_a_save_whose_override_another_plugin_refuses_says_it_was_not_saved(): void {
 		$this->ledger->record( $this->ids['history'], 'old-history' );
+		$this->ledger->set_target( 'page', 'old-history', $this->ids['history'], 'https://archive.example.org/', 302 );
 		$id     = Records::id( $this->ids['history'], 'page', 'old-history' );
 		$refuse = static fn( $check, $object_id, $meta_key ) => str_starts_with( (string) $meta_key, Ledger::TARGET_PREFIX ) ? false : $check;
 		add_filter( 'update_post_metadata', $refuse, 20, 3 );
@@ -544,6 +545,56 @@ final class RecordsTest extends WP_UnitTestCase {
 			$this->assertInstanceOf( \WP_Error::class, $result, $what );
 			$this->assertSame( [ Records::ERROR_NOT_SAVED, 'The redirect could not be saved.', [ 'invalid' => false ] ], [ $result->get_error_code(), $result->get_error_message(), $result->get_error_data() ], $what );
 		}
+		$this->assert_kept_on_history_alone( 'Nothing was saved, so nothing moved.' );
+	}
+
+	/**
+	 * Asserts that History still holds old-history with where it pointed, and that
+	 * Team holds neither the path nor an override for it.
+	 *
+	 * @param string $why What the assertion shows.
+	 */
+	private function assert_kept_on_history_alone( string $why ): void {
+		$this->assertSame( [ 'old-history' ], $this->ledger->paths_for( $this->ids['history'] ), $why );
+		$this->assertSame(
+			[
+				'url'  => 'https://archive.example.org/',
+				'code' => 302,
+			],
+			$this->ledger->target( 'page', 'old-history', $this->ids['history'] ),
+			$why
+		);
+		$this->assertSame( [], $this->ledger->paths_for( $this->ids['team'] ), $why );
+		$this->assertFalse( metadata_exists( 'post', $this->ids['team'], Ledger::target_key( 'page', 'old-history' ) ), $why );
+	}
+
+	public function test_a_retarget_whose_old_record_another_plugin_keeps_says_it_was_not_saved_and_moves_nothing(): void {
+		$this->ledger->record( $this->ids['history'], 'old-history' );
+		$this->ledger->set_target( 'page', 'old-history', $this->ids['history'], 'https://archive.example.org/', 302 );
+		$history = $this->ids['history'];
+		$refuse  = static fn( $check, $object_id, $meta_key ) => $history === (int) $object_id && str_starts_with( (string) $meta_key, Ledger::KEY_PREFIX ) ? false : $check;
+		add_filter( 'delete_post_metadata', $refuse, 20, 3 );
+
+		$result = $this->records->save( Records::id( $history, 'page', 'old-history' ), get_permalink( $this->ids['team'] ), 302 );
+		remove_filter( 'delete_post_metadata', $refuse, 20 );
+
+		$this->assertInstanceOf( \WP_Error::class, $result, 'Not "Redirect updated.": the old record is still there.' );
+		$this->assertSame( Records::ERROR_NOT_SAVED, $result->get_error_code() );
+		$this->assert_kept_on_history_alone( 'The new page\'s entry and override are taken back.' );
+	}
+
+	public function test_a_refused_retarget_to_a_page_that_held_the_path_already_keeps_that_page_s_entry(): void {
+		$this->ledger->record( $this->ids['team'], 'old-history' );
+		$this->ledger->record( $this->ids['history'], 'old-history' );
+		$refuse = static fn( $check, $object_id, $meta_key ) => str_starts_with( (string) $meta_key, Ledger::TARGET_PREFIX ) ? false : $check;
+		add_filter( 'update_post_metadata', $refuse, 20, 3 );
+
+		$result = $this->records->save( Records::id( $this->ids['history'], 'page', 'old-history' ), get_permalink( $this->ids['team'] ), 302 );
+		remove_filter( 'update_post_metadata', $refuse, 20 );
+
+		$this->assertInstanceOf( \WP_Error::class, $result );
+		$this->assertSame( [ 'old-history' ], $this->ledger->paths_for( $this->ids['team'] ), 'Only what the save added is taken back.' );
+		$this->assertSame( [ 'old-history' ], $this->ledger->paths_for( $this->ids['history'] ) );
 	}
 
 	public function test_where_a_record_points_now_is_read_in_the_home_url_s_scheme(): void {
