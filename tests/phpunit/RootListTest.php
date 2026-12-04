@@ -153,6 +153,73 @@ final class RootListTest extends WP_UnitTestCase {
 		$this->assertSame( [ 'page' => [ 'one', 'other', 'two' ] ], get_option( Root_List::OPTION ), 'This request reads what it stored.' );
 	}
 
+	public function test_the_first_entry_keeps_the_row_another_request_added_after_this_one_found_none(): void {
+		$landed = false;
+		add_filter(
+			'query',
+			function ( string $sql ) use ( &$landed ): string {
+				if ( ! $landed && 1 === preg_match( '/^\s*INSERT\b/i', $sql ) && str_contains( $sql, Root_List::OPTION ) ) {
+					$landed = true;
+					// Another request records the site's first root entry, after this one found no row and before it adds one.
+					$this->add_row( Root_List::OPTION, [ 'page' => [ 'other' ] ] );
+				}
+				return $sql;
+			}
+		);
+
+		$this->ledger->record_root( 'page', 'two' );
+
+		$this->assertTrue( $landed, 'Precondition: the other write landed in between.' );
+		$this->assertSame( [ 'page' => [ 'other', 'two' ] ], $this->stored( Root_List::OPTION ) );
+		$this->assertSame( [ 'page' => [ 'other', 'two' ] ], get_option( Root_List::OPTION ), 'This request reads what it stored.' );
+	}
+
+	public function test_removing_the_last_override_keeps_one_another_request_set_after_this_one_read_the_row(): void {
+		$this->ledger->record_root( 'page', 'one' );
+		$this->ledger->record_root( 'page', 'two' );
+		$this->ledger->set_target( 'page', 'one', 0, '', 302 );
+		$both   = [
+			'page' => [
+				'one' => [
+					'url'  => '',
+					'code' => 302,
+				],
+				'two' => [
+					'url'  => 'https://example.org/',
+					'code' => 0,
+				],
+			],
+		];
+		$landed = false;
+		add_filter(
+			'query',
+			function ( string $sql ) use ( &$landed, $both ): string {
+				if ( ! $landed && 1 === preg_match( '/^\s*DELETE\b/i', $sql ) && str_contains( $sql, Root_List::TARGETS ) ) {
+					$landed = true;
+					// Another request sets an override for another path, after this one read the row and before it removes it.
+					$this->store( Root_List::TARGETS, $both );
+				}
+				return $sql;
+			}
+		);
+
+		$this->ledger->set_target( 'page', 'one', 0, '', 0 );
+
+		$this->assertTrue( $landed, 'Precondition: the other write landed in between.' );
+		$this->assertSame(
+			[
+				'page' => [
+					'two' => [
+						'url'  => 'https://example.org/',
+						'code' => 0,
+					],
+				],
+			],
+			$this->stored( Root_List::TARGETS )
+		);
+		$this->assertSame( 'https://example.org/', $this->ledger->target( 'page', 'two', 0 )['url'] ?? null, 'This request reads what it stored.' );
+	}
+
 	public function test_a_write_that_never_lands_fails_loudly_and_leaves_the_other_writes(): void {
 		$this->ledger->record_root( 'page', 'one' );
 		$other = 0;
@@ -317,6 +384,26 @@ final class RootListTest extends WP_UnitTestCase {
 		global $wpdb;
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Another request's write.
 		$wpdb->update( $wpdb->options, [ 'option_value' => maybe_serialize( $value ) ], [ 'option_name' => $option ] );
+	}
+
+	/**
+	 * Adds an option's row as another request would, leaving this request's
+	 * cached copy as it was.
+	 *
+	 * @param string              $option Option name.
+	 * @param array<string,mixed> $value  Value.
+	 */
+	private function add_row( string $option, array $value ): void {
+		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Another request's write.
+		$wpdb->insert(
+			$wpdb->options,
+			[
+				'option_name'  => $option,
+				'option_value' => maybe_serialize( $value ),
+				'autoload'     => 'off',
+			]
+		);
 	}
 
 	/**
