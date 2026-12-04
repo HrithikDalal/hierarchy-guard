@@ -185,7 +185,8 @@ final class SettingsTest extends WP_UnitTestCase {
 			'serving: the number 1'    => [ [ 'serve_redirects' => 1 ], 'serve_redirects', true ],
 			'serving: true'            => [ [ 'serve_redirects' => true ], 'serve_redirects', true ],
 			'serving: false'           => [ [ 'serve_redirects' => 'false' ], 'serve_redirects', false ],
-			'serving: unticked'        => [ [ 'trash_policy' => 'keep' ], 'serve_redirects', false ],
+			'serving: the form\'s 0'   => [ [ 'serve_redirects' => '0' ], 'serve_redirects', false ],
+			'serving: absent'          => [ [ 'trash_policy' => 'keep' ], 'serve_redirects', false ],
 		];
 	}
 
@@ -214,7 +215,8 @@ final class SettingsTest extends WP_UnitTestCase {
 		update_option( Settings::OPTION, [ 'serve_redirects' => true ] );
 
 		$this->assertTrue( Settings::sanitize( [ 'serve_redirects' => 'off' ] )['serve_redirects'] );
-		$this->assertFalse( Settings::sanitize( [ 'serve_redirects' => '0' ] )['serve_redirects'], 'A value it can read turns it off.' );
+		$this->assertTrue( Settings::sanitize( [ 'trash_policy' => 'keep' ] )['serve_redirects'], 'A save that leaves the key out keeps it as stored.' );
+		$this->assertFalse( Settings::sanitize( [ 'serve_redirects' => '0' ] )['serve_redirects'], 'A value it can read turns it off: the unticked box\'s 0.' );
 	}
 
 	public function test_with_nothing_stored_a_value_a_save_cannot_read_gets_the_default(): void {
