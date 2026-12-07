@@ -304,9 +304,9 @@ final class Subtree {
 	/**
 	 * Live children of the given parents, at most $limit, in menu order then
 	 * title then ID. The first query follows the post_parent index in its own
-	 * order and stops at the limit, so past it, the children of the lowest
-	 * parent IDs, each parent's oldest first; the second sorts only that
-	 * bounded set. No query reads every child of a large parent.
+	 * order and stops at the limit, so past it the set holds the children of
+	 * the lowest parent IDs, each parent's oldest first; the second sorts
+	 * only that bounded set. No query reads every child of a large parent.
 	 *
 	 * @param int[]  $parent_ids Parent post IDs; 0 stands for top level.
 	 * @param string $post_type  Post type name.

@@ -728,9 +728,11 @@ final class Ledger {
 
 	/**
 	 * What a read of the database returned, or null when its query failed:
-	 * the one place that tells a read that failed from one that found
-	 * nothing, so its caller keeps what it holds rather than act on an
-	 * answer it never got.
+	 * the ledger's one place that tells a read that failed from one that
+	 * found nothing, so its caller keeps what it holds rather than act on an
+	 * answer it never got. The ledger and the newest-records list read
+	 * through it; Option_Writer stops on the same check for the rows it
+	 * writes.
 	 *
 	 * @param callable $read Runs one query through $wpdb and returns what the caller reads from it, never null.
 	 * @return mixed|null Null when the database reported an error.
