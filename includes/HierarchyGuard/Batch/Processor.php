@@ -35,6 +35,22 @@ final class Processor {
 	public const GIVE_UP_AFTER = 7 * DAY_IN_SECONDS;
 
 	/**
+	 * What run() tells of a root: another process holds its lock, or took
+	 * it over during the run; it had nothing to step; its job finished; or
+	 * work is left, and a run is scheduled for it.
+	 */
+	public const STATE_BUSY   = 'busy';
+	public const STATE_IDLE   = 'idle';
+	public const STATE_DONE   = 'done';
+	public const STATE_QUEUED = 'queued';
+
+	/**
+	 * A root whose step threw. run() never returns it: a caller that catches
+	 * the step's error names the root with it.
+	 */
+	public const STATE_FAILED = 'failed';
+
+	/**
 	 * Queued roots a run reads at a time.
 	 */
 	private const ROOTS_PER_READ = 100;
@@ -220,7 +236,7 @@ final class Processor {
 		try {
 			$state = $this->run( $root_id, $left )['state'];
 		} catch ( Throwable $e ) {
-			$state = 'failed';
+			$state = self::STATE_FAILED;
 			wp_trigger_error(
 				__METHOD__,
 				sprintf(
@@ -231,10 +247,15 @@ final class Processor {
 				)
 			);
 		}
-		if ( in_array( $state, [ 'busy', 'idle', 'failed' ], true ) ) {
+		[ $passed, $held ] = match ( $state ) {
+			self::STATE_BUSY                      => [ true, true ],
+			self::STATE_IDLE, self::STATE_FAILED  => [ true, false ],
+			self::STATE_DONE, self::STATE_QUEUED  => [ false, false ],
+		};
+		if ( $passed ) {
 			$skip[] = $root_id;
 		}
-		if ( 'busy' === $state ) {
+		if ( $held ) {
 			$busy[] = $root_id;
 		}
 	}
@@ -267,13 +288,13 @@ final class Processor {
 	 * @param int $time_limit Seconds before the run stops and schedules the rest, 0 for no limit.
 	 * @param int $pause_ms   Pause between steps, in milliseconds.
 	 * @param int $max_steps  Steps before the run stops and schedules the rest, 0 for no limit.
-	 * @return array{state:string,job:array<string,mixed>|null} state is busy (another run holds the lock, or took it over), idle, done or queued; job is the last one stepped.
+	 * @return array{state:string,job:array<string,mixed>|null} state is STATE_BUSY (another run holds the lock, or took it over), STATE_IDLE, STATE_DONE or STATE_QUEUED; job is the last one stepped.
 	 */
 	public function run( int $root_id, int $time_limit = 0, int $pause_ms = 0, int $max_steps = 0 ): array {
 		$token = $this->queue->lock( $root_id );
 		if ( 0 === $token ) {
 			// Another run holds the lock; it reschedules itself if work is left.
-			return self::result( 'busy', null );
+			return self::result( self::STATE_BUSY, null );
 		}
 
 		$start = $this->now();
@@ -292,7 +313,7 @@ final class Processor {
 				$token = $this->queue->extend( $root_id, $token );
 				if ( 0 === $token ) {
 					// Another run took the lock over after it expired; that run owns the job now.
-					return self::result( 'busy', $last );
+					return self::result( self::STATE_BUSY, $last );
 				}
 				$job = $this->persist( $root_id, $job );
 				if ( null !== $job && $this->stops( $start, $time_limit, $max_steps, ++$steps, $pause_ms ) ) {
@@ -308,9 +329,9 @@ final class Processor {
 			$this->queue->schedule();
 		}
 		if ( null !== $job ) {
-			return self::result( 'queued', $last );
+			return self::result( self::STATE_QUEUED, $last );
 		}
-		return self::result( null === $last ? 'idle' : 'done', $last );
+		return self::result( null === $last ? self::STATE_IDLE : self::STATE_DONE, $last );
 	}
 
 	/**
@@ -393,7 +414,7 @@ final class Processor {
 	/**
 	 * What run() returns.
 	 *
-	 * @param string                   $state busy, idle, done or queued.
+	 * @param string                   $state One of the STATE_ constants run() returns.
 	 * @param array<string,mixed>|null $job   The last job stepped.
 	 * @return array{state:string,job:array<string,mixed>|null}
 	 */

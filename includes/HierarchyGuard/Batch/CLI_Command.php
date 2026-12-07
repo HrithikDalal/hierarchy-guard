@@ -28,6 +28,12 @@ final class CLI_Command {
 	private const MAX_SLEEP = 60000;
 
 	/**
+	 * Runs a root's job gets after its first: each steps until the memory
+	 * check stops it, so how far they get varies.
+	 */
+	private const RUNS = 1000;
+
+	/**
 	 * Queue.
 	 *
 	 * @var Queue
@@ -76,19 +82,22 @@ final class CLI_Command {
 	 * @param array<string,string> $assoc_args Options.
 	 */
 	public function process_jobs( array $args, array $assoc_args ): void {
-		$ran  = $this->drain_all( self::pause( $assoc_args['sleep'] ?? '250' ) );
-		$busy = count( array_filter( $ran['busy'], fn( int $root_id ): bool => null !== $this->queue->load( $root_id ) || null !== $this->queue->offered( $root_id ) ) );
-		if ( 0 === $busy ) {
-			\WP_CLI::success( self::summary( $ran['processed'], [] !== $ran['failed'] || [] !== $ran['busy'] ) );
+		$ran    = $this->drain_all( self::pause( $assoc_args['sleep'] ?? '250' ) );
+		$busy   = count( array_filter( $ran['busy'], fn( int $root_id ): bool => null !== $this->queue->load( $root_id ) || null !== $this->queue->offered( $root_id ) ) );
+		$passed = [] !== $ran['failed'] || [] !== $ran['busy'] || [] !== $ran['queued'];
+		if ( 0 === $busy && [] === $ran['queued'] ) {
+			\WP_CLI::success( self::summary( $ran['processed'], $passed ) );
 			return;
 		}
-		// Another process is working, not failing: the command ends without an error, but not as a success.
+		// Work is left, not failing: the command ends without an error, but not as a success.
 		\WP_CLI::log( self::summary( $ran['processed'], true ) );
-		\WP_CLI::warning(
-			1 === $busy
-				? '1 job is still queued because another process is working on it; run this command again once it finishes.'
-				: sprintf( '%d jobs are still queued because another process is working on them; run this command again once it finishes.', $busy )
-		);
+		if ( $busy > 0 ) {
+			\WP_CLI::warning(
+				1 === $busy
+					? '1 job is still queued because another process is working on it; run this command again once it finishes.'
+					: sprintf( '%d jobs are still queued because another process is working on them; run this command again once it finishes.', $busy )
+			);
+		}
 	}
 
 	/**
@@ -118,10 +127,11 @@ final class CLI_Command {
 	/**
 	 * Runs every queued root until none is left that this run can step,
 	 * passing over the roots another process holds, those with nothing to
-	 * step and those whose step fails.
+	 * step, those whose step fails and those whose job is still queued
+	 * when its runs end.
 	 *
 	 * @param int $pause Pause between steps, in milliseconds.
-	 * @return array{processed:int,busy:int[],idle:int[],failed:int[]} Jobs run to completion, and the roots passed over.
+	 * @return array{processed:int,busy:int[],idle:int[],failed:int[],queued:int[]} Jobs run to completion, and the roots passed over.
 	 */
 	private function drain_all( int $pause ): array {
 		$ran = [
@@ -129,9 +139,10 @@ final class CLI_Command {
 			'busy'      => [],
 			'idle'      => [],
 			'failed'    => [],
+			'queued'    => [],
 		];
 		for ( $pass = 0; $pass < 100; $pass++ ) {
-			$roots  = array_diff( $this->queue->roots(), $ran['busy'], $ran['idle'], $ran['failed'] );
+			$roots  = array_diff( $this->queue->roots(), $ran['busy'], $ran['idle'], $ran['failed'], $ran['queued'] );
 			$before = $ran['processed'];
 			foreach ( $roots as $root_id ) {
 				$ran = $this->drain_root( (int) $root_id, $pause, $ran );
@@ -147,10 +158,10 @@ final class CLI_Command {
 	 * Runs one root's job to completion, prints what it did, and notes the
 	 * root when it is passed over.
 	 *
-	 * @param int                                                          $root_id Root page.
-	 * @param int                                                          $pause   Pause between steps, in milliseconds.
-	 * @param array{processed:int,busy:int[],idle:int[],failed:int[]} $ran     What the command has run so far.
-	 * @return array{processed:int,busy:int[],idle:int[],failed:int[]}
+	 * @param int                                                                      $root_id Root page.
+	 * @param int                                                                      $pause   Pause between steps, in milliseconds.
+	 * @param array{processed:int,busy:int[],idle:int[],failed:int[],queued:int[]} $ran     What the command has run so far.
+	 * @return array{processed:int,busy:int[],idle:int[],failed:int[],queued:int[]}
 	 */
 	private function drain_root( int $root_id, int $pause, array $ran ): array {
 		try {
@@ -158,31 +169,67 @@ final class CLI_Command {
 		} catch ( Throwable $e ) {
 			// As a cron run does: the root is passed over, and the roots behind it go on.
 			\WP_CLI::warning( sprintf( 'Page %d: its job failed, so it is left for the next run: %s', $root_id, $e->getMessage() ) );
-			$ran['failed'][] = $root_id;
+			$result = [
+				'state' => Processor::STATE_FAILED,
+				'job'   => null,
+			];
+		}
+		$passed = match ( $result['state'] ) {
+			Processor::STATE_DONE   => null,
+			Processor::STATE_FAILED => 'failed',
+			// Nothing to step, such as a row that did not decode: not a job.
+			Processor::STATE_IDLE   => 'idle',
+			Processor::STATE_BUSY   => self::skipped( $root_id ),
+			Processor::STATE_QUEUED => self::still_queued( $root_id ),
+		};
+		if ( null !== $passed ) {
+			$ran[ $passed ][] = $root_id;
 			return $ran;
 		}
-		if ( 'busy' === $result['state'] ) {
-			\WP_CLI::log( sprintf( 'Page %d: skipped, another process is working on it.', $root_id ) );
-			$ran['busy'][] = $root_id;
-			return $ran;
-		}
-		// Nothing to step, such as a row that did not decode: not a job.
-		if ( 'idle' === $result['state'] ) {
-			$ran['idle'][] = $root_id;
-			return $ran;
-		}
-		foreach ( null !== $result['job'] ? self::describe( $result['job'] ) : [] as $line ) {
-			\WP_CLI::log( $line );
-		}
+		self::finished( $result['job'] );
 		++$ran['processed'];
 		return $ran;
+	}
+
+	/**
+	 * Says a root another process holds is passed over.
+	 *
+	 * @param int $root_id Root page.
+	 * @return string The list it is noted in.
+	 */
+	private static function skipped( int $root_id ): string {
+		\WP_CLI::log( sprintf( 'Page %d: skipped, another process is working on it.', $root_id ) );
+		return 'busy';
+	}
+
+	/**
+	 * Says a root whose job is still queued when its runs end is passed
+	 * over: work is left, so it is no processed job.
+	 *
+	 * @param int $root_id Root page.
+	 * @return string The list it is noted in.
+	 */
+	private static function still_queued( int $root_id ): string {
+		\WP_CLI::warning( sprintf( 'Page %d: its job is still queued; run this command again to finish it.', $root_id ) );
+		return 'queued';
+	}
+
+	/**
+	 * Prints what a finished job did.
+	 *
+	 * @param array<string,mixed>|null $job The last job stepped.
+	 */
+	private static function finished( ?array $job ): void {
+		foreach ( null !== $job ? self::describe( $job ) : [] as $line ) {
+			\WP_CLI::log( $line );
+		}
 	}
 
 	/**
 	 * The run's last line.
 	 *
 	 * @param int  $processed Jobs run to completion.
-	 * @param bool $passed    Whether a root was passed over, busy or failing.
+	 * @param bool $passed    Whether a root was passed over, busy, failing or still queued.
 	 * @return string
 	 */
 	private static function summary( int $processed, bool $passed ): string {
@@ -220,16 +267,17 @@ final class CLI_Command {
 
 	/**
 	 * Runs a root's job until it is done or another process holds it, after
-	 * dropping a row of it that does not decode.
+	 * dropping a row of it that does not decode; after RUNS more runs, it
+	 * is left queued.
 	 *
 	 * @param int $root_id Root page.
 	 * @param int $pause   Pause between steps, in milliseconds.
-	 * @return array{state:string,job:array<string,mixed>|null}
+	 * @return array{state:string,job:array<string,mixed>|null} As Processor::run() returns it.
 	 */
 	private function drain( int $root_id, int $pause ): array {
 		$this->queue->drop_unreadable( $root_id );
 		$result = $this->processor->run( $root_id, 0, $pause );
-		for ( $i = 0; $i < 1000 && 'queued' === $result['state']; $i++ ) {
+		for ( $i = 0; $i < self::RUNS && Processor::STATE_QUEUED === $result['state']; $i++ ) {
 			$result = $this->processor->run( $root_id, 0, $pause );
 		}
 		return $result;
