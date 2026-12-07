@@ -14,7 +14,7 @@ import { __, _x, sprintf } from '@wordpress/i18n';
 import { csvUrl, fetchPairs } from './api';
 import config from './config';
 import contract from './contract.json';
-import { loadingText, speakLoading, waiting } from './loading';
+import { loadingText, useSpokenLoading, waiting } from './loading';
 import {
 	copiedSentence,
 	csvLabel,
@@ -464,11 +464,7 @@ export default function RedirectsModal( {
 
 	// The spinner shows until the first page of pairs or an error does.
 	const spinning = waiting( loading, data, error );
-	useEffect( () => {
-		if ( spinning ) {
-			speakLoading();
-		}
-	}, [ spinning ] );
+	useSpokenLoading( spinning );
 
 	return (
 		<Modal

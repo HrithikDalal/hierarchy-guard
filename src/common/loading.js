@@ -3,6 +3,7 @@
  * reader hears that something is loading without moving to it.
  */
 import { speak } from '@wordpress/a11y';
+import { useEffect } from '@wordpress/element';
 import { __ } from '@wordpress/i18n';
 
 /**
@@ -19,6 +20,20 @@ export function loadingText() {
  */
 export function speakLoading() {
 	speak( loadingText(), 'polite' );
+}
+
+/**
+ * Says what a spinner means each time it appears. The view that shows the
+ * spinner calls it, so nothing is said while that view isn't on screen.
+ *
+ * @param {boolean} spinning Whether the spinner shows.
+ */
+export function useSpokenLoading( spinning ) {
+	useEffect( () => {
+		if ( spinning ) {
+			speakLoading();
+		}
+	}, [ spinning ] );
 }
 
 /**
