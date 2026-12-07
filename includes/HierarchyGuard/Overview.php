@@ -102,6 +102,19 @@ final class Overview {
 	}
 
 	/**
+	 * The trash note describe() gives, as HTML: its words escaped, and the
+	 * title it names encoded as a page's name is everywhere (name_html()).
+	 *
+	 * @param array<string,mixed> $data From describe().
+	 * @param WP_Post             $post The post described.
+	 * @return string HTML, '' without subpages.
+	 */
+	public static function trash_note_html( array $data, WP_Post $post ): string {
+		$outcome = $data['trash_outcome'];
+		return null !== $outcome ? self::trash_note( (string) $outcome, $data, $data['descendants'], Trash_Handler::moves_under( $post ), true ) : '';
+	}
+
+	/**
 	 * What trashing the page does to its subpages, by the policy that
 	 * applies: every subpage goes to the Trash, the direct ones stay or move.
 	 *
@@ -109,17 +122,18 @@ final class Overview {
 	 * @param array{children_total:int,children_capped:bool}          $subpages Direct subpages.
 	 * @param array{count:int,capped:bool}                            $all      Subpages at every level.
 	 * @param int                                                     $to       The page the subpages move under, or 0.
+	 * @param bool                                                    $html     Whether it is for HTML.
 	 * @return string
 	 */
-	private static function trash_note( string $outcome, array $subpages, array $all, int $to ): string {
+	private static function trash_note( string $outcome, array $subpages, array $all, int $to, bool $html = false ): string {
 		$children = (int) $subpages['children_total'];
 		$direct   = Subtree::format_count( $children, (bool) $subpages['children_capped'] );
 		return match ( $outcome ) {
 			/* translators: %s: number of subpages at every level. */
-			Settings::POLICY_TRASH_CHILDREN => sprintf( _n( 'Trashing this page moves its %s subpage to the Trash too.', 'Trashing this page moves its %s subpages to the Trash too.', $all['count'], 'hierarchy-guard' ), Subtree::format_count( $all['count'], $all['capped'] ) ),
+			Settings::POLICY_TRASH_CHILDREN => self::sentence( $html, _n( 'Trashing this page moves its %s subpage to the Trash too.', 'Trashing this page moves its %s subpages to the Trash too.', $all['count'], 'hierarchy-guard' ), Subtree::format_count( $all['count'], $all['capped'] ) ),
 			/* translators: %s: number of direct subpages. */
-			Settings::POLICY_KEEP           => sprintf( _n( 'Trashing this page leaves its %s subpage where it is.', 'Trashing this page leaves its %s subpages where they are.', $children, 'hierarchy-guard' ), $direct ),
-			Settings::POLICY_REPARENT       => Trash_Handler::trash_is_off() ? self::deleted_note( $children, $direct, $to ) : self::moved_note( $children, $direct, $to ),
+			Settings::POLICY_KEEP           => self::sentence( $html, _n( 'Trashing this page leaves its %s subpage where it is.', 'Trashing this page leaves its %s subpages where they are.', $children, 'hierarchy-guard' ), $direct ),
+			Settings::POLICY_REPARENT       => Trash_Handler::trash_is_off() ? self::deleted_note( $children, $direct, $to, $html ) : self::moved_note( $children, $direct, $to, $html ),
 		};
 	}
 
@@ -130,15 +144,16 @@ final class Overview {
 	 * @param int    $children Direct subpages.
 	 * @param string $direct   Their count as shown.
 	 * @param int    $to       The page they move under, or 0.
+	 * @param bool   $html     Whether it is for HTML.
 	 * @return string
 	 */
-	private static function deleted_note( int $children, string $direct, int $to ): string {
+	private static function deleted_note( int $children, string $direct, int $to, bool $html ): string {
 		if ( $to > 0 ) {
 			/* translators: 1: number of direct subpages, 2: title of the page they would move under. */
-			return sprintf( _n( 'Deleting this page permanently moves its %1$s subpage under “%2$s”.', 'Deleting this page permanently moves its %1$s subpages under “%2$s”.', $children, 'hierarchy-guard' ), $direct, self::ref( $to )['title'] );
+			return self::sentence( $html, _n( 'Deleting this page permanently moves its %1$s subpage under “%2$s”.', 'Deleting this page permanently moves its %1$s subpages under “%2$s”.', $children, 'hierarchy-guard' ), $direct, self::note_title( $to, $html ) );
 		}
 		/* translators: %s: number of direct subpages. */
-		return sprintf( _n( 'Deleting this page permanently makes its %s subpage a top-level page.', 'Deleting this page permanently makes its %s subpages top-level pages.', $children, 'hierarchy-guard' ), $direct );
+		return self::sentence( $html, _n( 'Deleting this page permanently makes its %s subpage a top-level page.', 'Deleting this page permanently makes its %s subpages top-level pages.', $children, 'hierarchy-guard' ), $direct );
 	}
 
 	/**
@@ -148,15 +163,43 @@ final class Overview {
 	 * @param int    $children Direct subpages.
 	 * @param string $direct   Their count as shown.
 	 * @param int    $to       The page they move under, or 0.
+	 * @param bool   $html     Whether it is for HTML.
 	 * @return string
 	 */
-	private static function moved_note( int $children, string $direct, int $to ): string {
+	private static function moved_note( int $children, string $direct, int $to, bool $html ): string {
 		if ( $to > 0 ) {
 			/* translators: 1: number of direct subpages, 2: title of the page they would move under. */
-			return sprintf( _n( 'Trashing this page moves its %1$s subpage under “%2$s”.', 'Trashing this page moves its %1$s subpages under “%2$s”.', $children, 'hierarchy-guard' ), $direct, self::ref( $to )['title'] );
+			return self::sentence( $html, _n( 'Trashing this page moves its %1$s subpage under “%2$s”.', 'Trashing this page moves its %1$s subpages under “%2$s”.', $children, 'hierarchy-guard' ), $direct, self::note_title( $to, $html ) );
 		}
 		/* translators: %s: number of direct subpages. */
-		return sprintf( _n( 'Trashing this page makes its %s subpage a top-level page.', 'Trashing this page makes its %s subpages top-level pages.', $children, 'hierarchy-guard' ), $direct );
+		return self::sentence( $html, _n( 'Trashing this page makes its %s subpage a top-level page.', 'Trashing this page makes its %s subpages top-level pages.', $children, 'hierarchy-guard' ), $direct );
+	}
+
+	/**
+	 * A note's sentence: plain text, or for HTML its words and counts
+	 * escaped, which leaves an entity a count carries, as a thousands
+	 * separator may, and a title already encoded as it is.
+	 *
+	 * @param bool   $html    Whether it is for HTML.
+	 * @param string $pattern The translated sentence.
+	 * @param string ...$args Its counts as shown, and the title note_title() gives.
+	 * @return string
+	 */
+	private static function sentence( bool $html, string $pattern, string ...$args ): string {
+		return $html ? sprintf( esc_html( $pattern ), ...array_map( 'esc_html', $args ) ) : sprintf( $pattern, ...$args );
+	}
+
+	/**
+	 * The page a note names, as ref() names it: plain, or for HTML encoded
+	 * as a page's name is (name_html()).
+	 *
+	 * @param int  $post_id Post ID.
+	 * @param bool $html    Whether it is for HTML.
+	 * @return string
+	 */
+	private static function note_title( int $post_id, bool $html ): string {
+		$title = (string) self::ref( $post_id )['title'];
+		return $html ? self::name_html( $title ) : $title;
 	}
 
 	/**
