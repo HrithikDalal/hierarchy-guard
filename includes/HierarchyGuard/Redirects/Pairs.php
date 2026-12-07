@@ -547,7 +547,7 @@ final class Pairs {
 			}
 		}
 		if ( [] !== $froms && $visited <= $cap ) {
-			foreach ( Subtree::ordered_children( array_keys( $froms ), $type, $cap + 1 - $visited ) as $row ) {
+			foreach ( Subtree::lookup_children( array_keys( $froms ), $type, $cap + 1 - $visited ) as $row ) {
 				$tops[ $froms[ (int) $row['post_parent'] ] ][] = self::node( $row, (string) $row['post_name'] );
 				++$visited;
 			}
@@ -578,7 +578,7 @@ final class Pairs {
 		$kids  = [];
 		$level = array_keys( array_filter( $below, static fn( int $left ): bool => $left >= 1 ) );
 		for ( $depth = 0; [] !== $level && $visited <= $cap && $depth < Subtree::WALK_DEPTH; $depth++ ) {
-			$rows = Subtree::ordered_children( $level, $type, $cap + 1 - $visited );
+			$rows = Subtree::lookup_children( $level, $type, $cap + 1 - $visited );
 			$next = [];
 			foreach ( $rows as $row ) {
 				$node                      = self::node( $row, (string) $row['post_name'] );

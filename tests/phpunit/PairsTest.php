@@ -15,6 +15,7 @@ use HierarchyGuard\Export\Csv;
 use HierarchyGuard\Ledger;
 use HierarchyGuard\Paths;
 use HierarchyGuard\Post_Types;
+use HierarchyGuard\Read_Failed;
 use HierarchyGuard\Redirects\Batch_Resolver;
 use HierarchyGuard\Redirects\Pairs;
 use HierarchyGuard\Redirects\Pairs_Blocks;
@@ -141,6 +142,48 @@ final class PairsTest extends WP_UnitTestCase {
 	 */
 	private function rename( int $post_id, string $slug ): array {
 		return $this->save( $post_id, [ 'post_name' => $slug ] );
+	}
+
+	/**
+	 * The two reads of the pages under a page a save moved: their IDs, then
+	 * their rows in the list's order.
+	 *
+	 * @return array<string,array{0:callable}>
+	 */
+	public static function children_reads(): array {
+		return [
+			'their IDs'  => [ static fn( string $query ): bool => str_starts_with( $query, 'SELECT ID FROM ' ) && str_contains( $query, 'WHERE post_parent IN (' ) ],
+			'their rows' => [ static fn( string $query ): bool => str_starts_with( $query, 'SELECT ID, post_parent, post_name, post_status FROM ' ) && str_contains( $query, 'ORDER BY menu_order' ) && ! str_contains( $query, 'post_type' ) ],
+		];
+	}
+
+	/**
+	 * @dataProvider children_reads
+	 *
+	 * @param callable $read Whether a query fails.
+	 */
+	public function test_a_list_whose_read_of_the_subpages_fails_is_neither_built_nor_kept( callable $read ): void {
+		$change = $this->rename( $this->ids['about'], 'about-us' );
+		wp_cache_flush();
+
+		$thrown = false;
+		try {
+			Harness::while_failing( $read, fn(): array => $this->pairs->collect_change( $change ) );
+		} catch ( Read_Failed ) {
+			$thrown = true;
+		}
+
+		$this->assertTrue( $thrown, 'Not a list that leaves its subpages out.' );
+		$this->assertSame(
+			[
+				'/company/about/ -> /company/about-us/',
+				'/company/about/history/ -> /company/about-us/history/',
+				'/company/about/team/ -> /company/about-us/team/',
+				'/company/about/team/leadership/ -> /company/about-us/team/leadership/',
+			],
+			$this->lines( $this->pairs->collect_change( $change ) ),
+			'The next request builds the list again: nothing was kept.'
+		);
 	}
 
 	public function test_a_trash_lists_the_moved_subpages_under_the_old_path(): void {

@@ -307,6 +307,7 @@ final class Subtree {
 	 * order and stops at the limit, so past it the set holds the children of
 	 * the lowest parent IDs, each parent's oldest first; the second sorts
 	 * only that bounded set. No query reads every child of a large parent.
+	 * A read that failed reads as none.
 	 *
 	 * @param int[]  $parent_ids Parent post IDs; 0 stands for top level.
 	 * @param string $post_type  Post type name.
@@ -314,6 +315,33 @@ final class Subtree {
 	 * @return array<int,array{ID:string,post_parent:string,post_name:string,post_status:string}>
 	 */
 	public static function ordered_children( array $parent_ids, string $post_type, int $limit ): array {
+		return self::children_read( $parent_ids, $post_type, $limit, static fn( string $sql ): array => Database_Read::rows( $sql ) ?? [] );
+	}
+
+	/**
+	 * ordered_children() for a change's redirect list: a read that failed is
+	 * thrown, so no list is built, or kept, without the pages it missed.
+	 *
+	 * @param int[]  $parent_ids Parent post IDs; 0 stands for top level.
+	 * @param string $post_type  Post type name.
+	 * @param int    $limit      Most children to read.
+	 * @return array<int,array{ID:string,post_parent:string,post_name:string,post_status:string}>
+	 * @throws Read_Failed When a read failed.
+	 */
+	public static function lookup_children( array $parent_ids, string $post_type, int $limit ): array {
+		return self::children_read( $parent_ids, $post_type, $limit, static fn( string $sql ): array => Ledger::looked_up( $sql, static fn( array $rows ): array => $rows ) );
+	}
+
+	/**
+	 * The two reads of ordered_children(), each through $read.
+	 *
+	 * @param int[]    $parent_ids Parent post IDs; 0 stands for top level.
+	 * @param string   $post_type  Post type name.
+	 * @param int      $limit      Most children to read.
+	 * @param callable $read       Takes a prepared SELECT and gives its rows (Database_Read::rows()).
+	 * @return array<int,array{ID:string,post_parent:string,post_name:string,post_status:string}>
+	 */
+	private static function children_read( array $parent_ids, string $post_type, int $limit, callable $read ): array {
 		global $wpdb;
 
 		$parent_ids = array_values( array_unique( array_map( 'intval', $parent_ids ) ) );
@@ -322,16 +350,16 @@ final class Subtree {
 		}
 
 		$in = implode( ',', array_fill( 0, count( $parent_ids ), '%d' ) );
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $in holds only %d, one per parent; the index's own order lets LIMIT stop the read.
-		$ids = $wpdb->get_col( $wpdb->prepare( "SELECT ID FROM {$wpdb->posts} WHERE post_parent IN ( {$in} ) AND post_type = %s AND post_status NOT IN ( " . implode( ', ', array_fill( 0, count( self::NOT_LIVE ), '%s' ) ) . ' ) ORDER BY post_parent ASC, ID ASC LIMIT %d', array_merge( $parent_ids, [ $post_type ], self::NOT_LIVE, [ $limit ] ) ) );
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $in holds only %d, one per parent; the index's own order lets LIMIT stop the read.
+		$ids = array_column( $read( $wpdb->prepare( "SELECT ID FROM {$wpdb->posts} WHERE post_parent IN ( {$in} ) AND post_type = %s AND post_status NOT IN ( " . implode( ', ', array_fill( 0, count( self::NOT_LIVE ), '%s' ) ) . ' ) ORDER BY post_parent ASC, ID ASC LIMIT %d', array_merge( $parent_ids, [ $post_type ], self::NOT_LIVE, [ $limit ] ) ) ), 'ID' );
 		if ( [] === $ids ) {
 			return [];
 		}
 
 		$ids          = array_map( 'intval', $ids );
 		$placeholders = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- $placeholders holds only %d, one per ID read above, at most $limit of them.
-		return (array) $wpdb->get_results( $wpdb->prepare( "SELECT ID, post_parent, post_name, post_status FROM {$wpdb->posts} WHERE ID IN ( {$placeholders} ) ORDER BY menu_order ASC, post_title ASC, ID ASC", $ids ), ARRAY_A );
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- $placeholders holds only %d, one per ID read above, at most $limit of them.
+		return $read( $wpdb->prepare( "SELECT ID, post_parent, post_name, post_status FROM {$wpdb->posts} WHERE ID IN ( {$placeholders} ) ORDER BY menu_order ASC, post_title ASC, ID ASC", $ids ) );
 	}
 
 	/**

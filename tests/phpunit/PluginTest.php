@@ -309,7 +309,7 @@ final class PluginTest extends WP_UnitTestCase {
 				'Subtree::count_live_descendants  ) AND post_type = %s AND post_status NOT IN ( ',
 				'Subtree::with_live_children  ) AND post_type = %s AND post_status NOT IN ( ',
 				'Subtree::child_counts  WHERE post_parent = %d AND post_type = %s AND post_status NOT IN ( ',
-				'Subtree::ordered_children  ) AND post_type = %s AND post_status NOT IN ( ',
+				'Subtree::children_read  ) AND post_type = %s AND post_status NOT IN ( ',
 			],
 			$found,
 			'Subtree::NOT_LIVE is the one place the statuses are named; the queries and the pairs\' rows pass them as prepared values, one %s each, and is_live() reads them. The one exception is Yoast\'s own rule, not liveness: which children it keeps indexables for.'
