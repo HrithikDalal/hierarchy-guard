@@ -3,11 +3,11 @@
  * Plugin Name:       Hierarchy Guard
  * Plugin URI:        https://github.com/hrithikdalal/hierarchy-guard
  * Description:       Shows page hierarchy in wp-admin, warns before a slug, parent or trash change breaks subpage URLs, and records old URLs so they can be redirected to their pages.
- * Version:           0.1.0
+ * Version:           1.0.0
  * Requires at least: 6.6
  * Requires PHP:      8.0
- * Author:            <a href="https://github.com/HrithikDalal">Hrithik Dalal</a>
- * License:           GPL-2.0-or-later
+ * Author:            Hrithik Dalal
+ * License:           GPLv2 or later
  * License URI:       https://www.gnu.org/licenses/gpl-2.0.html
  * Text Domain:       hierarchy-guard
  *
@@ -22,7 +22,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'HIERARCHY_GUARD_VERSION', '0.1.0' );
+define( 'HIERARCHY_GUARD_VERSION', '1.0.0' );
 define( 'HIERARCHY_GUARD_FILE', __FILE__ );
 define( 'HIERARCHY_GUARD_DIR', __DIR__ );
 
