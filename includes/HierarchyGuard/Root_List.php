@@ -19,11 +19,11 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Old parent paths whose children became top level, by post type, and the
  * overrides an administrator set on them, each in an option that is not
  * autoloaded. The only reader and writer of both: reads go through the
- * cache by Option_Writer::stored(), which keeps no failed read, the
- * old-URL lookup's throwing it, and every write goes through Option_Writer, so a write
- * never puts back an older copy over what another request wrote. Paths are
- * normalized by the caller. Ledger calls the writers and purges and
- * invalidates its lookups after them.
+ * cache by Option_Writer::stored(), which keeps no failed read, and the
+ * old-URL lookup's reads throw one; every write goes through
+ * Option_Writer, so a write never puts back an older copy over what
+ * another request wrote. Paths are normalized by the caller. Ledger calls
+ * the writers and purges and invalidates its lookups after them.
  */
 final class Root_List {
 
