@@ -84,12 +84,12 @@ final class CLI_Command {
 	public function process_jobs( array $args, array $assoc_args ): void {
 		$ran    = $this->drain_all( self::pause( $assoc_args['sleep'] ?? '250' ) );
 		$busy   = count( array_filter( $ran['busy'], fn( int $root_id ): bool => null !== $this->queue->load( $root_id ) || null !== $this->queue->offered( $root_id ) ) );
-		$passed = [] !== $ran['failed'] || [] !== $ran['busy'] || [] !== $ran['queued'];
-		if ( 0 === $busy && [] === $ran['queued'] ) {
-			\WP_CLI::success( self::summary( $ran['processed'], $passed ) );
+		$failed = count( $ran['failed'] );
+		if ( 0 === $busy && 0 === $failed && [] === $ran['queued'] ) {
+			\WP_CLI::success( self::summary( $ran['processed'], [] !== $ran['busy'] ) );
 			return;
 		}
-		// Work is left, not failing: the command ends without an error, but not as a success.
+		// Work is left, or failed: the command doesn't end as a success.
 		\WP_CLI::log( self::summary( $ran['processed'], true ) );
 		if ( $busy > 0 ) {
 			\WP_CLI::warning(
@@ -97,6 +97,10 @@ final class CLI_Command {
 					? '1 job is still queued because another process is working on it; run this command again once it finishes.'
 					: sprintf( '%d jobs are still queued because another process is working on them; run this command again once it finishes.', $busy )
 			);
+		}
+		if ( $failed > 0 ) {
+			// Another process working, or work left, is no failure; a job whose step failed is, so the command exits 1.
+			\WP_CLI::error( 1 === $failed ? '1 job failed.' : sprintf( '%d jobs failed.', $failed ) );
 		}
 	}
 

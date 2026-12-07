@@ -358,13 +358,14 @@ final class CLICommandTest extends WP_UnitTestCase {
 		$queue->save( Operations::new_job( Operations::TYPE_REPARENT, $good, 'page', 0, [ 'to' => 0 ] ) );
 		$command = new CLI_Command( $queue, new Processor( $queue, new Operations( new Ledger(), new Mover() ), new Change_Log() ) );
 
-		$command->process_jobs( [], [ 'sleep' => '0' ] );
+		$this->assertTrue( $this->halts( $command ), 'A failure ends the command with an error, exit 1.' );
 
 		$this->assertSame(
 			[
 				"Warning: Page {$bad}: its job failed, so it is left for the next run: Unhandled match case 'trash_childrn'",
 				"Moved 1 subpage of page {$good} to the top level.",
-				'Success: Processed 1 job.',
+				'Processed 1 job.',
+				'Error: 1 job failed.',
 			],
 			WP_CLI::$lines
 		);
@@ -372,14 +373,67 @@ final class CLICommandTest extends WP_UnitTestCase {
 		$this->assertSame( [ $bad ], $queue->roots(), 'The failed root is left queued.' );
 
 		WP_CLI::$lines = [];
-		$command->process_jobs( [], [ 'sleep' => '0' ] );
+		$this->assertTrue( $this->halts( $command ) );
 		$this->assertSame(
 			[
 				"Warning: Page {$bad}: its job failed, so it is left for the next run: Unhandled match case 'trash_childrn'",
-				'Success: Processed 0 jobs.',
+				'Processed 0 jobs.',
+				'Error: 1 job failed.',
 			],
 			WP_CLI::$lines,
 			'With only the failing root left, the run does not say no job is queued.'
+		);
+	}
+
+	/**
+	 * Runs the command with no pause.
+	 *
+	 * @param CLI_Command $command Command.
+	 * @return bool Whether it stopped with an error, as WP-CLI's exit 1 does.
+	 */
+	private function halts( CLI_Command $command ): bool {
+		try {
+			$command->process_jobs( [], [ 'sleep' => '0' ] );
+		} catch ( \WP_CLI_Halted $e ) {
+			return true;
+		}
+		return false;
+	}
+
+	/**
+	 * In a process of its own, so the stub WP-CLI it loads never reaches
+	 * another test.
+	 *
+	 * @runInSeparateProcess
+	 * @preserveGlobalState disabled
+	 */
+	public function test_failed_roots_end_the_run_with_an_error_naming_how_many_after_the_busy_warning(): void {
+		require_once __DIR__ . '/stubs/wp-cli.php';
+		$queue = new Queue();
+		$roots = [];
+		foreach ( [ 'one', 'two', 'three' ] as $slug ) {
+			$root = $this->trashed_with_subpages( 1 );
+			$job  = Operations::new_job( Operations::TYPE_REPARENT, $root, 'page', 0, [ 'to' => 0 ] );
+			if ( 'three' !== $slug ) {
+				$job['type'] = 'trash_childrn';
+			}
+			$queue->save( $job );
+			$roots[] = $root;
+		}
+		$queue->lock( $roots[2] );
+		$command = new CLI_Command( $queue, new Processor( $queue, new Operations( new Ledger(), new Mover() ), new Change_Log() ) );
+
+		$this->assertTrue( $this->halts( $command ) );
+		$this->assertSame(
+			[
+				"Warning: Page {$roots[0]}: its job failed, so it is left for the next run: Unhandled match case 'trash_childrn'",
+				"Warning: Page {$roots[1]}: its job failed, so it is left for the next run: Unhandled match case 'trash_childrn'",
+				"Page {$roots[2]}: skipped, another process is working on it.",
+				'Processed 0 jobs.',
+				'Warning: 1 job is still queued because another process is working on it; run this command again once it finishes.',
+				'Error: 2 jobs failed.',
+			],
+			WP_CLI::$lines
 		);
 	}
 }
