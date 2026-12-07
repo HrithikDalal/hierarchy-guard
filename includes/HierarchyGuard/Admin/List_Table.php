@@ -180,12 +180,17 @@ final class List_Table {
 		$count = $this->child_count( (int) $post->ID, $type );
 		$mode  = null !== $this->tree ? $this->tree->mode( $type ) : Tree_View::MODE_NONE;
 		$parts = array_merge( $this->parent_parts( $post, $mode ), $this->count_parts( $post, $count ) );
+		$data  = self::cell_data( $post, $count );
+		if ( 1 === $data[ Contract::DATA_URLS_CHANGE ] ) {
+			// Quick Edit shows what a save of the row changed, subpages or not.
+			$this->request_list_script();
+		}
 
 		if ( Tree_View::MODE_TREE === $mode ) {
-			$this->render_tree_cell( $post, $count, $parts );
+			$this->render_tree_cell( $post, $count, $data, $parts );
 			return;
 		}
-		self::print_cell( self::cell_data( $post, $count ) + [ Contract::DATA_PARENT => (int) $post->post_parent ], $parts, __( 'Top level, no subpages', 'hierarchy-guard' ) );
+		self::print_cell( $data + [ Contract::DATA_PARENT => (int) $post->post_parent ], $parts, __( 'Top level, no subpages', 'hierarchy-guard' ) );
 	}
 
 	/**
@@ -332,17 +337,18 @@ final class List_Table {
 	 * subpages a link to the next 50, with the row's place in the tree for
 	 * the script.
 	 *
-	 * @param WP_Post  $post  Row's post.
-	 * @param int      $count Live children, up to the cap plus one.
-	 * @param string[] $parts The count's link, if any.
+	 * @param WP_Post                  $post  Row's post.
+	 * @param int                      $count Live children, up to the cap plus one.
+	 * @param array<string,int|string> $data  The cell's data, cell_data().
+	 * @param string[]                 $parts The count's link, if any.
 	 */
-	private function render_tree_cell( WP_Post $post, int $count, array $parts ): void {
+	private function render_tree_cell( WP_Post $post, int $count, array $data, array $parts ): void {
 		$row = null !== $this->tree ? $this->tree->row( (int) $post->ID ) : null;
 		if ( $count > 0 && current_user_can( 'edit_post', (int) $post->ID ) ) {
 			$this->request_list_script();
 			array_unshift( $parts, self::toggle_part( $post, $row ) );
 		}
-		self::print_cell( self::cell_data( $post, $count ) + self::tree_data( $post, $row ), array_merge( $parts, self::opened_parts( $post, $row ) ), __( 'No subpages', 'hierarchy-guard' ) );
+		self::print_cell( $data + self::tree_data( $post, $row ), array_merge( $parts, self::opened_parts( $post, $row ) ), __( 'No subpages', 'hierarchy-guard' ) );
 	}
 
 	/**

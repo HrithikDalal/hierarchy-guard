@@ -1,7 +1,8 @@
 /**
  * The Quick Edit warning when the slug or parent of a published page with
- * subpages changes, and the redirects of the change such a save recorded.
- * The modal that shows them is the caller's.
+ * subpages changes, and, after a save of any page whose URL it changes, the
+ * redirects of the change the save recorded. The modal that shows them is
+ * the caller's.
  */
 import { speak } from '@wordpress/a11y';
 import { __ } from '@wordpress/i18n';
@@ -45,9 +46,11 @@ export function failureNotice() {
 }
 
 /**
- * A row's Quick Edit fields the warning watches, or null when the row's
- * page has no subpages whose URLs a save changes, as its Hierarchy cell
- * says, or core's form lacks the Slug field or the save bar.
+ * A row's Quick Edit fields, watched for a save that changes the page's URL,
+ * or null when a save changes none, as its Hierarchy cell says, or core's
+ * form lacks the Slug field or the save bar. The server shows such a save's
+ * notice only in place (Change_Listener), whether or not the page has
+ * subpages; the warning before it waits for the subpages counted.
  *
  * @param {Document} doc    The list screen.
  * @param {number}   postId The row.
@@ -60,12 +63,7 @@ export function quickEditFields( doc, postId ) {
 	const form = doc.getElementById(
 		`${ contract.CORE_QUICK_EDIT_ROW }${ postId }`
 	);
-	if (
-		! cell ||
-		! form ||
-		! Number( cell.dataset.children || 0 ) ||
-		'1' !== cell.dataset.urlsChange
-	) {
+	if ( ! cell || ! form || '1' !== cell.dataset.urlsChange ) {
 		return null;
 	}
 	const slug = form.querySelector(
