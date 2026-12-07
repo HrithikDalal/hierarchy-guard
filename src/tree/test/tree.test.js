@@ -86,7 +86,8 @@ describe( 'the tree grid', () => {
 							128,
 							number < 3,
 							false,
-							( number - 1 ) * 50
+							( number - 1 ) * 50,
+							{ id: 9, child_of: 'Locations' }
 						)
 			)
 		);
@@ -455,7 +456,13 @@ describe( 'the tree grid', () => {
 				children: 128,
 			} )
 		);
-		const tree = bindTree( document, fetchChildren );
+		// The route names an untitled parent '' in "Child of", as core's list does.
+		const tree = bindTree( document, ( id, number ) =>
+			fetchChildren( id, number ).then( ( result ) => ( {
+				...result,
+				child_of: '',
+			} ) )
+		);
 
 		const button = row( 9 ).querySelector(
 			'button.hierarchy-guard-toggle'
@@ -465,7 +472,7 @@ describe( 'the tree grid', () => {
 		);
 		await tree.toggle( row( 9 ) );
 		expect( row( 1000 ).querySelector( '.hidden' ).textContent ).toBe(
-			'Child of (no title)'
+			'Child of '
 		);
 		expect(
 			document

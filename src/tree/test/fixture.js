@@ -149,14 +149,17 @@ export function child( id, title, overrides = {} ) {
 }
 
 /**
- * A page of subpages as the hierarchy route sends it, each child with its
- * place among all its siblings unless it names its own.
+ * A page of subpages as the hierarchy route sends it for the tree, with its
+ * parent's ID and the name core's "Child of" gives it ('' for an untitled
+ * parent), each child with its place among all its siblings unless it names
+ * its own.
  *
- * @param {Object[]} children Children.
- * @param {number}   total    Children in all.
- * @param {boolean}  hasMore  Whether a next page exists.
- * @param {boolean}  capped   Whether more than the cap exist.
- * @param {number}   start    How many siblings come before the first.
+ * @param {Object[]}                       children Children.
+ * @param {number}                         total    Children in all.
+ * @param {boolean}                        hasMore  Whether a next page exists.
+ * @param {boolean}                        capped   Whether more than the cap exist.
+ * @param {number}                         start    How many siblings come before the first.
+ * @param {{id: number, child_of: string}} parent   The parent, as the route names it: Company, the row most tests open, unless given.
  * @return {Object} Hierarchy.
  */
 export function page(
@@ -164,9 +167,12 @@ export function page(
 	total,
 	hasMore = false,
 	capped = false,
-	start = 0
+	start = 0,
+	parent = { id: 4, child_of: 'Company' }
 ) {
 	return {
+		id: parent.id,
+		child_of: parent.child_of,
 		children: children.map( ( item, index ) => ( {
 			position: capped ? null : start + index + 1,
 			setsize: capped ? null : total,
