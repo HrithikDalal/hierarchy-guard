@@ -88,9 +88,9 @@ final class Batch_Resolver {
 	 * own answer leads nowhere that a type tried after it resolves. A
 	 * redirected path is temporary when the server would answer it with a
 	 * 302: a restore from the trash could still undo the move the redirect
-	 * follows. A record's
-	 * override is honoured as the server honours it: a URL target answers
-	 * its exact old path with URL, and a chosen code is set in $chosen.
+	 * follows. A record's override is honoured as the server honours it: a
+	 * URL target answers its exact old path with URL, and a chosen code is
+	 * set in $chosen.
 	 *
 	 * @param string[]                                $paths     Normalized old paths: the count cap's, and one more per block.
 	 * @param string                                  $post_type Post type name.
