@@ -1,0 +1,93 @@
+name: Release
+
+# Builds hierarchy-guard.zip from .distignore and attaches it to the release.
+# Publishing a release for a new tag fires both events; the concurrency group
+# runs them one after the other, and the upload replaces the asset.
+on:
+  release:
+    types: [ published ]
+  push:
+    tags: [ 'v*' ]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.event.release.tag_name || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ github.event.release.tag_name || github.ref_name }}
+
+jobs:
+  zip:
+    name: Plugin zip
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check the tag matches the plugin version
+        run: |
+          version="${TAG#v}"
+          grep -Eq "^ \* Version: +${version}$" hierarchy-guard.php
+          grep -Eq "^define\( 'HIERARCHY_GUARD_VERSION', '${version}' \);$" hierarchy-guard.php
+          grep -Eq "^Stable tag: ${version}$" readme.txt
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Make hierarchy-guard.zip
+        run: |
+          mkdir -p "$RUNNER_TEMP/dist/hierarchy-guard"
+          rsync -rc --exclude-from=.distignore ./ "$RUNNER_TEMP/dist/hierarchy-guard/"
+          cd "$RUNNER_TEMP/dist"
+          zip -qr -X hierarchy-guard.zip hierarchy-guard
+          unzip -l hierarchy-guard.zip
+      - name: Attach it to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --title "$TAG" --notes "" --verify-tag
+          gh release upload "$TAG" "$RUNNER_TEMP/dist/hierarchy-guard.zip" --clobber
+
+  # Enable after WordPress.org approval: add the SVN_USERNAME and SVN_PASSWORD
+  # repository secrets. Until both exist, every step after the check is skipped.
+  # Runs once per published release, never for a pre-release, and commits
+  # trunk, tags/<version> and .wordpress-org/ (as assets/) to
+  # plugins.svn.wordpress.org/hierarchy-guard.
+  deploy:
+    name: WordPress.org deploy
+    needs: zip
+    if: github.event_name == 'release' && !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      SVN_USERNAME: ${{ secrets.SVN_USERNAME }}
+      SVN_PASSWORD: ${{ secrets.SVN_PASSWORD }}
+    steps:
+      - name: Check the SVN secrets
+        id: secrets
+        run: |
+          if [ -n "$SVN_USERNAME" ] && [ -n "$SVN_PASSWORD" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+            echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.secrets.outputs.ready == 'true'
+        uses: actions/checkout@v7
+      - if: steps.secrets.outputs.ready == 'true'
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - if: steps.secrets.outputs.ready == 'true'
+        run: npm ci && npm run build
+      - if: steps.secrets.outputs.ready == 'true'
+        name: Install Subversion
+        run: sudo apt-get update && sudo apt-get install -y subversion
+      - if: steps.secrets.outputs.ready == 'true'
+        uses: 10up/action-wordpress-plugin-deploy@54bd289b8525fd23a5c365ec369185f2966529c2 # 2.3.0
+        env:
+          SLUG: hierarchy-guard
+          VERSION: ${{ steps.secrets.outputs.version }}
