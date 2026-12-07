@@ -93,17 +93,15 @@ final class Recent_Records {
 	}
 
 	/**
-	 * Makes sure the daily rebuild is scheduled once the ledger holds an
-	 * entry, on activation and after an update: one single event, which
-	 * schedules the next one a day later when it runs, so on a site where
-	 * the plugin is no longer active nothing schedules it again. A site with
-	 * no entry schedules nothing; its first entry schedules the run (add()).
-	 * Until a first build has completed, the list reads as being built and
-	 * the rebuild runs on the next cron run. A type supported later is built
-	 * by the next daily run, with no notice: the run stays scheduled while a
-	 * post of any type holds an entry. Whether it is needed is one question,
-	 * Ledger::has_any_entry(), here and in the rebuild: root-list entries
-	 * never reach the list, and a check that failed counts as yes. It never
+	 * Schedules the daily rebuild once the ledger holds an entry, on
+	 * activation and after an update. It is one single event that schedules
+	 * the next a day later, so nothing schedules it again once the plugin is
+	 * inactive. A site with no entry schedules nothing; its first entry does
+	 * (add()). Until a first build completes, the list reads as being built
+	 * and the rebuild runs on the next cron run. A type supported later is
+	 * built by the next daily run, with no notice. Whether the rebuild is
+	 * needed is Ledger::has_any_entry(), here and in the rebuild: root-list
+	 * entries never reach the list, and a failed check counts as yes. Never
 	 * runs in a web request.
 	 */
 	public static function schedule_rebuild(): void {
@@ -182,22 +180,19 @@ final class Recent_Records {
 	}
 
 	/**
-	 * The rebuild, on its daily WP-Cron event: each supported type's list
-	 * is read again from the database, the newest Subtree::count_cap()
-	 * entries in one query per type ordered by meta ID, LIMIT the cap plus
-	 * one, which also tells whether older entries exist. So an entry a lost
-	 * write dropped comes back, and one whose row was deleted without its
-	 * hook goes, within a day; meanwhile a search for a full old URL finds
-	 * any record. It is written through Option_Writer, onto the list as
-	 * stored then (rebuilt()), so what other requests wrote while the
-	 * queries ran is kept. Running it again changes nothing. It first
-	 * schedules the next daily run. The first build marks the list as
-	 * built, for those types; when a query fails, that type's list is left
-	 * as it was and the list is not marked built. When no post of any type
-	 * holds an entry, nothing is scheduled after it: the next entry recorded
-	 * schedules the run again; a check that failed keeps it scheduled. Entries of a type not supported now keep it
-	 * scheduled, so they are listed by the next run after the type is
-	 * supported again.
+	 * The daily WP-Cron rebuild. It reads each supported type's newest
+	 * Subtree::count_cap() entries again, in one query per type ordered by
+	 * meta ID, with LIMIT cap + 1 to tell whether older entries exist. So
+	 * within a day an entry a lost write dropped comes back, and one whose row
+	 * was deleted without its hook goes; meanwhile a search for a full old URL
+	 * finds any record. It writes through Option_Writer onto the list as stored
+	 * then (rebuilt()), keeping what other requests wrote meanwhile, and
+	 * running it again changes nothing. The first build marks the list built,
+	 * for those types; a failed query leaves that type's list as it was and
+	 * the list unmarked. It first schedules the next daily run, unless no post
+	 * holds an entry: then the next entry recorded schedules it. A failed check
+	 * keeps it scheduled, and so do entries of a type not supported now, so
+	 * they are listed once the type is supported again.
 	 */
 	public static function rebuild(): void {
 		self::schedule_next();
