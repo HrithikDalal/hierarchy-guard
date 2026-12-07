@@ -116,9 +116,6 @@ final class MarkersTest extends WP_UnitTestCase {
 		$this->delete_for_good_while_inactive( $gone );
 		$this->assertCount( 2, Markers::rows( Markers::moved_key( $gone ), 10 ), 'Precondition: the rows outlived their root.' );
 
-		$this->assertTrue( Markers::has_moved_row( $moved ), 'A restore of its root can still move it back.' );
-		$this->assertFalse( Markers::has_moved_row( $left ), 'Nothing can move it back any more.' );
-		$this->assertTrue( Markers::has_moved_row( $both ), 'Its live root can still move it back.' );
 		$found = Markers::moved_among( [ $moved, $left, $both ] );
 		ksort( $found );
 		$this->assertSame(

@@ -758,13 +758,14 @@ final class Ledger {
 
 	/**
 	 * What an old-URL lookup read, through checked(): one that failed is
-	 * thrown, not answered, so it is neither cached nor acted on.
+	 * thrown, not answered, so it is neither cached nor acted on. The
+	 * ledger's lookups and the moved markers the resolver reads use it.
 	 *
 	 * @param callable $read As for checked().
 	 * @return mixed
 	 * @throws Read_Failed When the database reported an error.
 	 */
-	private static function looked_up( callable $read ) {
+	public static function looked_up( callable $read ) {
 		$result = self::checked( $read );
 		if ( null === $result ) {
 			throw new Read_Failed( 'A ledger lookup failed.' );
