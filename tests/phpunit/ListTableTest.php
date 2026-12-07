@@ -778,6 +778,32 @@ final class ListTableTest extends WP_UnitTestCase {
 		$this->assertStringContainsString( '<a class="hierarchy-guard-more" href="' . esc_url( Tree_View::place_url( 'page', $this->ids['about'], 2 ) ) . '" data-page="2" aria-label="Show more subpages of “About”">Show more</a>', $this->cell( $this->ids['about'] ), 'Named for its page, as the script’s button is.' );
 	}
 
+	public function test_the_tree_s_own_labels_name_a_page_as_the_server_names_it(): void {
+		global $wpdb;
+		for ( $i = 1; $i <= 50; $i++ ) {
+			$this->page( sprintf( 'more-%02d', $i ), $this->ids['about'] );
+		}
+		$titles = [
+			'about' => '<b>About</b> &amp; Co',
+			'team'  => '<em>Team</em>',
+		];
+		foreach ( $titles as $page => $title ) {
+			$wpdb->update( $wpdb->posts, [ 'post_title' => $title ], [ 'ID' => $this->ids[ $page ] ] );
+			clean_post_cache( $this->ids[ $page ] );
+		}
+		$this->tree_table( [ $this->ids['company'] ], $this->ids['about'] );
+
+		$about = $this->cell( $this->ids['about'] );
+		$team  = $this->cell( $this->ids['team'] );
+
+		// Overview::title(), as the script's labels read it from data-title: markup stripped, the ampersand escaped once.
+		$this->assertStringContainsString( '<span class="screen-reader-text">Hide the subpages of “About &amp; Co”</span>', $about );
+		$this->assertStringContainsString( 'aria-label="Show more subpages of “About &amp; Co”">Show more</a>', $about );
+		$this->assertStringContainsString( 'data-title="About &amp; Co"', $about );
+		$this->assertStringContainsString( '<span class="screen-reader-text">Show the subpages of “Team”</span>', $team );
+		$this->assertStringContainsString( 'aria-label="View the 1 subpage of “Team”">1 subpage</a>', $team );
+	}
+
 	public function test_past_the_cap_an_opened_tree_row_says_only_the_oldest_are_shown(): void {
 		add_filter( 'hierarchy_guard_count_cap', static fn(): int => 1 );
 		$this->tree_table( [ $this->ids['company'] ], $this->ids['about'] );

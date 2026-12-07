@@ -232,7 +232,7 @@ final class List_Table {
 			/* translators: %s: number of subpages, such as 3 or 1,000+. */
 			$label = sprintf( _n( '%s subpage', '%s subpages', min( $count, $cap ), 'hierarchy-guard' ), $shown );
 			/* translators: 1: number of subpages, such as 3 or 1,000+, 2: page title. */
-			$aria    = sprintf( _n( 'View the %1$s subpage of “%2$s”', 'View the %1$s subpages of “%2$s”', min( $count, $cap ), 'hierarchy-guard' ), $shown, _draft_or_post_title( $post ) );
+			$aria    = sprintf( _n( 'View the %1$s subpage of “%2$s”', 'View the %1$s subpages of “%2$s”', min( $count, $cap ), 'hierarchy-guard' ), $shown, self::title_html( $post ) );
 			$parts[] = sprintf( '<a href="%1$s" aria-label="%2$s">%3$s</a>', esc_url( self::filter_url( (string) $post->post_type, (int) $post->ID ) ), esc_attr( $aria ), esc_html( $label ) );
 		}
 		$back = 'trash' === $post->post_status ? ( $this->restorable[ (int) $post->ID ] ?? 0 ) : 0;
@@ -263,9 +263,22 @@ final class List_Table {
 			Contract::DATA_URLS_CHANGE => Paths::is_recordable( $post ) ? 1 : 0,
 			// The policy the trash dialog states first, the page's own, filters included.
 			Contract::DATA_POLICY      => Trash_Handler::policy_for( $post ),
-			// Encoded here as well, as esc_attr() leaves an entity as it is: a title whose text spells one reads back as spelled.
-			Contract::DATA_TITLE       => htmlspecialchars( Overview::title( (int) $post->ID ), ENT_QUOTES, 'UTF-8' ),
+			Contract::DATA_TITLE       => self::title_html( $post ),
 		];
+	}
+
+	/**
+	 * The page's title as the server names it (Overview::title()), escaped
+	 * for HTML text or an attribute: the trash dialog's title and the Tree
+	 * view's own labels, the same on the rows the script loads. Encoded once
+	 * here even inside esc_attr(), which leaves an entity as it is, so a
+	 * title whose text spells one reads back as spelled.
+	 *
+	 * @param WP_Post $post Row's post.
+	 * @return string HTML.
+	 */
+	private static function title_html( WP_Post $post ): string {
+		return htmlspecialchars( Overview::title( (int) $post->ID ), ENT_QUOTES, 'UTF-8' );
 	}
 
 	/**
@@ -366,7 +379,7 @@ final class List_Table {
 	private static function toggle_part( WP_Post $post, ?array $row ): string {
 		$type  = (string) $post->post_type;
 		$open  = null !== $row && $row['open'];
-		$title = _draft_or_post_title( $post );
+		$title = self::title_html( $post );
 		return sprintf(
 			'<a class="%1$s" href="%2$s"><span class="dashicons dashicons-arrow-%3$s-alt2" aria-hidden="true"></span><span class="screen-reader-text">%4$s</span></a>',
 			esc_attr( Contract::CLASS_TOGGLE ),
@@ -428,7 +441,7 @@ final class List_Table {
 			esc_url( Tree_View::place_url( (string) $post->post_type, (int) $post->ID, $next ) ),
 			Contract::attributes( [ Contract::DATA_PAGE => $next ] ),
 			/* translators: %s: page title. */
-			esc_attr( sprintf( __( 'Show more subpages of “%s”', 'hierarchy-guard' ), _draft_or_post_title( $post ) ) ),
+			esc_attr( sprintf( __( 'Show more subpages of “%s”', 'hierarchy-guard' ), self::title_html( $post ) ) ),
 			esc_html__( 'Show more', 'hierarchy-guard' )
 		);
 	}
