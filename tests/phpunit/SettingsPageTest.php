@@ -203,6 +203,32 @@ final class SettingsPageTest extends WP_UnitTestCase {
 		$this->assertStringContainsString( '<p class="description">Public hierarchical post types appear here automatically. While every type is ticked, post types added later are included too. Hierarchy Guard’s messages say “page” and “subpage” for every post type.</p>', $html );
 	}
 
+	public function test_the_field_says_later_types_are_included_only_while_no_stored_type_is_missing(): void {
+		foreach ( [ 'hg_docs', 'hg_later' ] as $type ) {
+			register_post_type(
+				$type,
+				[
+					'public'       => true,
+					'hierarchical' => true,
+				]
+			);
+		}
+		update_option( Settings::OPTION, [ 'post_types' => [ 'page', 'hg_docs' ] ] );
+		$this->assertSame( [ 'page', 'hg_docs' ], Settings::post_types(), 'Precondition: a partial choice.' );
+		ob_start();
+		$this->page->render_post_types();
+		$partial = (string) ob_get_clean();
+
+		unregister_post_type( 'hg_docs' );
+		ob_start();
+		$this->page->render_post_types();
+		$missing = (string) ob_get_clean();
+		unregister_post_type( 'hg_later' );
+
+		$this->assertStringContainsString( 'While every type is ticked, post types added later are included too.', $partial, 'A partial choice of types all on offer: ticking every one stores "every type".' );
+		$this->assertStringContainsString( '<p class="description">Public hierarchical post types appear here automatically. Hierarchy Guard’s messages say', $missing, 'Documentation is stored but gone, so ticking every type on offer keeps a list: later types would not be included.' );
+	}
+
 	public function test_post_types_field_always_submits_the_key(): void {
 		ob_start();
 		$this->page->render_post_types();

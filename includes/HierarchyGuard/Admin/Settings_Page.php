@@ -487,7 +487,10 @@ final class Settings_Page {
 				esc_html( Post_Types::label( $type, 'name', $type ) )
 			);
 		}
-		$help = __( 'Public hierarchical post types appear here automatically.', 'hierarchy-guard' ) . ' ' . __( 'While every type is ticked, post types added later are included too.', 'hierarchy-guard' );
+		$help = __( 'Public hierarchical post types appear here automatically.', 'hierarchy-guard' );
+		if ( [] === Settings::missing_types() ) {
+			$help .= ' ' . __( 'While every type is ticked, post types added later are included too.', 'hierarchy-guard' );
+		}
 		if ( [] !== array_diff( $types, [ 'page' ] ) ) {
 			// Sentences can't take a type's own words; the type's labels appear where core has them.
 			$help .= ' ' . __( 'Hierarchy Guard’s messages say “page” and “subpage” for every post type.', 'hierarchy-guard' );
