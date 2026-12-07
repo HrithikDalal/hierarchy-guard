@@ -92,8 +92,7 @@ final class Meta_Box {
 		self::parents( $data['ancestors'] );
 		self::subpages( $data );
 		if ( '' !== $data['trash_note'] ) {
-			// The note names a page, so it is encoded as a page's name is.
-			echo '<p class="description">' . Overview::name_html( (string) $data['trash_note'] ) . '</p>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Encoded by Overview::name_html().
+			echo '<p class="description">' . esc_html( $data['trash_note'] ) . '</p>';
 		}
 		echo '</div>';
 	}
