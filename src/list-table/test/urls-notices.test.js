@@ -6,71 +6,40 @@ import { describe, expect, it, vi } from 'vitest';
 import { retireUrlsNotices, urlsNotice } from '../urls-notices';
 
 /**
- * A stand-in node that can be removed from its parent's children.
- *
- * @param {string} name   What it is, for the assertions.
- * @param {Object} attrs  Its attributes.
- * @param {Array}  parent Its parent's children.
- * @return {Object} Node.
+ * The setup link the notices below offer.
  */
-const node = ( name, attrs, parent ) => {
-	const item = {
-		name,
-		getAttribute: ( key ) => ( key in attrs ? attrs[ key ] : null ),
-		get nextElementSibling() {
-			return parent[ parent.indexOf( item ) + 1 ] || null;
-		},
-		remove: () => parent.splice( parent.indexOf( item ), 1 ),
-	};
-	parent.push( item );
-	return item;
-};
-
-/**
- * A notice's children: its View redirects link or button, the divider, and
- * the settings link.
- *
- * @param {string} view Tag of the View link: a, or button once converted.
- * @return {Array} Children.
- */
-const notice = ( view ) => {
-	const children = [];
-	node( view, { class: 'hierarchy-guard-view-redirects' }, children );
-	node( 'span', { 'aria-hidden': 'true' }, children );
-	node( 'a', { href: '/settings' }, children );
-	return children;
-};
+const settings =
+	'/wp-admin/options-general.php?page=hierarchy-guard#hierarchy-guard-redirects';
 
 describe( 'the URLs notices a later change replaced', () => {
-	it( 'lose the links to their redirects and keep what they say', () => {
-		const server = notice( 'button' );
-		const earlier = notice( 'button' );
-		const doc = {
-			querySelectorAll: ( selector ) => {
-				expect( selector ).toBe(
-					'.hierarchy-guard-urls .hierarchy-guard-view-redirects'
-				);
-				return [ server[ 0 ], earlier[ 0 ] ];
-			},
-		};
+	it( 'lose the links to their redirects and the divider, wherever the server puts them, and keep what they say', () => {
+		// The server's notice, its CSV link not yet a button; one built here; and one whose divider comes first.
+		window.document.body.innerHTML = `<div class="notice hierarchy-guard-urls"><p>3 old URLs may now show “Page not found”. <a href="/csv" class="hierarchy-guard-view-redirects" download>Download redirects (CSV)</a><span class="hierarchy-guard-divider" aria-hidden="true"> ·</span> <a href="${ settings }">Set up redirects</a></p></div>
+			<div class="notice hierarchy-guard-urls"><p>1 old URL may now show “Page not found”. <button type="button" class="button-link hierarchy-guard-view-redirects">View redirects</button><span class="hierarchy-guard-divider" aria-hidden="true"> ·</span> <a href="${ settings }">Set up redirects</a></p></div>
+			<div class="notice hierarchy-guard-urls"><p>2 old URLs may now show “Page not found”. <a href="${ settings }">Set up redirects</a><span class="hierarchy-guard-divider" aria-hidden="true"> ·</span> <button type="button" class="button-link hierarchy-guard-view-redirects">View redirects</button></p></div>`;
 
-		retireUrlsNotices( doc );
+		retireUrlsNotices( window.document );
 
-		expect( server.map( ( item ) => item.name ) ).toEqual( [ 'a' ] );
-		expect( earlier.map( ( item ) => item.name ) ).toEqual( [ 'a' ] );
-		expect( server[ 0 ].getAttribute( 'href' ) ).toBe( '/settings' );
+		expect(
+			Array.from(
+				window.document.querySelectorAll( '.hierarchy-guard-urls p' ),
+				( text ) => text.innerHTML
+			)
+		).toEqual( [
+			`3 old URLs may now show “Page not found”.  <a href="${ settings }">Set up redirects</a>`,
+			`1 old URL may now show “Page not found”.  <a href="${ settings }">Set up redirects</a>`,
+			`2 old URLs may now show “Page not found”. <a href="${ settings }">Set up redirects</a> `,
+		] );
 	} );
 
-	it( 'lose a CSV link not yet turned into a button, and a link with no divider after it', () => {
-		const csv = notice( 'a' );
-		const alone = [];
-		node( 'button', { class: 'hierarchy-guard-view-redirects' }, alone );
-		const doc = { querySelectorAll: () => [ csv[ 0 ], alone[ 0 ] ] };
+	it( 'keep the divider of a notice that offers no redirects, and touch nothing outside the notices', () => {
+		window.document.body.innerHTML = `<div class="notice hierarchy-guard-urls"><p>This save changed URLs, but their redirects couldn’t be loaded.<span class="hierarchy-guard-divider" aria-hidden="true"> ·</span> <a href="${ settings }">Set up redirects</a></p></div>
+			<p><button type="button" class="hierarchy-guard-view-redirects">View redirects</button><span class="hierarchy-guard-divider" aria-hidden="true"> ·</span></p>`;
+		const before = window.document.body.innerHTML;
 
-		retireUrlsNotices( doc );
+		retireUrlsNotices( window.document );
 
-		expect( csv.map( ( item ) => item.name ) ).toEqual( [ 'a' ] );
-		expect( alone ).toEqual( [] );
+		expect( window.document.body.innerHTML ).toBe( before );
 	} );
 } );
 
@@ -95,7 +64,7 @@ describe( 'a URLs notice built from the server’s model', () => {
 			'notice notice-warning is-dismissible hierarchy-guard-urls'
 		);
 		expect( box.innerHTML ).toBe(
-			'<p>3 old URLs may now show “Page not found”. <button type="button" class="button-link hierarchy-guard-view-redirects" aria-haspopup="dialog">View redirects (3)</button><span aria-hidden="true"> ·</span> <a href="' +
+			'<p>3 old URLs may now show “Page not found”. <button type="button" class="button-link hierarchy-guard-view-redirects" aria-haspopup="dialog">View redirects (3)</button><span class="hierarchy-guard-divider" aria-hidden="true"> ·</span> <a href="' +
 				setup +
 				'">Set up redirects</a></p>'
 		);
@@ -147,7 +116,7 @@ describe( 'a URLs notice built from the server’s model', () => {
 			null
 		);
 		expect( box.innerHTML ).toBe(
-			'<p>This save changed URLs, but their redirects couldn’t be loaded.<span aria-hidden="true"> ·</span> <a href="' +
+			'<p>This save changed URLs, but their redirects couldn’t be loaded.<span class="hierarchy-guard-divider" aria-hidden="true"> ·</span> <a href="' +
 				setup +
 				'">Set up redirects</a></p>'
 		);

@@ -767,7 +767,7 @@ final class NoticesTest extends WP_UnitTestCase {
 		$this->assertSame( 'warning', $notice['type'] );
 		$this->assertStringStartsWith( '3 old URLs may now show “Page not found”. <a href="', $notice['message'] );
 		$this->assertStringContainsString( 'class="hierarchy-guard-view-redirects"', $notice['message'] );
-		$this->assertStringEndsWith( 'download>Download redirects (CSV)</a><span aria-hidden="true"> ·</span> <a href="' . esc_url( admin_url( 'options-general.php?page=hierarchy-guard#hierarchy-guard-redirects' ) ) . '">Set up redirects</a>', $notice['message'], 'View comes first, as in the other two notices.' );
+		$this->assertStringEndsWith( 'download>Download redirects (CSV)</a><span class="hierarchy-guard-divider" aria-hidden="true"> ·</span> <a href="' . esc_url( admin_url( 'options-general.php?page=hierarchy-guard#hierarchy-guard-redirects' ) ) . '">Set up redirects</a>', $notice['message'], 'View comes first, as in the other two notices.' );
 		$this->assertStringContainsString( 'format=generic', $notice['message'] );
 	}
 
