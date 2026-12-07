@@ -9,7 +9,9 @@ declare( strict_types=1 );
 
 namespace HierarchyGuard\Redirects;
 
+use HierarchyGuard\Ledger;
 use HierarchyGuard\Paths;
+use HierarchyGuard\Read_Failed;
 use HierarchyGuard\Settings;
 use HierarchyGuard\Subtree;
 use HierarchyGuard\Trash\Change_Log;
@@ -214,6 +216,7 @@ final class Pairs_Blocks {
 	 *
 	 * @param int[] $ids Post IDs.
 	 * @return array<int,string> Status by ID.
+	 * @throws Read_Failed When the read failed, so no list is built, or kept, on it.
 	 */
 	private static function statuses( array $ids ): array {
 		global $wpdb;
@@ -221,10 +224,10 @@ final class Pairs_Blocks {
 		$ids          = array_map( 'intval', $ids );
 		$placeholders = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- $placeholders holds only %d, one per root of the change; a batch may have moved them since.
-		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT ID, post_status FROM {$wpdb->posts} WHERE ID IN ( {$placeholders} )", $ids ), ARRAY_A );
+		$rows = Ledger::looked_up( $wpdb->prepare( "SELECT ID, post_status FROM {$wpdb->posts} WHERE ID IN ( {$placeholders} )", $ids ), static fn( array $rows ): array => $rows );
 
 		$out = [];
-		foreach ( (array) $rows as $row ) {
+		foreach ( $rows as $row ) {
 			$out[ (int) $row['ID'] ] = (string) $row['post_status'];
 		}
 		return $out;
@@ -271,6 +274,7 @@ final class Pairs_Blocks {
 	 * @param int[] $root_ids   Roots in the trash.
 	 * @param bool  $overflowed Set to whether the markers read reached one past the count cap.
 	 * @return array<int,array<int,array{to:int,original:string,assigned:string,time:int}>> Moves by subpage ID, then by root ID.
+	 * @throws Read_Failed When the read failed, so no list is built, or kept, on it.
 	 */
 	private static function moved_markers( array $root_ids, bool &$overflowed ): array {
 		global $wpdb;
@@ -285,7 +289,7 @@ final class Pairs_Blocks {
 		}
 		$placeholders = implode( ',', array_fill( 0, count( $keys ), '%s' ) );
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- Range on the meta_key index, one placeholder per key, bounded by LIMIT.
-		$markers    = (array) $wpdb->get_results( $wpdb->prepare( "SELECT meta_key, post_id, meta_value FROM {$wpdb->postmeta} WHERE meta_key IN ( {$placeholders} ) LIMIT %d", ...array_merge( array_keys( $keys ), [ Subtree::count_cap() + 1 ] ) ), ARRAY_A );
+		$markers    = Ledger::looked_up( $wpdb->prepare( "SELECT meta_key, post_id, meta_value FROM {$wpdb->postmeta} WHERE meta_key IN ( {$placeholders} ) LIMIT %d", ...array_merge( array_keys( $keys ), [ Subtree::count_cap() + 1 ] ) ), static fn( array $rows ): array => $rows );
 		$overflowed = count( $markers ) > Subtree::count_cap();
 
 		$found = [];
@@ -367,6 +371,7 @@ final class Pairs_Blocks {
 	 * @param int[]  $ids  Post IDs, at most the count cap plus one.
 	 * @param string $type Post type name.
 	 * @return array<int,array<string,string>>
+	 * @throws Read_Failed When the read failed, so no list is built, or kept, on it.
 	 */
 	private static function rows( array $ids, string $type ): array {
 		global $wpdb;
@@ -377,6 +382,6 @@ final class Pairs_Blocks {
 		}
 		$in = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $in holds only %d, one per post, bounded by the cap; a primary-key range.
-		return (array) $wpdb->get_results( $wpdb->prepare( "SELECT ID, post_parent, post_name, post_status FROM {$wpdb->posts} WHERE ID IN ( {$in} ) AND post_type = %s AND post_status NOT IN ( " . implode( ', ', array_fill( 0, count( Subtree::NOT_LIVE ), '%s' ) ) . ' ) ORDER BY menu_order ASC, post_title ASC, ID ASC', ...array_merge( $ids, [ $type ], Subtree::NOT_LIVE ) ), ARRAY_A );
+		return Ledger::looked_up( $wpdb->prepare( "SELECT ID, post_parent, post_name, post_status FROM {$wpdb->posts} WHERE ID IN ( {$in} ) AND post_type = %s AND post_status NOT IN ( " . implode( ', ', array_fill( 0, count( Subtree::NOT_LIVE ), '%s' ) ) . ' ) ORDER BY menu_order ASC, post_title ASC, ID ASC', ...array_merge( $ids, [ $type ], Subtree::NOT_LIVE ) ), static fn( array $rows ): array => $rows );
 	}
 }

@@ -722,6 +722,7 @@ final class Batch_Resolver {
 	 * @param string[] $names Slugs.
 	 * @param string[] $types Post types.
 	 * @return array<int,object> Rows by ID.
+	 * @throws Read_Failed When the read failed, so no list is built, or kept, on it.
 	 */
 	private static function named_rows( array $names, array $types ): array {
 		global $wpdb;
@@ -729,7 +730,7 @@ final class Batch_Resolver {
 		$placeholders = implode( ',', array_fill( 0, count( $names ), '%s' ) );
 		$type_list    = implode( ',', array_fill( 0, count( $types ), '%s' ) );
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- $placeholders and $type_list hold only %s, one per segment of the paths and slug a rule asks for and one per post type; core's get_page_by_path() query for every path at once, on the post_name index.
-		$rows = (array) $wpdb->get_results( $wpdb->prepare( "SELECT ID, post_name, post_parent, post_type FROM {$wpdb->posts} WHERE post_name IN ( {$placeholders} ) AND post_type IN ( {$type_list} )", ...array_merge( $names, $types ) ), OBJECT_K );
+		$rows = Ledger::looked_up( $wpdb->prepare( "SELECT ID, post_name, post_parent, post_type FROM {$wpdb->posts} WHERE post_name IN ( {$placeholders} ) AND post_type IN ( {$type_list} )", ...array_merge( $names, $types ) ), static fn( array $rows ): array => array_combine( array_map( 'intval', array_column( $rows, 'ID' ) ), array_map( static fn( array $row ): object => (object) $row, $rows ) ) );
 		// Core's own query reads one slug's rows by ID on the post_name index, and its loop keeps the first or the last.
 		ksort( $rows );
 		return $rows;

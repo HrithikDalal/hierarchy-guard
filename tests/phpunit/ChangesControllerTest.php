@@ -102,6 +102,37 @@ final class ChangesControllerTest extends WP_UnitTestCase {
 		$this->assertSame( 3, $this->get( '/changes/' . $this->change_id . '/pairs' )->get_data()['total'], 'The next request builds the list again: the failure was not kept.' );
 	}
 
+	/**
+	 * The reads a change's list is built from besides the ledger's: the
+	 * roots' statuses, their moved markers, the pages under them, and the
+	 * pages at the paths the list asks about.
+	 *
+	 * @return array<string,array{0:string}>
+	 */
+	public static function list_reads(): array {
+		return [
+			'the roots\' statuses' => [ 'SELECT ID, post_status FROM' ],
+			'their moved markers'  => [ 'SELECT meta_key, post_id, meta_value FROM' ],
+			'the pages under them' => [ 'SELECT ID, post_parent, post_name, post_status FROM' ],
+			'the pages at a path'  => [ 'SELECT ID, post_name, post_parent, post_type FROM' ],
+		];
+	}
+
+	/**
+	 * @dataProvider list_reads
+	 *
+	 * @param string $start How the failing read's query starts.
+	 */
+	public function test_pairs_whose_other_read_fails_say_neither_gone_nor_none_and_are_not_kept( string $start ): void {
+		wp_cache_flush();
+		$read = static fn( string $query ): bool => str_starts_with( $query, $start );
+
+		$failed = Harness::while_failing( $read, fn(): WP_REST_Response => $this->get( '/changes/' . $this->change_id . '/pairs' ) );
+
+		$this->assertSame( [ 503, 'hierarchy_guard_unreadable' ], [ $failed->get_status(), $failed->get_data()['code'] ?? null ], 'Not "A page they belong to was deleted for good", nor a list of none.' );
+		$this->assertSame( 3, $this->get( '/changes/' . $this->change_id . '/pairs' )->get_data()['total'], 'The next request builds the list again.' );
+	}
+
 	public function test_the_pairs_route_s_notice_is_the_one_the_list_prints_whatever_the_page_asked(): void {
 		update_option( Settings::OPTION, [ 'serve_redirects' => true ] );
 
