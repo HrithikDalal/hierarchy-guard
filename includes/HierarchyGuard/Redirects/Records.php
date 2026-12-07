@@ -408,7 +408,7 @@ final class Records {
 	 * page, out of the root list or off its old holder, and its code goes
 	 * with it, while the page is published and anyone can view it, not
 	 * under the Trash; a draft's preview or a page in the Trash is refused.
-	 * A move another plugin refuses on the way moves nothing.
+	 * A move another plugin refuses on the way is taken back (take_back()).
 	 *
 	 * @param array{id:string,holder:int,post_type:string,path:string,old:string,target:array{url:string,code:int}|null} $record Record from find().
 	 * @param WP_Post $page The page.
@@ -433,14 +433,32 @@ final class Records {
 		if ( ! $this->ledger->holds( (int) $page->ID, $path ) ) {
 			return self::not_saved();
 		}
-		// The new page's override first, the old record last: a write refused on the way is taken back, so nothing moves.
+		$before = $this->ledger->target( $record['post_type'], $path, (int) $page->ID );
+		// The new page's override first, the old record last: what a refused write leaves behind is taken back.
 		if ( ! $this->ledger->set_target( $record['post_type'], $path, (int) $page->ID, '', $code ) || ! $this->delete( $record ) ) {
-			if ( $added ) {
-				$this->ledger->forget( (int) $page->ID, $path );
-			}
+			$this->take_back( $record, (int) $page->ID, $added, $before );
 			return self::not_saved();
 		}
 		return true;
+	}
+
+	/**
+	 * Takes back what a refused move wrote on the new page: the entry it
+	 * added, or, on a page that held the path already, the override it had.
+	 * A plugin that refuses the old record's delete by its key refuses this
+	 * delete too, and the new page then keeps the path beside the old record.
+	 *
+	 * @param array{post_type:string,path:string} $record  Record from find().
+	 * @param int                                 $page_id The page the record was moving to.
+	 * @param bool                                $added   Whether the move added the page's entry.
+	 * @param array{url:string,code:int}|null     $before  The page's override before the move.
+	 */
+	private function take_back( array $record, int $page_id, bool $added, ?array $before ): void {
+		if ( $added ) {
+			$this->ledger->forget( $page_id, $record['path'] );
+			return;
+		}
+		$this->ledger->set_target( $record['post_type'], $record['path'], $page_id, $before['url'] ?? '', $before['code'] ?? Overrides::CODE_AUTOMATIC );
 	}
 
 	/**
