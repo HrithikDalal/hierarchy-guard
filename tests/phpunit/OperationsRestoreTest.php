@@ -464,6 +464,8 @@ final class OperationsRestoreTest extends WP_UnitTestCase {
 		$this->assertSame( 2, $job['counts']['left'], 'A page in the Trash and a live one, neither moved back.' );
 		$this->assertSame( [ $this->ids['team'], $this->ids['history'] ], $this->marked_ids( Markers::moved_key( $this->ids['about'] ) ), 'Their rows stay for a later restore.' );
 		$this->assertSame( $this->ids['company'], (int) get_post( $this->ids['history'] )->post_parent );
+		$target = ( new Resolver( $this->ledger ) )->resolve( 'page', 'company/about/history' );
+		$this->assertSame( $this->ids['history'], $target ? $target->ID : null, 'The live one left where it is keeps its URL from before the trash.' );
 	}
 
 	public function test_subpages_that_did_not_come_back_to_their_url_keep_it(): void {
