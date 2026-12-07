@@ -85,9 +85,11 @@ use WP_UnitTestCase;
  * The resolver runs only on a 404, so a URL a published page, a blog post or
  * an attachment uses now is served by it and is no redirect at all, on
  * either side. Left out, as the spec states: an old URL another rule
- * answers first, as the docs' rule does under /studio/, which is not listed
- * and whose head reads in use; a restored root's old URL; a list gone after
- * a delete for good; and a capped list. Nothing is created under a draft or
+ * answers first, as the docs' rule does under /studio/, which "is not
+ * listed", and where a change's own old URL "reads 'shows other content
+ * now', though the built-in redirects send it when nothing is shown there";
+ * the page's URL again; a restored root's old URL; a list gone after a
+ * delete for good; and a capped list. Nothing is created under a draft or
  * private page, and a doc's list is checked by real requests alone: for a
  * custom type, the server's candidates decide.
  *
@@ -1072,8 +1074,8 @@ final class PairsFuzzTest extends WP_UnitTestCase {
 	 * Every own old URL of a change, a root's path from just before it, that
 	 * a request is redirected for though the list neither lists it nor shows
 	 * it as a row. A list gone after a delete for good, a capped list, a
-	 * restored root's old URL and one another rule answers first are left
-	 * out, as the spec states.
+	 * restored root's old URL and the page's URL again, a root back at the
+	 * path it had, are left out, as the spec states.
 	 *
 	 * @param Server              $server    Server.
 	 * @param string              $name      The list's name.
@@ -1089,7 +1091,7 @@ final class PairsFuzzTest extends WP_UnitTestCase {
 		$out   = [];
 		foreach ( (array) $change['roots'] as $root ) {
 			$old = Paths::normalize( (string) ( $root['path'] ?? '' ) );
-			if ( '' === $old || isset( $shown[ $old ] ) || $this->restored( $change, (int) $root['root'] ) || $this->another_rule_first( $old, (string) $collected['post_type'] ) ) {
+			if ( '' === $old || isset( $shown[ $old ] ) || $this->restored( $change, (int) $root['root'] ) || $this->path( (int) $root['root'] ) === $old ) {
 				continue;
 			}
 			++self::$requests;
@@ -1105,9 +1107,10 @@ final class PairsFuzzTest extends WP_UnitTestCase {
 	/**
 	 * Whether WordPress hands a request for a path of a type to a rule the
 	 * 404 model does not look into, as the docs' type's rule takes every URL
-	 * under /studio/. The spec states that such an old URL is not listed,
-	 * and its head reads in use, though the server redirects it when that
-	 * rule's query finds nothing.
+	 * under /studio/. The spec states that such an old URL "is not listed",
+	 * and that a change's own old URL there "reads 'shows other content
+	 * now', though the built-in redirects send it when nothing is shown
+	 * there", as when that rule's query finds nothing.
 	 *
 	 * @param string $path Normalized path, without the type's rewrite prefix.
 	 * @param string $type Post type name.
