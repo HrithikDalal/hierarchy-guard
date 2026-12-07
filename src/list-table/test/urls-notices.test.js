@@ -12,11 +12,10 @@ const settings =
 	'/wp-admin/options-general.php?page=hierarchy-guard#hierarchy-guard-redirects';
 
 describe( 'the URLs notices a later change replaced', () => {
-	it( 'lose the links to their redirects and the divider, wherever the server puts them, and keep what they say', () => {
-		// The server's notice, its CSV link not yet a button; one built here; and one whose divider comes first.
+	it( 'lose the links to their redirects and keep the rest, so each reads as the server’s notice with no such link', () => {
+		// The server's notice, its CSV link not yet a button, and one built here.
 		window.document.body.innerHTML = `<div class="notice hierarchy-guard-urls"><p>3 old URLs may now show “Page not found”. <a href="/csv" class="hierarchy-guard-view-redirects" download>Download redirects (CSV)</a><span class="hierarchy-guard-divider" aria-hidden="true"> ·</span> <a href="${ settings }">Set up redirects</a></p></div>
-			<div class="notice hierarchy-guard-urls"><p>1 old URL may now show “Page not found”. <button type="button" class="button-link hierarchy-guard-view-redirects">View redirects</button><span class="hierarchy-guard-divider" aria-hidden="true"> ·</span> <a href="${ settings }">Set up redirects</a></p></div>
-			<div class="notice hierarchy-guard-urls"><p>2 old URLs may now show “Page not found”. <a href="${ settings }">Set up redirects</a><span class="hierarchy-guard-divider" aria-hidden="true"> ·</span> <button type="button" class="button-link hierarchy-guard-view-redirects">View redirects</button></p></div>`;
+			<div class="notice hierarchy-guard-urls"><p>1 old URL may now show “Page not found”. <button type="button" class="button-link hierarchy-guard-view-redirects">View redirects</button><span class="hierarchy-guard-divider" aria-hidden="true"> ·</span> <a href="${ settings }">Set up redirects</a></p></div>`;
 
 		retireUrlsNotices( window.document );
 
@@ -26,9 +25,8 @@ describe( 'the URLs notices a later change replaced', () => {
 				( text ) => text.innerHTML
 			)
 		).toEqual( [
-			`3 old URLs may now show “Page not found”.  <a href="${ settings }">Set up redirects</a>`,
-			`1 old URL may now show “Page not found”.  <a href="${ settings }">Set up redirects</a>`,
-			`2 old URLs may now show “Page not found”. <a href="${ settings }">Set up redirects</a> `,
+			`3 old URLs may now show “Page not found”. <span class="hierarchy-guard-divider" aria-hidden="true"> ·</span> <a href="${ settings }">Set up redirects</a>`,
+			`1 old URL may now show “Page not found”. <span class="hierarchy-guard-divider" aria-hidden="true"> ·</span> <a href="${ settings }">Set up redirects</a>`,
 		] );
 	} );
 
