@@ -11,6 +11,7 @@ namespace HierarchyGuard\Tests;
 
 use HierarchyGuard\Admin\List_Table;
 use HierarchyGuard\Admin\Tree_View;
+use HierarchyGuard\Overview;
 use HierarchyGuard\Post_Types;
 use HierarchyGuard\Settings;
 use WP_HTML_Decoder;
@@ -254,12 +255,39 @@ final class ListTableTest extends WP_UnitTestCase {
 	public function test_a_cell_shows_the_parent_and_the_subpage_count(): void {
 		$cell = $this->cell( $this->ids['about'] );
 
-		$this->assertStringContainsString( 'class="hierarchy-guard-cell" data-children="2" data-capped="0" data-urls-change="0" data-policy="reparent" data-parent="' . $this->ids['company'] . '"', $cell, 'The parent the row has now, which Bulk Edit compares with the one chosen; the row is known by core\'s own id.' );
+		$this->assertStringContainsString( 'class="hierarchy-guard-cell" data-children="2" data-capped="0" data-urls-change="0" data-policy="reparent" data-title="About" data-parent="' . $this->ids['company'] . '"', $cell, 'The parent the row has now, which Bulk Edit compares with the one chosen; the row is known by core\'s own id.' );
 		$this->assertStringContainsString( '<span class="screen-reader-text">Parent Page: </span><a href="', $cell );
 		$this->set_permalink_structure( '/%postname%/' );
 		$this->assertStringContainsString( 'data-urls-change="1"', $this->cell( $this->ids['about'] ), 'A published page whose URL a save changes, with pretty permalinks only.' );
 		$this->set_permalink_structure( '' );
 		$this->assertStringContainsString( '>Company</a><span aria-hidden="true"> · </span><a href="' . esc_url( List_Table::filter_url( 'page', $this->ids['about'] ) ) . '" aria-label="View the 2 subpages of “About”">2 subpages</a>', $cell );
+	}
+
+	public function test_a_cell_carries_the_page_s_title_as_the_server_names_it(): void {
+		$titles = [
+			'apostrophe' => [ "Mom's Page", 'data-title="Mom’s Page"' ],
+			'markup'     => [ '<b>Bold</b> &amp; Co', 'data-title="Bold &amp; Co"' ],
+			'zero'       => [ '0', 'data-title="(no title)"' ],
+			'empty'      => [ '', 'data-title="(no title)"' ],
+			// Its text spells an entity: the attribute keeps the spelling, not the character it names.
+			'reference'  => [ 'Price &amp;times; 2', 'data-title="Price &amp;times; 2"' ],
+		];
+		foreach ( $titles as $name => [ $raw, $attribute ] ) {
+			$id = self::factory()->post->create(
+				[
+					'post_type'   => 'page',
+					'post_title'  => $raw,
+					'post_status' => 'publish',
+				]
+			);
+
+			$cell = $this->cell( $id );
+
+			$this->assertStringContainsString( $attribute, $cell, $name );
+			$html = new \DOMDocument();
+			$html->loadHTML( '<?xml encoding="utf-8"?>' . $cell );
+			$this->assertSame( Overview::title( $id ), $html->getElementsByTagName( 'span' )->item( 0 )->getAttribute( 'data-title' ), $name . ': read back, the preview’s own title.' );
+		}
 	}
 
 	public function test_a_cell_without_subpages_shows_only_the_parent(): void {
@@ -728,7 +756,7 @@ final class ListTableTest extends WP_UnitTestCase {
 		$this->assertStringNotContainsString( 'Parent:', $cell, 'The indent shows the parent.' );
 		$this->assertStringContainsString( '<a class="hierarchy-guard-toggle" href="' . esc_url( Tree_View::place_url( 'page', $this->ids['team'] ) ) . '"><span class="dashicons dashicons-arrow-right-alt2" aria-hidden="true"></span><span class="screen-reader-text">Show the subpages of “Team”</span></a>', $cell, 'Without JavaScript the toggle reloads the view opened at the page.' );
 		$this->assertStringContainsString( 'aria-label="View the 1 subpage of “Team”">1 subpage</a>', $cell );
-		$this->assertStringContainsString( 'class="hierarchy-guard-cell" data-children="1" data-capped="0" data-urls-change="0" data-policy="reparent" data-level="2" data-parent="' . $this->ids['about'] . '" data-page="1" data-position="2" data-setsize="2"', $cell );
+		$this->assertStringContainsString( 'class="hierarchy-guard-cell" data-children="1" data-capped="0" data-urls-change="0" data-policy="reparent" data-title="Team" data-level="2" data-parent="' . $this->ids['about'] . '" data-page="1" data-position="2" data-setsize="2"', $cell );
 	}
 
 	public function test_an_opened_tree_row_closes_to_its_parent_and_says_what_it_shows(): void {

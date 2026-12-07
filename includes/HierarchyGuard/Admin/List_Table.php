@@ -246,8 +246,10 @@ final class List_Table {
 	/**
 	 * What every Hierarchy cell tells the scripts about its row, which they
 	 * know by core's own row id: its subpages up to the cap, whether more
-	 * exist, and whether a save that moves or renames it changes its URL
-	 * (Paths::is_recordable()).
+	 * exist, whether a save that moves or renames it changes its URL
+	 * (Paths::is_recordable()), its trash policy, and its title as the
+	 * server names it (Overview::title()), which the trash dialog states
+	 * before its preview, whose title it is.
 	 *
 	 * @param WP_Post $post  Row's post.
 	 * @param int     $count Live children, up to the cap plus one.
@@ -261,6 +263,8 @@ final class List_Table {
 			Contract::DATA_URLS_CHANGE => Paths::is_recordable( $post ) ? 1 : 0,
 			// The policy the trash dialog states first, the page's own, filters included.
 			Contract::DATA_POLICY      => Trash_Handler::policy_for( $post ),
+			// Encoded here as well, as esc_attr() leaves an entity as it is: a title whose text spells one reads back as spelled.
+			Contract::DATA_TITLE       => htmlspecialchars( Overview::title( (int) $post->ID ), ENT_QUOTES, 'UTF-8' ),
 		];
 	}
 

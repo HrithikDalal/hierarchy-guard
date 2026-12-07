@@ -10,7 +10,6 @@ import {
 	linkWithChoice,
 	openingPolicy,
 	optionView,
-	plainTitle,
 	rowFacts,
 	rowTitle,
 	showsDenied,
@@ -350,45 +349,59 @@ describe( 'the note about subpages the user can’t edit', () => {
 } );
 
 describe( 'a row title', () => {
-	it( 'drops only the dashes WordPress 6.6 puts before a subpage’s title', () => {
-		expect( plainTitle( '— — Team' ) ).toBe( 'Team' );
-		expect( plainTitle( ' About — us ' ) ).toBe( 'About — us' );
+	/**
+	 * Row 7 of the list as the server prints it: its title link, and its
+	 * Hierarchy cell with the title the server names the page by.
+	 *
+	 * @param {string} title The cell's data-title, as the server escapes it.
+	 * @return {Document} The document.
+	 */
+	const screen = ( title ) => {
+		window.document.body.innerHTML = `<table><tbody id="the-list"><tr id="post-7"><td class="column-title"><strong><a class="row-title" href="#">— Mom's Page</a></strong></td><td><span class="hierarchy-guard-cell" data-children="2" data-capped="0" data-urls-change="1" data-policy="reparent" data-title="${ title }"></span></td></tr></tbody></table>`;
+		return window.document;
+	};
+
+	it( 'is the one the server names the page by, on its Hierarchy cell', () => {
+		expect( rowTitle( screen( 'Mom’s Page' ), 7 ) ).toBe( 'Mom’s Page' );
 		expect(
-			plainTitle( '—Team' ),
-			'Core’s pad is a dash and a space.'
-		).toBe( '—Team' );
+			rowTitle( screen( 'Price &amp;times; 2' ), 7 ),
+			'The text the server wrote, an entity’s spelling included.'
+		).toBe( 'Price &times; 2' );
+		expect( rowTitle( screen( '(no title)' ), 7 ) ).toBe( '(no title)' );
+		expect( rowTitle( screen( 'Mom’s Page' ), 8 ) ).toBe( '' );
 	} );
 
-	it( 'keeps a title that is only a dash', () => {
-		expect( plainTitle( '—' ) ).toBe( '—' );
-		expect( plainTitle( '— —' ) ).toBe( '—' );
-	} );
+	it( 'reads the same before and after the preview arrives', () => {
+		const title = rowTitle( screen( 'Mom’s Page' ), 7 );
+		const sentence = ( preview ) =>
+			dialogSentence( {
+				preview,
+				policy: 'reparent',
+				selected: 1,
+				withChildren: 1,
+				title,
+				children: 2,
+			} );
 
-	it( 'reads the raw title core prints for Quick Edit first', () => {
-		const doc = ( nodes ) => ( {
-			querySelector: ( selector ) => {
-				if ( undefined === nodes[ selector ] ) {
-					return null;
-				}
-				return selector.startsWith( '#inline_' )
-					? raw( [ nodes[ selector ] ] )
-					: { textContent: nodes[ selector ] };
-			},
+		const before = sentence( null );
+		const after = sentence( {
+			more: 0,
+			total: { count: 2, capped: false },
+			pages: [
+				{
+					id: 7,
+					// The preview's title, Overview::title(), as the cell's.
+					title: 'Mom’s Page',
+					children: 2,
+					descendants: { count: 2, capped: false },
+					policy: 'reparent',
+				},
+			],
 		} );
-		expect(
-			rowTitle(
-				doc( {
-					'#inline_7 .post_title': '— Intro',
-					'#post-7 .row-title': '— — — Intro',
-				} ),
-				7
-			)
-		).toBe( '— Intro' );
-		expect(
-			rowTitle( doc( { '#post-7 .row-title': '— Team' } ), 7 ),
-			'Without the Quick Edit data, the link’s text without the pad.'
-		).toBe( 'Team' );
-		expect( rowTitle( doc( {} ), 7 ) ).toBe( '' );
+		expect( before ).toBe(
+			'“Mom’s Page” has 2 subpages. The subpages move up one level and get new URLs.'
+		);
+		expect( after ).toMatch( /^“Mom’s Page” has 2 subpages/ );
 	} );
 
 	it( 'counts the row’s subpages before the preview arrives, with a plus past the cap', () => {
@@ -422,165 +435,4 @@ describe( 'a row title', () => {
 			'“Team” has 1,000+ subpages. That’s more than 1,000, so they’ll move up one level instead of going to the Trash.'
 		);
 	} );
-
-	it( 'names a page titled 0 “(no title)” before and after the preview arrives, as core’s list does', () => {
-		const doc = {
-			querySelector: ( selector ) =>
-				'#inline_7 .post_title' === selector ? raw( [ '0' ] ) : null,
-		};
-		const title = rowTitle( doc, 7 );
-		expect( title ).toBe( '(no title)' );
-		// A title stored as &#48; is not empty to core: its row and the preview both read "0".
-		expect(
-			rowTitle(
-				{
-					querySelector: ( selector ) =>
-						'#inline_7 .post_title' === selector
-							? raw( [ '&#48;' ] )
-							: null,
-				},
-				7
-			)
-		).toBe( '0' );
-
-		const before = dialogSentence( {
-			preview: null,
-			policy: 'reparent',
-			selected: 1,
-			withChildren: 1,
-			title,
-			children: 2,
-		} );
-		const after = dialogSentence( {
-			preview: {
-				more: 0,
-				total: { count: 2, capped: false },
-				pages: [
-					{
-						id: 7,
-						title: '(no title)',
-						children: 2,
-						descendants: { count: 2, capped: false },
-						policy: 'reparent',
-					},
-				],
-			},
-			policy: 'reparent',
-			selected: 1,
-			withChildren: 1,
-			title,
-			children: 2,
-		} );
-		expect( before ).toMatch( /^“\(no title\)” has 2 subpages/ );
-		expect( after ).toMatch( /^“\(no title\)” has 2 subpages/ );
-	} );
-
-	it( 'says an untitled page has no title, whatever the link adds', () => {
-		const doc = {
-			querySelector: ( selector ) =>
-				( {
-					'#inline_7 .post_title': raw( [] ),
-					// WordPress 7.1 adds the excerpt of an untitled page to its link.
-					'#post-7 .row-title': {
-						textContent:
-							'(no title) Body words of the untitled page.',
-					},
-				} )[ selector ] || null,
-		};
-		expect( rowTitle( doc, 7 ) ).toBe( '(no title)' );
-	} );
-
-	it( 'reads the raw title as text, with its emoji', () => {
-		// The raw title is printed escaped, so a stored entity shows as text.
-		const doc = ( parts ) => ( {
-			querySelector: ( selector ) =>
-				'#inline_7 .post_title' === selector ? raw( parts ) : null,
-		} );
-		expect( rowTitle( doc( [ 'Tom &amp; Jerry' ] ), 7 ) ).toBe(
-			'Tom & Jerry'
-		);
-		expect(
-			rowTitle( doc( [ 'Price&times2 &amp;times;' ] ), 7 ),
-			'Only a complete reference is decoded, as core and the preview read the title.'
-		).toBe( 'Price&times2 &times;' );
-		expect(
-			rowTitle( doc( [ { alt: '🇩🇪' }, ' Germany' ] ), 7 ),
-			'An emoji wp-emoji turned into an image reads as its alt.'
-		).toBe( '🇩🇪 Germany' );
-	} );
-
-	it( 'decodes only the references PHP decodes in the title', () => {
-		const title = ( text ) =>
-			rowTitle(
-				{
-					querySelector: ( selector ) =>
-						'#inline_7 .post_title' === selector
-							? raw( [ text ] )
-							: null,
-				},
-				7
-			);
-		expect
-			.soft( title( '&timesheet;' ), 'No such name.' )
-			.toBe( '&timesheet;' );
-		expect
-			.soft( title( '&copyright; &notit;' ) )
-			.toBe( '&copyright; &notit;' );
-		expect
-			.soft(
-				title( '&check; &apos;q&apos; &AMP;' ),
-				'Names HTML 4.01 has not, or not in that case: PHP leaves them.'
-			)
-			.toBe( '&check; &apos;q&apos; &AMP;' );
-		expect
-			.soft(
-				title( '&#128; &#0; &#xD800;' ),
-				'Code points PHP does not decode.'
-			)
-			.toBe( '&#128; &#0; &#xD800;' );
-		expect
-			.soft( title( '&eacute; &#233; &#xE9; &Eacute;' ) )
-			.toBe( 'é é é É' );
-		expect.soft( title( '&#39;&#x27;&quot;' ) ).toBe( `''"` );
-		expect
-			.soft(
-				title( '&lang;x&rang;' ),
-				'As PHP reads HTML 4.01, not as HTML5 does.'
-			)
-			.toBe( '〈x〉' );
-		expect.soft( title( 'Tom &amp;amp; Jerry' ) ).toBe( 'Tom &amp; Jerry' );
-	} );
 } );
-
-/**
- * A stand-in for the raw title node: text, and emoji images as `{ alt }`.
- *
- * @param {Array<string|Object>} parts The node's text and images.
- * @return {Object} Node.
- */
-function raw( parts ) {
-	const node = {
-		parts: [ ...parts ],
-		get textContent() {
-			return this.parts
-				.map( ( part ) => ( 'string' === typeof part ? part : '' ) )
-				.join( '' );
-		},
-		cloneNode() {
-			return raw( this.parts );
-		},
-		querySelectorAll( selector ) {
-			return 'img' === selector
-				? this.parts
-						.filter( ( part ) => 'string' !== typeof part )
-						.map( ( img ) => ( {
-							alt: img.alt,
-							replaceWith: ( text ) => {
-								this.parts[ this.parts.indexOf( img ) ] = text;
-							},
-						} ) )
-				: [];
-		},
-	};
-	return node;
-}

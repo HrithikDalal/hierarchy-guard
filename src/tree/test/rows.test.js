@@ -257,6 +257,7 @@ describe( 'a loaded subpage’s row', () => {
 			capped: '1',
 			urlsChange: '1',
 			policy: 'keep',
+			title: 'About',
 			level: '1',
 			parent: '4',
 			page: '1',

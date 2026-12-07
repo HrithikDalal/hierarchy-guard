@@ -89,13 +89,14 @@ final class Contract {
 
 	/**
 	 * Data attributes: a row's facts on its Hierarchy cell, its own trash
-	 * policy among them, the Tree view's settings, the classic editor box's
+	 * policy and its title among them, the Tree view's settings, the classic editor box's
 	 * counts and the page's saved slug and parent, the URLs notice's
 	 * change, and the questions a Delete on the Redirects tab asks.
 	 */
 	public const DATA_CHILDREN    = 'data-children';
 	public const DATA_URLS_CHANGE = 'data-urls-change';
 	public const DATA_POLICY      = 'data-policy';
+	public const DATA_TITLE       = 'data-title';
 	public const DATA_LEVEL       = 'data-level';
 	public const DATA_PARENT      = 'data-parent';
 	public const DATA_SLUG        = 'data-slug';
@@ -135,9 +136,8 @@ final class Contract {
 	 * prefix before the post ID), its checkbox, its Title cell and title
 	 * link, the column name each cell carries, the Bulk Edit form, the save
 	 * bar and the Slug and Parent fields of Quick Edit and Bulk Edit, the
-	 * hidden data of a row (an id prefix before the post ID) and the raw
-	 * title in it, the row actions, the Trash action, and the separator core
-	 * puts after each action but the last. Core prints them; ContractTest
+	 * row actions, the Trash action, and the separator core puts after each
+	 * action but the last. Core prints them; ContractTest
 	 * renders core's markup and finds each one.
 	 */
 	public const CORE_ROW_ID           = 'post-';
@@ -149,8 +149,6 @@ final class Contract {
 	public const CORE_SAVE_BAR         = 'inline-edit-save';
 	public const CORE_SLUG_FIELD       = 'post_name';
 	public const CORE_PARENT_FIELD     = 'post_parent';
-	public const CORE_INLINE_DATA      = 'inline_';
-	public const CORE_TITLE_DATA       = 'post_title';
 	public const CORE_ROW_ACTIONS      = 'row-actions';
 	public const CORE_TRASH_ACTION     = 'trash';
 	public const CORE_ACTION_SEPARATOR = ' | ';
@@ -204,13 +202,11 @@ final class Contract {
 
 	/**
 	 * Core's names in a row the Tree view copies for a loaded subpage: the
-	 * prefix before each cell's column name, the class of a column hidden
-	 * in Screen Options, and the excerpt core adds to an untitled page's
-	 * title link.
+	 * prefix before each cell's column name, and the class of a column
+	 * hidden in Screen Options.
 	 */
 	public const CORE_COLUMN        = 'column-';
 	public const CORE_HIDDEN_COLUMN = 'hidden';
-	public const CORE_EXCERPT       = 'trimmed-post-excerpt';
 
 	/**
 	 * Core's names its admin templates and post.js print, which the scripts

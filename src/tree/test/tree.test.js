@@ -791,6 +791,8 @@ describe( 'the tree grid', () => {
 			coreRow( {
 				id: 4,
 				title: '&lt;b&gt;Bold&lt;/b&gt; &amp; Co',
+				// Overview::title() strips the markup the link shows as text.
+				name: 'Bold &amp; Co',
 				children: 1,
 			} )
 		);
@@ -805,6 +807,12 @@ describe( 'the tree grid', () => {
 		expect( title( 5 ) ).toBe( '<b>Bold</b> & Co' );
 		expect( title( 5 ) ).toBe( title( 4 ) );
 		expect( row( 5 ).querySelector( 'b' ) ).toBe( null );
+		expect(
+			row( 4 )
+				.querySelector( 'button.hierarchy-guard-toggle' )
+				.getAttribute( 'aria-label' ),
+			'Labelled by the title the server names the page by.'
+		).toBe( 'Hide the subpages of “Bold & Co”' );
 	} );
 
 	it( 'shows a row whose subpages have all gone as having none', async () => {
