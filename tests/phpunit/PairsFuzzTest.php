@@ -88,8 +88,9 @@ use WP_UnitTestCase;
  * answers first, as the docs' rule does under /studio/, which "is not
  * listed", and where a change's own old URL "reads 'shows other content
  * now', though the built-in redirects send it when nothing is shown there";
- * the page's URL again; a restored root's old URL; a list gone after a
- * delete for good; and a capped list. Nothing is created under a draft or
+ * the page's URL again; a restored root's old URL; a URL a page held when a
+ * restore within the hour moved it back; a list gone after a delete for
+ * good; and a capped list. Nothing is created under a draft or
  * private page, and a doc's list is checked by real requests alone: for a
  * custom type, the server's candidates decide.
  *
@@ -605,10 +606,34 @@ final class PairsFuzzTest extends WP_UnitTestCase {
 		if ( [] === $trashed ) {
 			return null;
 		}
-		$id = $this->pick( $trashed );
+		$id     = $this->pick( $trashed );
+		$before = [];
+		foreach ( $this->live() as $page ) {
+			$before[ $page ] = [ $this->path( $page ), (int) get_post( $page )->post_parent ];
+		}
 		wp_untrash_post( $id );
+		$this->moved_back( $before, $id );
 		$this->actors[] = $id;
 		return sprintf( 'restore %s: %s', $this->made[ $id ], $this->path( $id ) );
+	}
+
+	/**
+	 * Each page a restore moved back under the restored page no longer
+	 * counts as having taken the URL it held just before: a restore within
+	 * the hour, as every restore here is, records no interim URL, so an old
+	 * URL of the restored page that the page took meanwhile leads to the
+	 * restored page again, as the spec states.
+	 *
+	 * @param array<int,array{0:string,1:int}> $before   Each live page's path and parent just before the restore.
+	 * @param int                              $restored The restored page.
+	 */
+	private function moved_back( array $before, int $restored ): void {
+		foreach ( $before as $page => [ $path, $parent ] ) {
+			$back = $restored !== $parent && (int) get_post( $page )->post_parent === $restored;
+			if ( $back && ( $this->last[ $path ][0] ?? 0 ) === $page ) {
+				$this->last[ $path ][1] = false;
+			}
+		}
 	}
 
 	/**
