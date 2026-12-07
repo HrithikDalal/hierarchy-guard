@@ -4,7 +4,7 @@
  * ticked row's, each in the data attribute the contract names.
  */
 import contract from '../common/contract.json';
-import { onFollow } from '../common/follow';
+import { onFollow, onSubmit } from '../common/follow';
 import { submitAction } from '../common/submit-action';
 
 /**
@@ -75,7 +75,8 @@ export function guard( event, question, ask ) {
 
 /**
  * Asks before every Delete on the page: whatever follows a Delete link
- * (onFollow()), a middle-click included, and a submit of the table's form.
+ * (onFollow()), a middle-click included, and a submit of the table's form
+ * (onSubmit()), unless another handler already stopped it.
  *
  * @param {Object}                        doc The document.
  * @param {(question: string) => boolean} ask Asks and answers true or false.
@@ -84,7 +85,7 @@ export function listen( doc, ask ) {
 	onFollow( doc, ( event ) => {
 		guard( event, linkQuestion( event.target ), ask );
 	} );
-	doc.addEventListener( 'submit', ( event ) => {
+	onSubmit( doc, ( event ) => {
 		guard( event, bulkQuestion( event.target, event.submitter ), ask );
 	} );
 }

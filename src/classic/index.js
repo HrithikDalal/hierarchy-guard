@@ -42,9 +42,13 @@ domReady( () => {
 
 	// A jQuery handler: core re-binds its own submit handler on every click of
 	// a submit button, so it always runs after this one and sees the cancel.
+	// A handler bound before this one may already have stopped the save.
 	$( `#${ contract.CORE_EDIT_FORM }` ).on(
 		'submit.hierarchy-guard',
 		( event ) => {
+			if ( event.isDefaultPrevented() ) {
+				return;
+			}
 			// Preview Changes submits the form too, and saves nothing.
 			if (
 				contract.CORE_PREVIEW_VALUE ===
