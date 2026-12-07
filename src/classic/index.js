@@ -40,35 +40,39 @@ domReady( () => {
 	const slug = window.document.getElementById( contract.CORE_SLUG_ID );
 	const parent = window.document.getElementById( contract.CORE_PARENT_ID );
 
-	// A jQuery handler: core re-binds its own submit handler on every click of
-	// a submit button, so it always runs after this one and sees the cancel.
-	// A handler bound before this one may already have stopped the save.
-	$( `#${ contract.CORE_EDIT_FORM }` ).on(
-		'submit.hierarchy-guard',
-		( event ) => {
-			if ( event.isDefaultPrevented() ) {
-				return;
+	// A jQuery handler, bound from a jQuery ready callback: core binds its
+	// cancel of a save with an invalid date in its own, which jQuery runs
+	// after DOM ready and before one queued from here, so that cancel runs
+	// first and is seen. Core's save handler is re-bound on every click of a
+	// submit button, so it still runs after this one and sees its cancel.
+	$( () =>
+		$( `#${ contract.CORE_EDIT_FORM }` ).on(
+			'submit.hierarchy-guard',
+			( event ) => {
+				if ( event.isDefaultPrevented() ) {
+					return;
+				}
+				// Preview Changes submits the form too, and saves nothing.
+				if (
+					contract.CORE_PREVIEW_VALUE ===
+					$( `#${ contract.CORE_PREVIEW_FIELD }` ).val()
+				) {
+					return;
+				}
+				if ( ! edited( box, slug, parent ) ) {
+					return;
+				}
+				// Whether the server serves the type's old URLs.
+				const message = classicConfirm(
+					count,
+					'1' === box.dataset.capped,
+					'1' === box.dataset.served
+				);
+				// eslint-disable-next-line no-alert
+				if ( ! window.confirm( message ) ) {
+					event.preventDefault();
+				}
 			}
-			// Preview Changes submits the form too, and saves nothing.
-			if (
-				contract.CORE_PREVIEW_VALUE ===
-				$( `#${ contract.CORE_PREVIEW_FIELD }` ).val()
-			) {
-				return;
-			}
-			if ( ! edited( box, slug, parent ) ) {
-				return;
-			}
-			// Whether the server serves the type's old URLs.
-			const message = classicConfirm(
-				count,
-				'1' === box.dataset.capped,
-				'1' === box.dataset.served
-			);
-			// eslint-disable-next-line no-alert
-			if ( ! window.confirm( message ) ) {
-				event.preventDefault();
-			}
-		}
+		)
 	);
 } );
