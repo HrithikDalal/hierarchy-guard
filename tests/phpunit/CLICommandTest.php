@@ -14,6 +14,7 @@ use HierarchyGuard\Batch\Processor;
 use HierarchyGuard\Batch\Queue;
 use HierarchyGuard\Ledger;
 use HierarchyGuard\Plugin;
+use HierarchyGuard\Settings;
 use HierarchyGuard\Trash\Change_Log;
 use HierarchyGuard\Trash\Mover;
 use HierarchyGuard\Trash\Operations;
@@ -81,7 +82,7 @@ final class CLICommandTest extends WP_UnitTestCase {
 			)
 		);
 		$this->assertSame(
-			[ 'Moved 4 subpages back under page 12.', 'Could not move 2 subpages back under page 12; they are where they were.' ],
+			[ 'Moved 4 subpages back under page 12.', 'Could not bring back 2 subpages of page 12; they are where they were.' ],
 			CLI_Command::describe(
 				$this->job(
 					Operations::TYPE_RESTORE,
@@ -94,7 +95,7 @@ final class CLICommandTest extends WP_UnitTestCase {
 			)
 		);
 		$this->assertSame(
-			[ 'Could not move 1 subpage back under page 12; it is where it was.' ],
+			[ 'Could not bring back 1 subpage of page 12; it is where it was.' ],
 			CLI_Command::describe( $this->job( Operations::TYPE_RESTORE, 0, [ 'left' => 1 ] ) )
 		);
 	}
@@ -117,6 +118,47 @@ final class CLICommandTest extends WP_UnitTestCase {
 		preg_match( '/@subcommand (\S+)/', (string) ( new \ReflectionMethod( CLI_Command::class, 'process_jobs' ) )->getDocComment(), $sub );
 		$this->assertSame( 'wp ' . $names[0] . ' ' . ( $sub[1] ?? '' ), CLI_Command::PROCESS_JOBS );
 		$this->assertSame( 'wp hierarchy-guard process-jobs', CLI_Command::PROCESS_JOBS );
+	}
+
+	/**
+	 * In a process of its own, so the stub WP-CLI and the constant it sets
+	 * never reach another test.
+	 *
+	 * @runInSeparateProcess
+	 * @preserveGlobalState disabled
+	 */
+	public function test_a_restore_under_wp_cli_says_which_subpages_another_plugin_kept_in_the_trash(): void {
+		require_once __DIR__ . '/stubs/wp-cli.php';
+		define( 'WP_CLI', true ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- WP-CLI's own constant, which the plugin checks.
+		add_filter( 'hierarchy_guard_trash_policy', static fn(): string => Settings::POLICY_TRASH_CHILDREN );
+		$about = self::factory()->post->create( [ 'post_type' => 'page' ] );
+		self::factory()->post->create(
+			[
+				'post_type'   => 'page',
+				'post_parent' => $about,
+			]
+		);
+		$kept = self::factory()->post->create(
+			[
+				'post_type'   => 'page',
+				'post_parent' => $about,
+			]
+		);
+		wp_set_current_user( self::factory()->user->create( [ 'role' => 'administrator' ] ) );
+		wp_trash_post( $about );
+		add_filter( 'pre_untrash_post', static fn( $untrash, $post ) => (int) $post->ID === $kept ? true : $untrash, 10, 2 );
+		WP_CLI::$lines = [];
+
+		wp_untrash_post( $about );
+
+		$this->assertSame( 'trash', get_post_status( $kept ), 'Precondition: the filter kept it in the Trash.' );
+		$this->assertSame(
+			[
+				"Restored 1 subpage of page {$about} from the trash.",
+				"Could not bring back 1 subpage of page {$about}; it is where it was.",
+			],
+			WP_CLI::$lines
+		);
 	}
 
 	/**
