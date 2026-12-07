@@ -13,6 +13,7 @@ use HierarchyGuard\Edge_Purge;
 use HierarchyGuard\Ledger;
 use HierarchyGuard\Paths;
 use HierarchyGuard\Post_Types;
+use HierarchyGuard\Read_Failed;
 use HierarchyGuard\Recent_Records;
 use HierarchyGuard\Root_List;
 use HierarchyGuard\Settings;
@@ -416,19 +417,20 @@ final class LedgerTest extends WP_UnitTestCase {
 		$this->assertTrue( $this->ledger->set_target( 'page', 'section', 0, '', 302 ), 'A root-list entry\'s override.' );
 	}
 
-	public function test_a_read_of_an_override_that_fails_is_not_kept_as_none(): void {
-		global $wpdb;
+	public function test_a_read_of_an_override_that_fails_is_reported_and_not_kept(): void {
 		$this->ledger->record( $this->about, 'old-about' );
 		$this->ledger->set_target( 'page', 'old-about', $this->about, 'https://example.org/new/', 302 );
-		$key    = Ledger::target_key( 'page', 'old-about' );
-		$break  = static fn( string $query ): string => str_starts_with( $query, 'SELECT meta_value FROM' ) && str_contains( $query, $key ) ? 'SELECT nope FROM nowhere' : $query;
-		$errors = $wpdb->suppress_errors( true );
-		add_filter( 'query', $break );
-		$failed = $this->ledger->target( 'page', 'old-about', $this->about );
-		remove_filter( 'query', $break );
-		$wpdb->suppress_errors( $errors );
+		$key  = Ledger::target_key( 'page', 'old-about' );
+		$read = static fn( string $query ): bool => str_starts_with( $query, 'SELECT meta_value FROM' ) && str_contains( $query, $key );
 
-		$this->assertNull( $failed, 'A read that failed finds no override for this load.' );
+		$failed = false;
+		try {
+			Harness::while_failing( $read, fn() => $this->ledger->target( 'page', 'old-about', $this->about ) );
+		} catch ( Read_Failed ) {
+			$failed = true;
+		}
+		$this->assertTrue( $failed, 'A read that failed is no answer, not "no override".' );
+
 		$this->assertSame(
 			[
 				'url'  => 'https://example.org/new/',
@@ -436,6 +438,35 @@ final class LedgerTest extends WP_UnitTestCase {
 			],
 			$this->ledger->target( 'page', 'old-about', $this->about ),
 			'The next read reads again: the failure was not cached.'
+		);
+	}
+
+	public function test_a_lookup_of_holders_that_fails_is_reported_and_not_kept(): void {
+		$team = self::factory()->post->create(
+			[
+				'post_type' => 'page',
+				'post_name' => 'team',
+			]
+		);
+		$this->ledger->record( $team, 'company/team' );
+		$this->ledger->record_root( 'page', 'company' );
+		$seek = static fn( string $query ): bool => str_starts_with( $query, 'SELECT pm.meta_key, pm.post_id FROM' );
+
+		$failed = false;
+		try {
+			Harness::while_failing( $seek, fn() => $this->ledger->find_prefixes( 'page', 'company/team' ) );
+		} catch ( Read_Failed ) {
+			$failed = true;
+		}
+		$this->assertTrue( $failed, 'A lookup that failed is no answer, not "only the root list holds these".' );
+
+		$this->assertSame(
+			[
+				'company/team' => $team,
+				'company'      => 0,
+			],
+			$this->ledger->find_prefixes( 'page', 'company/team' ),
+			'The next lookup reads again: the failure was not cached.'
 		);
 	}
 

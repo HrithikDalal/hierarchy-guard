@@ -647,6 +647,136 @@ final class ServerTest extends WP_UnitTestCase {
 		$this->assertSame( 302, $target['status'], 'Browsers must not keep it: a restore moves team back.' );
 	}
 
+	public function test_a_request_whose_holder_lookup_fails_sends_nothing_and_keeps_nothing(): void {
+		$ledger = new Ledger();
+		$ledger->record( $this->team, 'old/team' );
+		$ledger->record_root( 'page', 'old' );
+		// The page the root list would lead /old/team/ to, were the longer prefix passed over.
+		self::factory()->post->create(
+			[
+				'post_type' => 'page',
+				'post_name' => 'team',
+			]
+		);
+		$seek = static fn( string $query ): bool => str_starts_with( $query, 'SELECT pm.meta_key, pm.post_id FROM' );
+
+		$this->go_to( '/old/team/' );
+		$this->assertNull( Harness::while_failing( $seek, [ $this->server, 'target_for_current_request' ] ), 'A lookup that failed sends nothing: WordPress\'s own 404 stands.' );
+
+		$this->go_to( '/old/team/' );
+		$this->assertSame(
+			[
+				'url'    => home_url( '/company/about/team/' ),
+				'status' => 301,
+			],
+			$this->server->target_for_current_request(),
+			'The next request looks again: the failure was not kept.'
+		);
+	}
+
+	public function test_a_request_whose_override_read_fails_sends_nothing(): void {
+		$ledger = new Ledger();
+		$ledger->record( $this->about, 'old-offers' );
+		$ledger->set_target( 'page', 'old-offers', $this->about, 'https://shop.example.com/sale/', 302 );
+		$key  = Ledger::target_key( 'page', 'old-offers' );
+		$read = static fn( string $query ): bool => str_starts_with( $query, 'SELECT meta_value FROM' ) && str_contains( $query, $key );
+
+		$this->go_to( '/old-offers/' );
+		$this->assertNull( Harness::while_failing( $read, [ $this->server, 'target_for_current_request' ] ), 'Not the holder page with a 301: the record\'s URL and code were never read.' );
+
+		$this->go_to( '/old-offers/' );
+		$this->assertSame(
+			[
+				'url'    => 'https://shop.example.com/sale/',
+				'status' => 302,
+			],
+			$this->server->target_for_current_request(),
+			'The next request reads it again.'
+		);
+	}
+
+	public function test_a_request_whose_check_for_a_holder_in_the_trash_fails_sends_nothing(): void {
+		global $wpdb;
+
+		// A trashed page held /old-x/ and its subpages moved up: the root list answers, and a restore could undo it.
+		$ledger = new Ledger();
+		$gone   = self::factory()->post->create(
+			[
+				'post_type' => 'page',
+				'post_name' => 'x',
+			]
+		);
+		$ledger->record( $gone, 'old-x' );
+		$wpdb->update( $wpdb->posts, [ 'post_status' => 'trash' ], [ 'ID' => $gone ] );
+		clean_post_cache( $gone );
+		$ledger->record_root( 'page', 'old-x' );
+		self::factory()->post->create(
+			[
+				'post_type' => 'page',
+				'post_name' => 'team',
+			]
+		);
+		$check = static fn( string $query ): bool => str_starts_with( $query, 'SELECT 1 FROM' ) && str_contains( $query, "p.post_status = 'trash' LIMIT 1" );
+
+		$this->go_to( '/old-x/team/' );
+		$this->assertSame( 302, $this->server->target_for_current_request()['status'], 'Precondition: a redirect a restore could undo.' );
+
+		$this->assertNull( Harness::while_failing( $check, [ $this->server, 'target_for_current_request' ] ), 'Not a 301 that browsers keep after the restore.' );
+	}
+
+	/**
+	 * The reads that tell whether an exact old path a page in the trash
+	 * holds is left alone.
+	 *
+	 * @return array<string,array{0:callable}>
+	 */
+	public static function failing_trash_reads(): array {
+		return [
+			'the posts in the trash that hold it' => [ static fn( string $query ): bool => str_starts_with( $query, 'SELECT pm.post_id FROM' ) && str_contains( $query, "p.post_status = 'trash'" ) ],
+			'whether its newest entry is theirs'  => [ static fn( string $query ): bool => str_starts_with( $query, 'SELECT p.post_status FROM' ) ],
+		];
+	}
+
+	/**
+	 * @dataProvider failing_trash_reads
+	 *
+	 * @param callable $read Whether a query fails.
+	 */
+	public function test_a_request_whose_read_of_the_trash_s_hold_fails_sends_nothing( callable $read ): void {
+		global $wpdb;
+
+		// About held /old-path/, then a page now in the trash took it: the old URL is left alone while a restore could take it back.
+		$ledger = new Ledger();
+		$ledger->record( $this->about, 'old-path' );
+		$gone = self::factory()->post->create(
+			[
+				'post_type' => 'page',
+				'post_name' => 'gone',
+			]
+		);
+		$ledger->record( $gone, 'old-path' );
+		$wpdb->update( $wpdb->posts, [ 'post_status' => 'trash' ], [ 'ID' => $gone ] );
+		clean_post_cache( $gone );
+
+		$this->go_to( '/old-path/' );
+		$this->assertNull( $this->server->target_for_current_request(), 'Precondition: left alone.' );
+
+		$this->assertNull( Harness::while_failing( $read, [ $this->server, 'target_for_current_request' ] ), 'Not a redirect to About, which a restore would make wrong.' );
+	}
+
+	public function test_a_url_target_whose_chained_check_fails_is_not_sent(): void {
+		$ledger = new Ledger();
+		$ledger->record( $this->about, 'old-a' );
+		$ledger->set_target( 'page', 'old-a', $this->about, home_url( '/careers/' ), 0 );
+		$careers = Ledger::key( 'page', 'careers' );
+		$seek    = static fn( string $query ): bool => str_starts_with( $query, 'SELECT pm.meta_key, pm.post_id FROM' ) && str_contains( $query, $careers );
+
+		$this->go_to( '/old-a/' );
+		$this->assertSame( home_url( '/careers/' ), $this->server->target_for_current_request()['url'], 'Precondition: /careers/ is no old URL, so it is sent.' );
+
+		$this->assertNull( Harness::while_failing( $seek, [ $this->server, 'target_for_current_request' ] ), 'Whether /careers/ is another old URL was never read.' );
+	}
+
 	public function test_a_url_target_is_sent_for_its_exact_old_url_only(): void {
 		$ledger = new Ledger();
 		$ledger->record( $this->company, 'old/sub' );

@@ -1008,6 +1008,46 @@ final class RecordsTest extends WP_UnitTestCase {
 		$this->assertTrue( $this->records->save( $record['id'], '/elsewhere/', 0 ), 'A URL on this site nothing redirects.' );
 	}
 
+	public function test_a_url_save_whose_check_for_another_old_url_fails_says_it_was_not_saved_and_writes_nothing(): void {
+		update_option( Settings::OPTION, [ 'serve_redirects' => true ] );
+		$this->ledger->record( $this->ids['about'], 'old-a' );
+		$this->ledger->record( $this->ids['team'], 'old-b' );
+		$old_b = Ledger::key( 'page', 'old-b' );
+		$seek  = static fn( string $query ): bool => str_starts_with( $query, 'SELECT pm.meta_key, pm.post_id FROM' ) && str_contains( $query, $old_b );
+
+		$result = Harness::while_failing( $seek, fn() => $this->records->save( Records::id( $this->ids['about'], 'page', 'old-a' ), '/old-b/', 0 ) );
+
+		$this->assertInstanceOf( WP_Error::class, $result, 'Not saved as if /old-b/ were no old URL: that was never read.' );
+		$this->assertSame( Records::ERROR_NOT_SAVED, $result->get_error_code() );
+		$this->assertNull( $this->ledger->target( 'page', 'old-a', $this->ids['about'] ), 'Nothing written.' );
+	}
+
+	public function test_a_move_whose_read_of_the_new_page_s_override_fails_says_it_was_not_saved_and_moves_nothing(): void {
+		$this->ledger->record( $this->ids['history'], 'old-history' );
+		$this->ledger->set_target( 'page', 'old-history', $this->ids['history'], 'https://archive.example.org/', 302 );
+		$team = $this->ids['team'];
+		$read = static fn( string $query ): bool => str_starts_with( $query, 'SELECT meta_value FROM' ) && str_contains( $query, 'post_id = ' . $team . ' ' );
+
+		$result = Harness::while_failing( $read, fn() => $this->records->save( Records::id( $this->ids['history'], 'page', 'old-history' ), get_permalink( $team ), 301 ) );
+
+		$this->assertInstanceOf( WP_Error::class, $result, 'Nothing to take back from if the move then failed.' );
+		$this->assertSame( Records::ERROR_NOT_SAVED, $result->get_error_code() );
+		$this->assert_kept_on_history_alone( 'Read before any write, so nothing moved.' );
+	}
+
+	public function test_a_row_whose_check_for_another_old_url_fails_reads_as_the_rest_of_its_checks_say(): void {
+		update_option( Settings::OPTION, [ 'serve_redirects' => true ] );
+		$this->ledger->record( $this->ids['about'], 'old-a' );
+		$this->ledger->set_target( 'page', 'old-a', $this->ids['about'], home_url( '/old-b/' ), 0 );
+		$this->ledger->record( $this->ids['team'], 'old-b' );
+		$old_b = Ledger::key( 'page', 'old-b' );
+		$seek  = static fn( string $query ): bool => str_starts_with( $query, 'SELECT pm.meta_key, pm.post_id FROM' ) && str_contains( $query, $old_b );
+		$this->assertSame( Records::STATUS_CHAINED, $this->statuses_by_old()['/old-a/'], 'Precondition.' );
+		wp_cache_flush();
+
+		$this->assertSame( Records::STATUS_ACTIVE, Harness::while_failing( $seek, fn() => $this->statuses_by_old()['/old-a/'] ), 'The list still renders; the server itself sends nothing on such a failure.' );
+	}
+
 	public function test_a_loop_formed_after_both_saves_is_stopped_by_the_server(): void {
 		update_option( Settings::OPTION, [ 'serve_redirects' => true ] );
 		$post  = self::factory()->post->create( [ 'post_name' => 'p' ] );

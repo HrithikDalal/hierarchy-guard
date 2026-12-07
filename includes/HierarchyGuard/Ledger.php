@@ -427,6 +427,7 @@ final class Ledger {
 	 * @param string $post_type Post type name.
 	 * @param string $path      Normalized path.
 	 * @return int|null Post ID, 0 when the path is in the root list, null when unknown.
+	 * @throws Read_Failed When the lookup failed.
 	 */
 	public function find( string $post_type, string $path ): ?int {
 		return '' === $path ? null : $this->find_prefixes( $post_type, $path )[ $path ];
@@ -439,6 +440,7 @@ final class Ledger {
 	 * @param string $post_type Post type name.
 	 * @param string $path      Normalized path.
 	 * @return array<string,int|null> By prefix, the path itself first: post ID, 0 for the root list, null when unknown.
+	 * @throws Read_Failed When the lookup failed.
 	 */
 	public function find_prefixes( string $post_type, string $path ): array {
 		$out = [];
@@ -456,11 +458,13 @@ final class Ledger {
 	 * what a one-segment one does, and a path of any depth costs a bounded
 	 * query, cache entry and memory per call. A caller that needs a shorter
 	 * prefix than those answered asks again from it, so every depth is
-	 * looked up. The holders' status is not read here: see answer().
+	 * looked up. The holders' status is not read here: see answer(). A
+	 * lookup that failed is thrown, and nothing is cached.
 	 *
 	 * @param string $post_type Post type name.
 	 * @param string $path      Normalized path.
 	 * @return array<string,int|null> By prefix, the path itself first: the live holder, else one in the trash; 0 for the root list; null when unknown.
+	 * @throws Read_Failed When the lookup failed.
 	 */
 	public function holders( string $post_type, string $path ): array {
 		if ( '' === $path ) {
@@ -524,6 +528,7 @@ final class Ledger {
 	 * @param string $post_type Post type name.
 	 * @param string $path      Normalized path.
 	 * @return bool
+	 * @throws Read_Failed When the query failed.
 	 */
 	public static function held_in_trash( string $post_type, string $path ): bool {
 		global $wpdb;
@@ -532,12 +537,14 @@ final class Ledger {
 			return false;
 		}
 
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Seek on the meta_key index that stops at the first page in the trash; only for a 404.
-		return null !== $wpdb->get_var(
-			$wpdb->prepare(
-				"SELECT 1 FROM {$wpdb->postmeta} pm INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id WHERE pm.meta_key = %s AND p.post_type = %s AND p.post_status = 'trash' LIMIT 1",
-				self::key( $post_type, $path ),
-				$post_type
+		return self::looked_up(
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Seek on the meta_key index that stops at the first page in the trash; only for a 404.
+			static fn(): bool => null !== $wpdb->get_var(
+				$wpdb->prepare(
+					"SELECT 1 FROM {$wpdb->postmeta} pm INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id WHERE pm.meta_key = %s AND p.post_type = %s AND p.post_status = 'trash' LIMIT 1",
+					self::key( $post_type, $path ),
+					$post_type
+				)
 			)
 		);
 	}
@@ -549,6 +556,7 @@ final class Ledger {
 	 * @param string $post_type Post type name.
 	 * @param string $path      Normalized path.
 	 * @return int[]
+	 * @throws Read_Failed When the query failed.
 	 */
 	public static function trashed_holders( string $post_type, string $path ): array {
 		global $wpdb;
@@ -557,12 +565,14 @@ final class Ledger {
 			return [];
 		}
 
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Seek on the meta_key index, bounded by the holders of one path; only for a 404.
-		$ids = $wpdb->get_col(
-			$wpdb->prepare(
-				"SELECT pm.post_id FROM {$wpdb->postmeta} pm INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id WHERE pm.meta_key = %s AND p.post_type = %s AND p.post_status = 'trash'",
-				self::key( $post_type, $path ),
-				$post_type
+		$ids = self::looked_up(
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Seek on the meta_key index, bounded by the holders of one path; only for a 404.
+			static fn(): array => $wpdb->get_col(
+				$wpdb->prepare(
+					"SELECT pm.post_id FROM {$wpdb->postmeta} pm INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id WHERE pm.meta_key = %s AND p.post_type = %s AND p.post_status = 'trash'",
+					self::key( $post_type, $path ),
+					$post_type
+				)
 			)
 		);
 
@@ -578,6 +588,7 @@ final class Ledger {
 	 * @param string $post_type Post type name.
 	 * @param string $path      Normalized path.
 	 * @return bool
+	 * @throws Read_Failed When the query failed.
 	 */
 	public static function newest_in_trash( string $post_type, string $path ): bool {
 		global $wpdb;
@@ -586,12 +597,14 @@ final class Ledger {
 			return false;
 		}
 
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Seek on the meta_key index that stops at the newest entry; only for a 404.
-		return 'trash' === $wpdb->get_var(
-			$wpdb->prepare(
-				"SELECT p.post_status FROM {$wpdb->postmeta} pm INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id WHERE pm.meta_key = %s AND p.post_type = %s ORDER BY pm.meta_id DESC LIMIT 1",
-				self::key( $post_type, $path ),
-				$post_type
+		return self::looked_up(
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Seek on the meta_key index that stops at the newest entry; only for a 404.
+			static fn(): bool => 'trash' === $wpdb->get_var(
+				$wpdb->prepare(
+					"SELECT p.post_status FROM {$wpdb->postmeta} pm INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id WHERE pm.meta_key = %s AND p.post_type = %s ORDER BY pm.meta_id DESC LIMIT 1",
+					self::key( $post_type, $path ),
+					$post_type
+				)
 			)
 		);
 	}
@@ -601,13 +614,14 @@ final class Ledger {
 	 * WordPress import, as Overrides::from_store() reads it: a URL target, a
 	 * chosen code, or both. A post's record keeps it in the
 	 * sibling meta row with the entry's hash, read with one seek and cached
-	 * until the ledger changes, unless the read failed, which reads as none
-	 * and is read again next time; a root-list entry's is read from Root_List.
+	 * until the ledger changes; a read that failed is thrown, and nothing is
+	 * cached. A root-list entry's is read from Root_List.
 	 *
 	 * @param string $post_type Post type name.
 	 * @param string $path      Normalized path.
 	 * @param int    $holder    The post that holds the record, 0 for the root list.
 	 * @return array{url:string,code:int}|null Null when the record has no override.
+	 * @throws Read_Failed When the query failed.
 	 */
 	public function target( string $post_type, string $path, int $holder ): ?array {
 		global $wpdb;
@@ -623,11 +637,7 @@ final class Ledger {
 		}
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Point lookup on the post_id index, one row; cached below.
-		$read = self::checked( static fn(): array => [ $wpdb->get_var( $wpdb->prepare( "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s LIMIT 1", $holder, self::target_key( $post_type, $path ) ) ) ] );
-		if ( null === $read ) {
-			// A read that failed is no answer: nothing is cached, and the next request reads again.
-			return Overrides::from_store( null );
-		}
+		$read   = self::looked_up( static fn(): array => [ $wpdb->get_var( $wpdb->prepare( "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s LIMIT 1", $holder, self::target_key( $post_type, $path ) ) ) ] );
 		$target = null === $read[0] ? null : maybe_unserialize( (string) $read[0] );
 		// phpcs:ignore WordPressVIPMinimum.Performance.LowExpiryCacheTime.CacheTimeUndetermined -- CACHE_TTL is 12 hours, well above 300 seconds.
 		wp_cache_set( $cache_key, [ 'target' => $target ], self::CACHE_GROUP, self::CACHE_TTL );
@@ -733,6 +743,22 @@ final class Ledger {
 	}
 
 	/**
+	 * What an old-URL lookup read, through checked(): one that failed is
+	 * thrown, not answered, so it is neither cached nor acted on.
+	 *
+	 * @param callable $read As for checked().
+	 * @return mixed
+	 * @throws Read_Failed When the database reported an error.
+	 */
+	private static function looked_up( callable $read ) {
+		$result = self::checked( $read );
+		if ( null === $result ) {
+			throw new Read_Failed( 'A ledger lookup failed.' );
+		}
+		return $result;
+	}
+
+	/**
 	 * Index seeks on the hashed keys of several paths, in one query: for
 	 * each, a live holder first, newest entry first. A post in the trash
 	 * comes back only when no live post holds the key; find() then answers
@@ -741,6 +767,7 @@ final class Ledger {
 	 * @param string   $post_type Post type name.
 	 * @param string[] $paths     Normalized paths, as a list.
 	 * @return array<int,int|null> Holder or null, in the order of $paths.
+	 * @throws Read_Failed When the query failed.
 	 */
 	private function seek( string $post_type, array $paths ): array {
 		global $wpdb;
@@ -751,10 +778,10 @@ final class Ledger {
 		}
 		$placeholders = implode( ',', array_fill( 0, count( $index ), '%s' ) );
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare,WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- $placeholders holds only %s, one per path, and the values come as one array; seeks on the meta_key index, cached by the caller.
-		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT pm.meta_key, pm.post_id FROM {$wpdb->postmeta} pm INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id WHERE pm.meta_key IN ( {$placeholders} ) AND p.post_type = %s ORDER BY ( p.post_status = 'trash' ) ASC, pm.meta_id DESC", array_merge( array_keys( $index ), [ $post_type ] ) ), ARRAY_A );
+		$rows = self::looked_up( static fn(): array => (array) $wpdb->get_results( $wpdb->prepare( "SELECT pm.meta_key, pm.post_id FROM {$wpdb->postmeta} pm INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id WHERE pm.meta_key IN ( {$placeholders} ) AND p.post_type = %s ORDER BY ( p.post_status = 'trash' ) ASC, pm.meta_id DESC", array_merge( array_keys( $index ), [ $post_type ] ) ), ARRAY_A ) );
 
 		$found = array_fill( 0, count( $paths ), null );
-		foreach ( (array) $rows as $row ) {
+		foreach ( $rows as $row ) {
 			$i = $index[ (string) $row['meta_key'] ] ?? null;
 			if ( null !== $i && null === $found[ $i ] ) {
 				$found[ $i ] = (int) $row['post_id'];
