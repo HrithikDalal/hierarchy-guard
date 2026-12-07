@@ -622,6 +622,24 @@ final class RecordsTest extends WP_UnitTestCase {
 		$this->assertSame( [ 'old-history' ], $this->ledger->paths_for( $this->ids['team'] ) );
 	}
 
+	public function test_a_refused_move_onto_a_page_that_held_the_path_with_no_override_leaves_it_with_none(): void {
+		$this->ledger->record( $this->ids['history'], 'old-history' );
+		$this->ledger->record( $this->ids['team'], 'old-history' );
+		$history = $this->ids['history'];
+		$refuse  = static fn( $check, $object_id, $meta_key ) => $history === (int) $object_id && str_starts_with( (string) $meta_key, Ledger::KEY_PREFIX ) ? false : $check;
+		add_filter( 'delete_post_metadata', $refuse, 20, 3 );
+
+		$result = $this->records->save( Records::id( $history, 'page', 'old-history' ), get_permalink( $this->ids['team'] ), 301 );
+		remove_filter( 'delete_post_metadata', $refuse, 20 );
+
+		$this->assertInstanceOf( \WP_Error::class, $result );
+		$this->assertSame( Records::ERROR_NOT_SAVED, $result->get_error_code() );
+		$this->assertNull( $this->ledger->target( 'page', 'old-history', $this->ids['team'] ), 'Team had none, so it has none: Automatic, not a chosen 301.' );
+		$this->assertFalse( metadata_exists( 'post', $this->ids['team'], Ledger::target_key( 'page', 'old-history' ) ) );
+		$this->assertSame( [ 'old-history' ], $this->ledger->paths_for( $history ) );
+		$this->assertSame( [ 'old-history' ], $this->ledger->paths_for( $this->ids['team'] ) );
+	}
+
 	public function test_a_move_whose_take_back_is_refused_too_leaves_the_new_page_holding_the_path_beside_the_old_record(): void {
 		$this->ledger->record( $this->ids['history'], 'old-history' );
 		$this->ledger->set_target( 'page', 'old-history', $this->ids['history'], 'https://archive.example.org/', 302 );
