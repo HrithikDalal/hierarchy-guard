@@ -5,6 +5,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import config from '../../common/config';
 import {
+	confirmButton,
 	dialogSentence,
 	exampleOf,
 	linkWithChoice,
@@ -434,5 +435,39 @@ describe( 'a row title', () => {
 		).toBe(
 			'“Team” has 1,000+ subpages. That’s more than 1,000, so they’ll move up one level instead of going to the Trash.'
 		);
+	} );
+} );
+
+describe( 'the dialog’s Move to Trash button', () => {
+	const preview = { pages: [ page( 'reparent' ) ] };
+
+	it( 'waits for the preview, or its failure', () => {
+		expect( confirmButton( null, false, false ) ).toEqual( {
+			disabled: true,
+			'aria-disabled': undefined,
+			isBusy: false,
+		} );
+		expect( confirmButton( preview, false, false ) ).toEqual( {
+			disabled: false,
+			'aria-disabled': undefined,
+			isBusy: false,
+		} );
+		expect( confirmButton( null, true, false ).disabled ).toBe( false );
+	} );
+
+	it( 'keeps the keyboard while it trashes: unavailable, not disabled', () => {
+		expect( confirmButton( preview, false, true ) ).toEqual( {
+			disabled: false,
+			'aria-disabled': true,
+			isBusy: true,
+		} );
+		expect(
+			confirmButton( null, false, true ),
+			'Sent at once when the subpages had gone.'
+		).toEqual( {
+			disabled: false,
+			'aria-disabled': true,
+			isBusy: true,
+		} );
 	} );
 } );

@@ -16,6 +16,7 @@ import config from '../common/config';
 import { deniedSentence, dialogTitle, previewError } from '../common/copy';
 import Url from '../common/url';
 import {
+	confirmButton,
 	dialogSentence,
 	exampleOf,
 	openingPolicy,
@@ -239,6 +240,10 @@ export default function TrashDialog( {
 			capped,
 		} );
 	const confirm = ( chosen ) => {
+		// The button stays focusable while busy, so a press then does nothing.
+		if ( busy ) {
+			return;
+		}
 		setBusy( true );
 		onConfirm( chosen );
 	};
@@ -305,8 +310,7 @@ export default function TrashDialog( {
 				<Button
 					variant="primary"
 					isDestructive
-					isBusy={ busy }
-					disabled={ ( ! preview && ! failed ) || busy }
+					{ ...confirmButton( preview, failed, busy ) }
 					onClick={ () => confirm( policy ) }
 				>
 					{ __( 'Move to Trash', 'hierarchy-guard' ) }
