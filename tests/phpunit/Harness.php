@@ -105,6 +105,41 @@ final class Harness {
 	}
 
 	/**
+	 * Runs code while the database connection is gone and can't be made
+	 * again, past the start of template_redirect, as the server runs: core's
+	 * wpdb then answers every query false without an error message, for
+	 * once template_redirect has begun it no longer stops the request. The
+	 * connection, still in its test transaction, is put back after.
+	 *
+	 * @param callable $run The code to run.
+	 * @return mixed What $run returned.
+	 */
+	public static function while_disconnected( callable $run ) {
+		global $wpdb, $wp_actions;
+
+		$dbh     = $wpdb->dbh;
+		$ready   = $wpdb->ready;
+		$retries = $wpdb->reconnect_retries;
+		$started = $wp_actions['template_redirect'] ?? null;
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Counted as begun, as for the server's own callback, and put back below.
+		$wp_actions['template_redirect'] = max( 1, (int) $started );
+		$wpdb->reconnect_retries         = 0;
+		$wpdb->dbh                       = null;
+		try {
+			return $run();
+		} finally {
+			$wpdb->dbh               = $dbh;
+			$wpdb->ready             = $ready;
+			$wpdb->reconnect_retries = $retries;
+			if ( null === $started ) {
+				unset( $wp_actions['template_redirect'] );
+			} else {
+				$wp_actions['template_redirect'] = $started; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Put back as it was.
+			}
+		}
+	}
+
+	/**
 	 * Sets a private property.
 	 *
 	 * @param string      $class_name Class.

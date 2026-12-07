@@ -441,6 +441,30 @@ final class LedgerTest extends WP_UnitTestCase {
 		);
 	}
 
+	public function test_a_read_of_an_override_whose_connection_is_lost_is_reported_and_not_kept(): void {
+		// With no connection, core's escaping says so too, as it would in the request.
+		$this->setExpectedIncorrectUsage( 'wpdb' );
+		$this->ledger->record( $this->about, 'old-about' );
+		$this->ledger->set_target( 'page', 'old-about', $this->about, 'https://example.org/new/', 302 );
+
+		$failed = false;
+		try {
+			Harness::while_disconnected( fn() => $this->ledger->target( 'page', 'old-about', $this->about ) );
+		} catch ( Read_Failed ) {
+			$failed = true;
+		}
+		$this->assertTrue( $failed, 'A query core answered false, with no error message, is no answer either.' );
+
+		$this->assertSame(
+			[
+				'url'  => 'https://example.org/new/',
+				'code' => 302,
+			],
+			$this->ledger->target( 'page', 'old-about', $this->about ),
+			'The next read reads again: nothing was cached.'
+		);
+	}
+
 	public function test_a_lookup_of_holders_that_fails_is_reported_and_not_kept(): void {
 		$team = self::factory()->post->create(
 			[
