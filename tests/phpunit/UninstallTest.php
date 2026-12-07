@@ -155,12 +155,12 @@ final class UninstallTest extends WP_UnitTestCase {
 			static function () use ( $root, $child ): void {
 				add_post_meta( $child, Ledger::key( 'page', 'old-root/child' ), 'old-root/child', true );
 				add_post_meta( $child, Ledger::target_key( 'page', 'old-root/child' ), 'https://example.org/', true );
-				add_post_meta( $child, Markers::moved_key( $root ), '1', true );
-				add_post_meta( $child, Markers::trashed_key( $root ), 'publish', true );
 				add_post_meta( $root, Markers::ALIASES, [ 'old-root' ], true );
 				add_post_meta( $child, Yoast::PENDING, '1', true );
 			}
 		);
+		Markers::add( $child, Markers::moved_key( $root ), Markers::encode_moved( 0, 'child', 'child', time() ) );
+		Markers::add( $child, Markers::trashed_key( $root ), 'publish' );
 		add_post_meta( $child, '_keep', 'kept', true );
 		$this->assertCount( 5, $this->own_keys( $child ), 'Precondition: the subpage holds five of the plugin\'s keys.' );
 		$this->assertCount( 1, $this->own_keys( $root ) );
