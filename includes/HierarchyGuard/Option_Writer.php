@@ -104,7 +104,7 @@ final class Option_Writer {
 	private static function read( string $option ): ?array {
 		$rows = self::fetch( $option );
 		if ( null === $rows ) {
-			self::stop_on_error( $option, true );
+			self::stop_on_error( $option );
 		}
 		return [] !== $rows ? [ 'option_value' => (string) $rows[0]['option_value'] ] : null;
 	}
@@ -146,25 +146,24 @@ final class Option_Writer {
 			$done = $wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND option_value = BINARY %s", maybe_serialize( $value ), $option, $row['option_value'] ) );
 		}
 		if ( false === $done ) {
-			self::stop_on_error( $option, true );
+			self::stop_on_error( $option );
 		}
 		return 1 === $done;
 	}
 
 	/**
-	 * Stops the write when the last query failed, with the database's error.
+	 * Stops the write of a query that failed, as its caller found by what
+	 * $wpdb->query() answered (Database_Read::rows()), with the database's
+	 * error when it gave one.
 	 *
 	 * @param string $option Option name.
-	 * @param bool   $failed Whether the query reported a failure.
-	 * @throws RuntimeException When it failed.
+	 * @throws RuntimeException Always.
 	 */
-	private static function stop_on_error( string $option, bool $failed = false ): void {
+	private static function stop_on_error( string $option ): void {
 		global $wpdb;
 
-		if ( $failed || '' !== (string) $wpdb->last_error ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Developer-facing; the background run passes it to wp_trigger_error(), which escapes it.
-			throw new RuntimeException( $option . ' could not be written: ' . (string) $wpdb->last_error );
-		}
+		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Developer-facing; the background run passes it to wp_trigger_error(), which escapes it.
+		throw new RuntimeException( $option . ' could not be written: ' . (string) $wpdb->last_error );
 	}
 
 	/**
