@@ -244,6 +244,64 @@ final class CLICommandTest extends WP_UnitTestCase {
 	}
 
 	/**
+	 * A trashed page with so many subpages that, one move per run, the
+	 * command's runs end before its job does.
+	 *
+	 * @param int $subpages Subpages, written in one insert.
+	 * @return int The trashed page.
+	 */
+	private function trashed_with_subpages( int $subpages ): int {
+		global $wpdb;
+		$root = self::factory()->post->create( [ 'post_type' => 'page' ] );
+		wp_update_post(
+			[
+				'ID'          => $root,
+				'post_status' => 'trash',
+			]
+		);
+		$rows = [];
+		for ( $i = 1; $i <= $subpages; $i++ ) {
+			$rows[] = $wpdb->prepare( "( %s, 'page', 'publish', %d, '', '', '', '', '', '' )", 'sub-' . $i, $root );
+		}
+		// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- Each row is prepared above.
+		$wpdb->query( "INSERT INTO {$wpdb->posts} ( post_name, post_type, post_status, post_parent, post_title, post_content, post_excerpt, to_ping, pinged, post_content_filtered ) VALUES " . implode( ',', $rows ) );
+		return $root;
+	}
+
+	/**
+	 * In a process of its own, so the stub WP-CLI it loads, and the memory
+	 * limit it sets, never reach another test.
+	 *
+	 * @runInSeparateProcess
+	 * @preserveGlobalState disabled
+	 */
+	public function test_a_job_still_queued_when_the_command_s_runs_end_is_warned_of_and_not_counted(): void {
+		require_once __DIR__ . '/stubs/wp-cli.php';
+		$queue = new Queue();
+		$root  = $this->trashed_with_subpages( 1002 );
+		$small = $this->trashed_with_subpages( 1 );
+		$queue->save( Operations::new_job( Operations::TYPE_REPARENT, $root, 'page', 0, [ 'to' => 0 ] ) );
+		$queue->save( Operations::new_job( Operations::TYPE_REPARENT, $small, 'page', 0, [ 'to' => 0 ] ) );
+		add_filter( 'hierarchy_guard_batch_threshold', static fn(): int => 1 );
+		// Memory use stays past 80% of the limit, so each run stops after one step.
+		ini_set( 'memory_limit', (string) (int) ( memory_get_usage() / 0.8 * 0.9 ) ); // phpcs:ignore WordPress.PHP.IniSet.memory_limit_Disallowed -- The run's memory check, in a process of its own.
+		$command = new CLI_Command( $queue, new Processor( $queue, new Operations( new Ledger(), new Mover() ), new Change_Log() ) );
+
+		$command->process_jobs( [], [ 'sleep' => '0' ] );
+
+		$this->assertSame(
+			[
+				"Warning: Page {$root}: its job is still queued; run this command again to finish it.",
+				"Moved 1 subpage of page {$small} to the top level.",
+				'Processed 1 job.',
+			],
+			WP_CLI::$lines,
+			'The job is passed over once, on the pass after a job finished too, and not counted as processed.'
+		);
+		$this->assertSame( [ $root ], $queue->roots(), 'The job is still queued.' );
+	}
+
+	/**
 	 * In a process of its own, so the stub WP-CLI it loads never reaches
 	 * another test.
 	 *
