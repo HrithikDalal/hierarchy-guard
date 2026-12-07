@@ -127,6 +127,7 @@ final class MetaBoxTest extends WP_UnitTestCase {
 		$html = $this->html( $this->ids['about'] );
 
 		$this->assertStringContainsString( '>Price &amp;times; 2</a>', $html, 'Its parent.' );
+		$this->assertStringContainsString( 'Trashing this page moves its 2 subpages under “Price &amp;times; 2”.', $html, 'The trash note.' );
 	}
 
 	public function test_a_parent_in_the_trash_is_not_linked(): void {

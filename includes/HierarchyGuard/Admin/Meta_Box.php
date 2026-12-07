@@ -92,7 +92,7 @@ final class Meta_Box {
 		self::parents( $data['ancestors'] );
 		self::subpages( $data );
 		if ( '' !== $data['trash_note'] ) {
-			echo '<p class="description">' . esc_html( $data['trash_note'] ) . '</p>';
+			echo '<p class="description">' . Overview::trash_note_html( $data, $post ) . '</p>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped by Overview::trash_note_html().
 		}
 		echo '</div>';
 	}
