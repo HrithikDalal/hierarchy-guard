@@ -22,7 +22,7 @@ import {
 } from '../common/change-notice';
 import config from '../common/config';
 import { countsLine, subpagesLabel, viewAllLabel } from '../common/copy';
-import { loadingText, speakLoading, waiting } from '../common/loading';
+import { loadingText, useSpokenLoading, waiting } from '../common/loading';
 import { needsHierarchy, saveStep } from './state';
 import { warningOf } from './warning';
 import RedirectsModal from '../common/redirects-modal';
@@ -371,7 +371,8 @@ function SaveWarning( { data, urlEdited } ) {
 
 /**
  * The panel's content: the error, the spinner until the hierarchy loads,
- * then what is above and below the page.
+ * then what is above and below the page. Core renders it only while the
+ * panel is on screen, so the spinner is said only then.
  *
  * @param {Object}      props       Props.
  * @param {Object|null} props.data  The hierarchy, or null.
@@ -379,10 +380,12 @@ function SaveWarning( { data, urlEdited } ) {
  * @return {Element} Content.
  */
 function PanelBody( { data, error } ) {
+	const spinning = waiting( true, data, error );
+	useSpokenLoading( spinning );
 	let body = null;
 	if ( data ) {
 		body = <Overview data={ data } />;
-	} else if ( ! error ) {
+	} else if ( spinning ) {
 		body = (
 			<>
 				<Spinner />
@@ -419,14 +422,6 @@ export default function HierarchyPlugin() {
 	);
 	const [ modal, setModal ] = useState( null );
 	useSaveNotice( { ...edited, load, baseline, setModal } );
-
-	// The spinner shows in the open panel until the hierarchy or an error does.
-	const spinning = waiting( supported && edited.opened, data, error );
-	useEffect( () => {
-		if ( spinning ) {
-			speakLoading();
-		}
-	}, [ spinning ] );
 
 	if ( ! supported ) {
 		return null;
