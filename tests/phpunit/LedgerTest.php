@@ -582,18 +582,67 @@ final class LedgerTest extends WP_UnitTestCase {
 		$this->assertTrue( Ledger::has_any_record(), 'The next load reads again.' );
 	}
 
-	public function test_a_lookup_reads_the_root_list_once_for_all_the_prefixes_it_reads(): void {
+	public function test_a_lookup_whose_root_list_read_fails_is_reported_and_not_kept(): void {
+		global $wpdb;
+		$team = self::factory()->post->create(
+			[
+				'post_type' => 'page',
+				'post_name' => 'team',
+			]
+		);
+		$this->ledger->record( $team, 'company/team' );
+		$this->ledger->record_root( 'page', 'company' );
+		// A page now in the trash held company too: the root list answers for it.
+		$gone = self::factory()->post->create(
+			[
+				'post_type' => 'page',
+				'post_name' => 'gone',
+			]
+		);
+		$this->ledger->record( $gone, 'company' );
+		$wpdb->update( $wpdb->posts, [ 'post_status' => 'trash' ], [ 'ID' => $gone ] );
+		clean_post_cache( $gone );
+		$read = static fn( string $query ): bool => str_contains( $query, "option_name = '" . Root_List::OPTION . "'" );
+
+		// The holders of company are cached once read; whether the root list answers for the one in the trash is read on each lookup.
+		$this->assertSame( [ 'company' => 0 ], $this->ledger->find_prefixes( 'page', 'company' ) );
+		foreach ( [
+			'holders'               => 'company/team',
+			'a holder in the trash' => 'company',
+		] as $what => $path ) {
+			wp_cache_delete( Root_List::OPTION, 'options' );
+			$thrown = false;
+			try {
+				Harness::while_failing( $read, fn() => $this->ledger->find_prefixes( 'page', $path ) );
+			} catch ( Read_Failed ) {
+				$thrown = true;
+			}
+			$this->assertTrue( $thrown, $what . ': not read as "the root list holds none".' );
+		}
+
+		$this->assertSame(
+			[
+				'company/team' => $team,
+				'company'      => 0,
+			],
+			$this->ledger->find_prefixes( 'page', 'company/team' ),
+			'The next lookup reads again: nothing was cached.'
+		);
+	}
+
+	public function test_a_lookup_reads_the_root_list_s_row_once_for_all_the_prefixes_it_reads(): void {
 		$this->ledger->record_root( 'page', 'old' );
 		$this->ledger->record_root( 'page', 'old/a/b' );
+		wp_cache_delete( Root_List::OPTION, 'options' );
 		$reads = 0;
-		$count = static function ( $value ) use ( &$reads ) {
-			++$reads;
-			return $value;
+		$count = static function ( string $query ) use ( &$reads ): string {
+			$reads += (int) str_contains( $query, "option_name = '" . Root_List::OPTION . "'" );
+			return $query;
 		};
-		add_filter( 'option_' . Root_List::OPTION, $count );
+		add_filter( 'query', $count );
 
 		$found = $this->ledger->find_prefixes( 'page', 'old/a/b/c/d' );
-		remove_filter( 'option_' . Root_List::OPTION, $count );
+		remove_filter( 'query', $count );
 
 		$this->assertSame(
 			[

@@ -33,12 +33,16 @@ final class BatchResolverTest extends WP_UnitTestCase {
 	}
 
 	public function test_a_view_reads_the_root_list_once_for_all_its_prefixes(): void {
+		$ledger = new Ledger();
+		$ledger->record_root( 'page', 'old' );
+		$ledger->record_root( 'page', 'old/a/b' );
+		wp_cache_delete( Root_List::OPTION, 'options' );
 		$reads = 0;
-		$list  = static function () use ( &$reads ): array {
-			++$reads;
-			return [ 'page' => [ 'old', 'old/a/b' ] ];
+		$count = static function ( string $query ) use ( &$reads ): string {
+			$reads += (int) str_contains( $query, "option_name = '" . Root_List::OPTION . "'" );
+			return $query;
 		};
-		add_filter( 'pre_option_' . Root_List::OPTION, $list );
+		add_filter( 'query', $count );
 		$none  = [
 			'live'    => 0,
 			'held'    => false,
@@ -54,7 +58,7 @@ final class BatchResolverTest extends WP_UnitTestCase {
 		$view  = new Prefetched_View( 'page', $facts );
 
 		$found = array_map( static fn( string $prefix ): ?int => $view->find( 'page', $prefix ), array_keys( $facts ) );
-		remove_filter( 'pre_option_' . Root_List::OPTION, $list );
+		remove_filter( 'query', $count );
 
 		$this->assertSame( [ Rules::ROOT, null, Rules::ROOT, null ], $found );
 		$this->assertSame( 1, $reads );
