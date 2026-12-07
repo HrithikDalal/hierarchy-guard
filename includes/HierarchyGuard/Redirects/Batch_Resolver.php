@@ -147,10 +147,12 @@ final class Batch_Resolver {
 	}
 
 	/**
-	 * What each path the type's records answer leads to once the types the
-	 * server tries before this one have had their turn: a post of another
-	 * type, or its URL target, when one of those redirects there, 0 when one
-	 * may, or else this type's own answer. Where another type decides, its
+	 * What each path the type's records answer leads to among the types the
+	 * server tries around this one: a post of another type, or its URL
+	 * target, when one tried before it redirects there, 0 when one may;
+	 * else this type's own answer; and when that is 0, what the first type
+	 * tried after it that leads anywhere answers, as the server goes on
+	 * past a type that leads nowhere. Where another type decides, its
 	 * record's chosen code and URL target, and whether a page in the trash
 	 * holds a prefix it used, replace this type's.
 	 *
@@ -161,16 +163,16 @@ final class Batch_Resolver {
 	 * @return array<string,int> The answers, by path.
 	 */
 	private static function tried_first( array $found, string $post_type, array &$held, array &$answers ): array {
-		[ $before, $asks ] = self::tried_before( $found, $post_type );
+		[ $around, $asks ] = self::tried_around( $found, $post_type );
 		$resolved          = [];
 		$how               = [];
 		foreach ( $asks as $type => $by_path ) {
 			$other             = [];
 			$resolved[ $type ] = self::run( array_map( 'strval', array_keys( $by_path ) ), (string) $type, $other, false, $how[ $type ]['held'], $how[ $type ]['answers'] );
 		}
-		foreach ( $before as $start => [ $list, $own ] ) {
+		foreach ( $around as $start => $candidates ) {
 			$by              = null;
-			$found[ $start ] = self::first_of( $list, $resolved, $own ? $found[ $start ] : 0, $by );
+			$found[ $start ] = self::first_around( $candidates, $resolved, $found[ $start ], $by );
 			if ( null !== $by ) {
 				// Another type's record decides how the server sends it.
 				[ $type, $path ] = $by;
@@ -183,50 +185,71 @@ final class Batch_Resolver {
 	}
 
 	/**
-	 * The candidates the server tries before this type's own, for each path
-	 * that leads to a post or URL, and every path of each other type to ask.
+	 * The candidates the server tries around this type's own, for each path
+	 * that leads to a post or URL, or to nothing, and every path of each
+	 * other type to ask. Those after this type's own are asked only for a
+	 * path its own answer leads nowhere: the server never reaches them for
+	 * the others.
 	 *
 	 * @param array<string,int> $found     This type's answers, by path.
 	 * @param string            $post_type Post type name.
-	 * @return array{0:array<string,array{0:array<int,array{0:string,1:string}>,1:bool}>,1:array<string,array<string,true>>} The candidates before, and whether this type's own comes after them, by path; the paths to ask by type.
+	 * @return array{0:array<string,array{0:array<int,array{0:string,1:string}>,1:bool,2:array<int,array{0:string,1:string}>}>,1:array<string,array<string,true>>} By path, the candidates before, whether this type's own is tried, and the candidates after; the paths to ask by type.
 	 */
-	private static function tried_before( array $found, string $post_type ): array {
-		$before = [];
+	private static function tried_around( array $found, string $post_type ): array {
+		$around = [];
 		$asks   = [];
 		foreach ( $found as $start => $target ) {
 			if ( $target < 0 && self::URL !== $target ) {
 				continue;
 			}
-			$start          = (string) $start;
-			[ $list, $own ] = self::candidates_before( $post_type, $start );
-			foreach ( $list as [ $type, $path ] ) {
+			$start                    = (string) $start;
+			[ $before, $own, $after ] = self::candidates_around( $post_type, $start );
+			$after                    = 0 === $target ? $after : [];
+			foreach ( array_merge( $before, $after ) as [ $type, $path ] ) {
 				$asks[ $type ][ $path ] = true;
 			}
-			if ( [] !== $list || ! $own ) {
-				$before[ $start ] = [ $list, $own ];
+			if ( [] !== $before || [] !== $after || ! $own ) {
+				$around[ $start ] = [ $before, $own, $after ];
 			}
 		}
-		return [ $before, $asks ];
+		return [ $around, $asks ];
 	}
 
 	/**
-	 * The type and path candidates the server tries for a request before
-	 * this type's own (Server::candidates()), and whether this type's own is
-	 * among them.
+	 * The type and path candidates the server tries for a request
+	 * (Server::candidates()), split at this type's own: those before it,
+	 * whether it is among them, and those after it.
 	 *
 	 * @param string $post_type Post type name.
 	 * @param string $start     Normalized old path.
-	 * @return array{0:array<int,array{0:string,1:string}>,1:bool}
+	 * @return array{0:array<int,array{0:string,1:string}>,1:bool,2:array<int,array{0:string,1:string}>}
 	 */
-	private static function candidates_before( string $post_type, string $start ): array {
-		$list = [];
-		foreach ( Server::candidates( Rules::request_path( $post_type, $start ) ) as [ $type, $path ] ) {
+	private static function candidates_around( string $post_type, string $start ): array {
+		$all = Server::candidates( Rules::request_path( $post_type, $start ) );
+		foreach ( $all as $i => [ $type, $path ] ) {
 			if ( $type === $post_type && $path === $start ) {
-				return [ $list, true ];
+				return [ array_slice( $all, 0, $i ), true, array_slice( $all, $i + 1 ) ];
 			}
-			$list[] = [ $type, $path ];
 		}
-		return [ $list, false ];
+		return [ $all, false, [] ];
+	}
+
+	/**
+	 * What a path leads to among the candidates around this type's own: the
+	 * first tried before it that leads anywhere, or may; else this type's
+	 * own answer; when that is 0, the first tried after it that leads
+	 * anywhere, or may.
+	 *
+	 * @param array{0:array<int,array{0:string,1:string}>,1:bool,2:array<int,array{0:string,1:string}>} $candidates From candidates_around().
+	 * @param array<string,array<string,int>> $resolved What each candidate leads to, by type and path.
+	 * @param int                             $own      This type's answer.
+	 * @param array{0:string,1:string}|null   $by       Set to the type and path of the candidate that decides, if one does.
+	 * @return int
+	 */
+	private static function first_around( array $candidates, array $resolved, int $own, ?array &$by ): int {
+		[ $before, $tried, $after ] = $candidates;
+		$answer                     = self::first_of( $before, $resolved, $tried ? $own : 0, $by );
+		return null === $by && 0 === $answer ? self::first_of( $after, $resolved, 0, $by ) : $answer;
 	}
 
 	/**

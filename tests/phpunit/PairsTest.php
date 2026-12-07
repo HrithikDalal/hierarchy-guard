@@ -2346,6 +2346,47 @@ final class PairsTest extends WP_UnitTestCase {
 		);
 	}
 
+	public function test_a_custom_type_s_own_old_url_a_type_tried_after_it_redirects_is_listed_as_that_type_s_record_sends_it(): void {
+		global $wp_rewrite;
+		// The type's rule takes /docs/guide/, which shows no doc: a 404, and the server tries the type, then pages.
+		register_post_type(
+			'hg_docs',
+			[
+				'public'       => true,
+				'hierarchical' => true,
+				'rewrite'      => [ 'slug' => 'docs' ],
+			]
+		);
+		Post_Types::reset();
+		$wp_rewrite->flush_rules();
+		$manual = $this->page( 'guide', $this->page( 'docs' ) );
+		$this->rename( $manual, 'manual' );
+		$doc     = self::factory()->post->create(
+			[
+				'post_type' => 'hg_docs',
+				'post_name' => 'guide',
+			]
+		);
+		$renamed = $this->rename( $doc, 'handbook' );
+		wp_update_post(
+			[
+				'ID'          => $doc,
+				'post_status' => 'draft',
+			]
+		);
+
+		$this->assertSame( '/docs/manual/', $this->served_on_request( 'docs/guide' ), 'Precondition: the doc leads nowhere, so the page record answers.' );
+		$this->assertSame(
+			[
+				'lines'      => [ '/docs/guide/ -> /docs/manual/' ],
+				'unresolved' => [],
+				'statuses'   => [ '/docs/guide/ -> /docs/manual/' => [ 301, 301 ] ],
+			],
+			$this->listed_with_statuses( $renamed ),
+			'The type tried after it decides where the server sends it, and the list says the same.'
+		);
+	}
+
 	public function test_past_the_fallbacks_a_path_two_pages_share_leads_to_no_pair(): void {
 		$company = $this->ids['company'];
 		for ( $i = 1; $i <= Batch_Resolver::FALLBACKS; $i++ ) {
