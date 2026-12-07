@@ -2396,6 +2396,22 @@ final class PairsTest extends WP_UnitTestCase {
 			$this->listed_with_statuses( $renamed ),
 			'The type tried after it decides where the server sends it, and the list says the same.'
 		);
+
+		// The deciding record's override is the one the server sends with: a chosen 302, then a URL target.
+		$records = new Records( new Ledger() );
+		$page    = Records::id( $manual, 'page', 'docs/guide' );
+		$this->assertTrue( $records->save( $page, '', 302 ) );
+		$this->assertSame( [ '/docs/guide/ -> /docs/manual/' => [ 302, 302 ] ], $this->listed_with_statuses( $renamed )['statuses'], 'Its chosen code, not the doc record\'s Automatic.' );
+		$this->assertTrue( $records->save( $page, 'https://elsewhere.test/m/', null ) );
+		$this->assertSame(
+			[
+				'lines'      => [ '/docs/guide/ -> https://elsewhere.test/m/' ],
+				'unresolved' => [],
+				'statuses'   => [ '/docs/guide/ -> https://elsewhere.test/m/' => [ 302, 302 ] ],
+			],
+			$this->listed_with_statuses( $renamed ),
+			'Its URL target, with its code.'
+		);
 	}
 
 	public function test_past_the_fallbacks_a_path_two_pages_share_leads_to_no_pair(): void {
