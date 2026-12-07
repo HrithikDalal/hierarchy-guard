@@ -212,6 +212,15 @@ describe( 'the tree grid', () => {
 		);
 		expect( more.firstElementChild.colSpan ).toBe( 4 );
 		expect(
+			more.firstElementChild.innerHTML.replace(
+				/<button[^]*<\/button>/,
+				''
+			),
+			'The dot is hidden from screen readers, as every other one.'
+		).toBe(
+			'<span aria-hidden="true"> · </span><span>50 of 128 subpages shown</span>'
+		);
+		expect(
 			more.querySelector( 'button' ).getAttribute( 'aria-label' )
 		).toBe( 'Show more subpages of “Locations”' );
 

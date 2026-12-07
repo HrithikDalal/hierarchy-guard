@@ -366,10 +366,16 @@ export function createTree( { body, data, cap, fetchChildren } ) {
 				load( row, next, true, status );
 			} );
 			status.cell.appendChild( button );
+			const divider = doc.createElement( 'span' );
+			divider.setAttribute( 'aria-hidden', 'true' );
+			divider.textContent = ' · ';
 			const line = doc.createElement( 'span' );
-			line.textContent =
-				' · ' + treeShownLine( shownUnder( row ), total, capped );
-			status.cell.appendChild( line );
+			line.textContent = treeShownLine(
+				shownUnder( row ),
+				total,
+				capped
+			);
+			status.cell.append( divider, line );
 		} else if ( capped ) {
 			const { row: end, cell } = addStatus( row );
 			end.classList.add( contract.CLASS_CAPPED );
