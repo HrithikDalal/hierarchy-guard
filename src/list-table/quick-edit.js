@@ -289,11 +289,7 @@ export default function bindQuickEdit( win, view ) {
 			.then( ( data ) => {
 				const change = newChange( row.latest, data.latest_change );
 				if ( change ) {
-					announce(
-						row.id,
-						change,
-						data.redirects || siteRedirects()
-					);
+					announce( row.id, change, data.redirects );
 				}
 			} )
 			.catch( () => printFailure( row.id, null ) );

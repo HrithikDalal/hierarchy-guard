@@ -617,7 +617,7 @@ export function createTree( { body, data, cap, fetchChildren } ) {
 		const hadFocus = status.row.contains( doc.activeElement );
 		const hadStop = '0' === status.row.getAttribute( 'tabindex' );
 		status.row.remove();
-		const total = result.children_total || 0;
+		const total = result.children_total;
 		if ( 1 === page && ! total ) {
 			showEmpty( row, hadFocus, hadStop );
 			return;
@@ -662,7 +662,7 @@ export function createTree( { body, data, cap, fetchChildren } ) {
 		const id = idOf( row );
 		let anchor = lastOf( row );
 		let first = null;
-		( result.children || [] ).forEach( ( child ) => {
+		result.children.forEach( ( child ) => {
 			if ( listed.has( `${ contract.CORE_ROW_ID }${ child.id }` ) ) {
 				// Already shown: a page added since moved it onto this page too.
 				return;
@@ -671,10 +671,7 @@ export function createTree( { body, data, cap, fetchChildren } ) {
 				level: levelOf( row ),
 				parent: id,
 				// The name core's "Child of" gives the row, from the route: none for an untitled page, "0" for one titled 0.
-				parentTitle:
-					'string' === typeof result.child_of
-						? result.child_of
-						: titleOf( row ),
+				parentTitle: result.child_of,
 				page,
 				// The server's place, so a page reads the same opened either way; none past the cap.
 				position: child.position,
@@ -713,9 +710,8 @@ export function createTree( { body, data, cap, fetchChildren } ) {
 			return null;
 		}
 		const noneLeft =
-			! ( result.children || [] ).length &&
-			( result.children_total || 0 ) <=
-				( page - 1 ) * contract.TREE_PER_PAGE;
+			! result.children.length &&
+			result.children_total <= ( page - 1 ) * contract.TREE_PER_PAGE;
 		return noneLeft ? null : addHidden( row );
 	};
 
