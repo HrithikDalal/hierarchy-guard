@@ -654,6 +654,16 @@ final class LedgerTest extends WP_UnitTestCase {
 		);
 	}
 
+	public function test_a_check_for_any_record_whose_root_list_read_fails_is_not_kept_as_none(): void {
+		// Only the root list holds records.
+		$this->ledger->record_root( 'page', 'old' );
+		wp_cache_delete( Root_List::OPTION, 'options' );
+		$read = static fn( string $query ): bool => str_contains( $query, "option_name = '" . Root_List::OPTION . "'" );
+
+		$this->assertFalse( Harness::while_failing( $read, [ Ledger::class, 'has_any_record' ] ), 'A check that failed shows nothing for this load.' );
+		$this->assertTrue( Ledger::has_any_record(), 'The next load reads again: no for an hour was not kept.' );
+	}
+
 	public function test_a_lookup_reads_the_root_list_s_row_once_for_all_the_prefixes_it_reads(): void {
 		$this->ledger->record_root( 'page', 'old' );
 		$this->ledger->record_root( 'page', 'old/a/b' );

@@ -713,7 +713,8 @@ final class Ledger {
 		if ( false !== $hit ) {
 			return (bool) $hit;
 		}
-		$found = Root_List::any() ? true : self::has_any_entry();
+		$found = Root_List::any();
+		$found = false === $found ? self::has_any_entry() : $found;
 		if ( null === $found ) {
 			// A read that failed is no answer: nothing is cached, and the next load reads again.
 			return false;
