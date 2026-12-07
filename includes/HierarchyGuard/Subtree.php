@@ -385,14 +385,17 @@ final class Subtree {
 	}
 
 	/**
-	 * A count for display: "1,000", or "1,000+" when more exist.
+	 * A count for display: "1,000", or "1,000+" when more exist, as plain
+	 * text, as the scripts get every name and count: core gives a locale
+	 * that spaces thousands the entity &nbsp;, which is read here as the
+	 * no-break space it names. HTML takes it escaped, as plain text.
 	 *
 	 * @param int  $count  Count, already at most the cap.
 	 * @param bool $capped Whether more exist.
-	 * @return string
+	 * @return string Plain text.
 	 */
 	public static function format_count( int $count, bool $capped = false ): string {
-		$number = number_format_i18n( $count );
+		$number = html_entity_decode( number_format_i18n( $count ), ENT_QUOTES, 'UTF-8' );
 		/* translators: %s: a number that is a lower bound, such as 1,000. */
 		return $capped ? sprintf( __( '%s+', 'hierarchy-guard' ), $number ) : $number;
 	}

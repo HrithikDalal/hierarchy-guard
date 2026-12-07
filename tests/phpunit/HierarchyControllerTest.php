@@ -957,6 +957,16 @@ final class HierarchyControllerTest extends WP_UnitTestCase {
 		$this->assertSame( [ false, false ], array_column( $data['children'], 'urls_change' ) );
 	}
 
+	public function test_the_trash_note_s_count_is_plain_text_in_a_locale_that_spaces_thousands(): void {
+		// As WP_Locale gives a space thousands separator: an entity, which the scripts would print as it is.
+		$spaced = static fn( string $formatted ): string => '1&nbsp;' . $formatted;
+		add_filter( 'number_format_i18n', $spaced );
+		$data   = $this->get( '/posts/' . $this->ids['about'] . '/hierarchy' )->get_data();
+		remove_filter( 'number_format_i18n', $spaced );
+
+		$this->assertSame( "Trashing this page moves its 1\u{00A0}2 subpages under “Company”.", $data['trash_note'], 'A no-break space, not "&nbsp;".' );
+	}
+
 	public function test_the_trash_policy_shows_the_fallback_for_a_large_subtree(): void {
 		add_filter( 'hierarchy_guard_trash_policy', static fn(): string => Settings::POLICY_TRASH_CHILDREN );
 		add_filter( 'hierarchy_guard_count_cap', static fn(): int => 2 );
