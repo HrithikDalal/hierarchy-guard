@@ -290,8 +290,8 @@ final class RecentRecordsTest extends WP_UnitTestCase {
 	}
 
 	/**
-	 * An entry written straight into post meta, as records made before the
-	 * newest-records list existed are: not on the list.
+	 * An entry written straight into post meta, as an import or a lost list
+	 * write leaves it: not on the list.
 	 *
 	 * @param int    $post_id Post.
 	 * @param string $path    Normalized path.
@@ -901,7 +901,7 @@ final class RecentRecordsTest extends WP_UnitTestCase {
 		Recent_Records::schedule_rebuild();
 		Recent_Records::rebuild();
 		$one = $this->meta_id( $this->about, 'one' );
-		// An entry missing from the list, as one written by the plugin before the list existed.
+		// An entry missing from the list, as a lost write or an import leaves it.
 		update_option(
 			Recent_Records::OPTION,
 			[

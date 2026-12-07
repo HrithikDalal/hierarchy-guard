@@ -674,7 +674,8 @@ final class ChangeListenerTest extends WP_UnitTestCase {
 	 * Company › About, with About renamed to about-us and a newer page that
 	 * holds company/about too: that page is the newest holder. A page that
 	 * took the path would have dropped About's entry, so the newer entry is
-	 * written as the ledger would have it from before that rule.
+	 * written straight into the ledger, as an import or a direct write can
+	 * leave it.
 	 *
 	 * @return int The newer page.
 	 */

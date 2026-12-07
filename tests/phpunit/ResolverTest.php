@@ -449,7 +449,7 @@ final class ResolverTest extends WP_UnitTestCase {
 				'post_name' => 'firm',
 			]
 		);
-		// The new about took company/about from the moved one; an entry from before that rule is still there.
+		// The new about took company/about from the moved one; an entry the claim didn't drop, as an import can leave, is still there.
 		$this->ledger->record( $this->about, 'company/about' );
 		wp_trash_post( $this->about );
 		$this->assertTrue( $this->ledger->held_in_trash( 'page', 'company/about' ), 'Precondition: the longest prefix is held only by the trashed page.' );
@@ -755,7 +755,7 @@ final class ResolverTest extends WP_UnitTestCase {
 				'post_parent' => $this->company,
 			]
 		);
-		// An entry from before a page that takes a path drops the others.
+		// An entry the claim didn't drop, as an import or a direct write can leave.
 		$this->ledger->record( $elsewhere, 'company/about' );
 		wp_trash_post( $this->about );
 		$this->assertSame( $elsewhere, $this->resolver->resolve( 'page', 'company/about' )->ID ?? null, 'Before the newer entry, the older one answers.' );

@@ -1044,7 +1044,7 @@ final class NoticesTest extends WP_UnitTestCase {
 		Harness::new_request();
 		$id = $this->change( 'trash', [ $this->about( [ 'job' => true ] ) ] )['id'];
 		$queue->save( $this->waiting_job( $id, 0, [] ) );
-		$this->assertSame( [ 'Still moving the subpages of “About” in the background: 0 done so far.' ], $this->notice->progress_sentences( 'page' ), 'A trash is told as before.' );
+		$this->assertSame( [ 'Still moving the subpages of “About” in the background: 0 done so far.' ], $this->notice->progress_sentences( 'page' ), 'A trash tells its progress even with nothing done yet.' );
 		$queue->delete( $this->ids['about'] );
 	}
 
