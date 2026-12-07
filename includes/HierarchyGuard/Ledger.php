@@ -259,14 +259,25 @@ final class Ledger {
 	 * @return bool True when an entry was removed.
 	 */
 	public function forget( int $post_id, string $old_path ): bool {
+		return true === $this->forgotten( $post_id, $old_path );
+	}
+
+	/**
+	 * Removes an entry from a post, and says why none was removed.
+	 *
+	 * @param int    $post_id  Post the entry is on.
+	 * @param string $old_path Normalized old path.
+	 * @return bool|null True when it was removed; false when another plugin refused the delete; null when there was none, the post or its entry gone.
+	 */
+	public function forgotten( int $post_id, string $old_path ): ?bool {
 		$post = get_post( $post_id );
 		if ( ! $post instanceof WP_Post ) {
-			return false;
+			return null;
 		}
 
 		$key = self::key( (string) $post->post_type, $old_path );
 		if ( ! metadata_exists( 'post', $post_id, $key ) ) {
-			return false;
+			return null;
 		}
 
 		if ( ! $this->delete_entry( $post_id, (string) $post->post_type, $old_path ) ) {

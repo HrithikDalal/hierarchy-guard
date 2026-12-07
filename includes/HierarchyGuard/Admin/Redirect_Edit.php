@@ -420,18 +420,16 @@ final class Redirect_Edit {
 	 */
 	private function delete_one( string $id ): string {
 		$record  = $this->records->find( $id );
-		$deleted = null !== $record ? $this->delete_found( $record ) : null;
-		if ( null === $deleted ) {
-			return $this->gone();
-		}
-		$in_code = '<code>' . esc_html( $record['old'] ) . '</code>';
-		if ( ! $deleted ) {
+		$outcome = null !== $record ? $this->records->delete( $record ) : Records::GONE;
+		$in_code = null !== $record ? '<code>' . esc_html( $record['old'] ) . '</code>' : '';
+		return match ( $outcome ) {
+			Records::GONE    => $this->gone(),
 			/* translators: %s: the redirect's old URL, such as /about/team/. */
-			return $this->notice( sprintf( esc_html__( 'The redirect from %s could not be deleted.', 'hierarchy-guard' ), $in_code ), 'error', self::NOTICE_NOT_DELETED );
-		}
-		// Says what was deleted, not what is no longer served: another record may still serve the same old URL.
-		/* translators: %s: the deleted redirect's old URL, such as /about/team/. */
-		return $this->notice( sprintf( esc_html__( 'The redirect from %s was deleted.', 'hierarchy-guard' ), $in_code ), 'success' );
+			Records::REFUSED => $this->notice( sprintf( esc_html__( 'The redirect from %s could not be deleted.', 'hierarchy-guard' ), $in_code ), 'error', self::NOTICE_NOT_DELETED ),
+			// Says what was deleted, not what is no longer served: another record may still serve the same old URL.
+			/* translators: %s: the deleted redirect's old URL, such as /about/team/. */
+			Records::DELETED => $this->notice( sprintf( esc_html__( 'The redirect from %s was deleted.', 'hierarchy-guard' ), $in_code ), 'success' ),
+		};
 	}
 
 	/**
@@ -444,45 +442,26 @@ final class Redirect_Edit {
 	 */
 	private function delete_many( array $ids ): string {
 		$counts = [
-			'deleted' => 0,
-			'refused' => 0,
+			Records::DELETED => 0,
+			Records::REFUSED => 0,
+			Records::GONE    => 0,
 		];
 		foreach ( $ids as $id ) {
-			$record  = $this->records->find( $id );
-			$deleted = null !== $record ? $this->delete_found( $record ) : null;
-			if ( null !== $deleted ) {
-				++$counts[ $deleted ? 'deleted' : 'refused' ];
-			}
+			$record = $this->records->find( $id );
+			++$counts[ null !== $record ? $this->records->delete( $record ) : Records::GONE ];
 		}
-		if ( 0 === $counts['deleted'] + $counts['refused'] ) {
+		if ( 0 === $counts[ Records::DELETED ] + $counts[ Records::REFUSED ] ) {
 			return $this->gone( count( $ids ) );
 		}
-		if ( $counts['deleted'] > 0 ) {
+		if ( $counts[ Records::DELETED ] > 0 ) {
 			/* translators: %s: number of redirects. */
-			$this->notice( esc_html( sprintf( _n( '%s redirect deleted.', '%s redirects deleted.', $counts['deleted'], 'hierarchy-guard' ), number_format_i18n( $counts['deleted'] ) ) ), 'success' );
+			$this->notice( esc_html( sprintf( _n( '%s redirect deleted.', '%s redirects deleted.', $counts[ Records::DELETED ], 'hierarchy-guard' ), number_format_i18n( $counts[ Records::DELETED ] ) ) ), 'success' );
 		}
-		if ( $counts['refused'] > 0 ) {
+		if ( $counts[ Records::REFUSED ] > 0 ) {
 			/* translators: %s: number of redirects. */
-			$this->notice( esc_html( sprintf( _n( '%s redirect could not be deleted.', '%s redirects could not be deleted.', $counts['refused'], 'hierarchy-guard' ), number_format_i18n( $counts['refused'] ) ) ), 'error', self::NOTICE_NOT_DELETED );
+			$this->notice( esc_html( sprintf( _n( '%s redirect could not be deleted.', '%s redirects could not be deleted.', $counts[ Records::REFUSED ], 'hierarchy-guard' ), number_format_i18n( $counts[ Records::REFUSED ] ) ) ), 'error', self::NOTICE_NOT_DELETED );
 		}
 		return $this->tab_url( true );
-	}
-
-	/**
-	 * Deletes a record found by its ID. A post's record whose delete deleted
-	 * nothing is told apart by finding it again: still there, another plugin
-	 * refused it; gone, another tab or administrator deleted it since it was
-	 * found. A root-list entry's delete is never refused (Option_Writer
-	 * throws when it can't write), so a false there means it is gone.
-	 *
-	 * @param array<string,mixed> $record Record from Records::find().
-	 * @return bool|null True when deleted, false when refused, null when gone.
-	 */
-	private function delete_found( array $record ): ?bool {
-		if ( $this->records->delete( $record ) ) {
-			return true;
-		}
-		return $record['holder'] > 0 && null !== $this->records->find( (string) $record['id'] ) ? false : null;
 	}
 
 	/**

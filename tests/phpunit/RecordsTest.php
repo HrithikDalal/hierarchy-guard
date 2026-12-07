@@ -1294,6 +1294,38 @@ final class RecordsTest extends WP_UnitTestCase {
 		$this->assertSame( [ 'old-about' ], $this->ledger->paths_for( $this->ids['about'] ) );
 	}
 
+	public function test_a_delete_says_whether_it_deleted_the_record_was_refused_or_found_it_gone(): void {
+		$this->ledger->record( $this->ids['about'], 'old-about' );
+		$this->ledger->record_root( 'page', 'archive' );
+		$post   = $this->records->find( Records::id( $this->ids['about'], 'page', 'old-about' ) );
+		$root   = $this->records->find( Records::id( 0, 'page', 'archive' ) );
+		$refuse = static fn( $check, $object_id, $meta_key ) => str_starts_with( (string) $meta_key, Ledger::KEY_PREFIX ) ? false : $check;
+
+		add_filter( 'delete_post_metadata', $refuse, 20, 3 );
+		$refused = $this->records->delete( $post );
+		remove_filter( 'delete_post_metadata', $refuse, 20 );
+		$this->assertSame( Records::REFUSED, $refused, 'Another plugin refused it: the record is still there.' );
+		$this->assertSame( [ 'old-about' ], $this->ledger->paths_for( $this->ids['about'] ) );
+
+		$this->assertSame( Records::DELETED, $this->records->delete( $post ) );
+		$this->assertSame( Records::GONE, $this->records->delete( $post ), 'Its entry was deleted since it was found.' );
+		$this->assertSame( Records::DELETED, $this->records->delete( $root ) );
+		$this->assertSame( Records::GONE, $this->records->delete( $root ), 'The root list no longer holds it.' );
+		wp_delete_post( $this->ids['team'], true );
+		$this->assertSame(
+			Records::GONE,
+			$this->records->delete(
+				[
+					'holder'    => $this->ids['team'],
+					'post_type' => 'page',
+					'path'      => 'old-team',
+				]
+			),
+			'Its page was deleted for good.'
+		);
+		$this->assertSame( [ 'deleted', 'refused', 'gone' ], [ Records::DELETED, Records::REFUSED, Records::GONE ] );
+	}
+
 	public function test_delete_removes_the_record_and_its_override_and_the_old_url_is_a_404(): void {
 		$this->ledger->record( $this->ids['about'], 'old-about' );
 		$this->ledger->set_target( 'page', 'old-about', $this->ids['about'], '', 302 );
@@ -1303,8 +1335,8 @@ final class RecordsTest extends WP_UnitTestCase {
 		$this->assertNotNull( $resolver->resolve( 'page', 'old-about' ), 'Precondition: it redirects.' );
 		$before = wp_cache_get_last_changed( Ledger::CACHE_GROUP );
 
-		$this->assertTrue( $this->records->delete( $this->records->find( Records::id( $this->ids['about'], 'page', 'old-about' ) ) ) );
-		$this->assertTrue( $this->records->delete( $this->records->find( Records::id( 0, 'page', 'archive' ) ) ) );
+		$this->assertSame( 'deleted', $this->records->delete( $this->records->find( Records::id( $this->ids['about'], 'page', 'old-about' ) ) ) );
+		$this->assertSame( 'deleted', $this->records->delete( $this->records->find( Records::id( 0, 'page', 'archive' ) ) ) );
 
 		$this->assertNotSame( $before, wp_cache_get_last_changed( Ledger::CACHE_GROUP ) );
 		$this->assertSame( [], $this->ledger->paths_for( $this->ids['about'] ) );
