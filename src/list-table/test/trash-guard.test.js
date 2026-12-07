@@ -298,6 +298,17 @@ describe( 'the guard on the screen', () => {
 		expect( ask ).not.toHaveBeenCalled();
 	} );
 
+	it( 'asks nothing for a submit another handler already stopped', () => {
+		// A capturing listener on the document runs before the form's own.
+		const stop = ( event ) => event.preventDefault();
+		window.document.addEventListener( 'submit', stop, true );
+
+		submit( byId( 'doaction' ) );
+		window.document.removeEventListener( 'submit', stop, true );
+
+		expect( ask ).not.toHaveBeenCalled();
+	} );
+
 	it( 'asks nothing for the secondary button, which opens a menu', () => {
 		expect( clickTrash( 5, 2 ) ).toBe( false );
 		expect( ask ).not.toHaveBeenCalled();

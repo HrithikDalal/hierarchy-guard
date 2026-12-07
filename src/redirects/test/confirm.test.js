@@ -208,6 +208,28 @@ describe( 'the page', () => {
 		expect( right.preventDefault ).not.toHaveBeenCalled();
 	} );
 
+	it( 'asks nothing for a click or a submit another handler already stopped', () => {
+		const doc = page();
+		const ask = vi.fn( () => false );
+		listen( doc, ask );
+		const click = {
+			target: link,
+			defaultPrevented: true,
+			preventDefault: vi.fn(),
+		};
+		const submit = {
+			target: form( { action: 'delete', ticked: 2 } ),
+			submitter: { id: 'doaction' },
+			defaultPrevented: true,
+			preventDefault: vi.fn(),
+		};
+
+		doc.fire( 'click', click );
+		doc.fire( 'submit', submit );
+
+		expect( ask ).not.toHaveBeenCalled();
+	} );
+
 	it( 'still asks on a click and on a bulk submit', () => {
 		const doc = page();
 		const ask = vi.fn( () => false );

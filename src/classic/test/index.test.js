@@ -21,7 +21,7 @@ beforeAll( () => {
  * @param {string}                fields.parent  The Parent field's value when the script starts.
  * @param {string|null}           fields.typed   The slug typed afterwards, or null.
  * @param {string}                fields.preview The hidden field core sets to dopreview for Preview Changes.
- * @return {Promise<() => boolean>} Submits the form, saying whether the submit was stopped.
+ * @return {Promise<(prevented?: boolean) => boolean>} Submits the form, already stopped by another handler when passed true, saying whether the submit was stopped.
  */
 async function screen(
 	box,
@@ -50,10 +50,12 @@ async function screen(
 	if ( null !== typed ) {
 		window.document.getElementById( 'post_name' ).value = typed;
 	}
-	return () => {
+	return ( prevented = false ) => {
 		let stopped = false;
 		if ( handlers[ '#post' ] ) {
+			// A jQuery event, which says whether an earlier handler stopped it.
 			handlers[ '#post' ]( {
+				isDefaultPrevented: () => prevented || stopped,
 				preventDefault: () => {
 					stopped = true;
 				},
@@ -125,6 +127,19 @@ describe( 'the classic confirmation', () => {
 		);
 
 		expect( submit() ).toBe( false );
+		expect( confirm ).not.toHaveBeenCalled();
+	} );
+
+	it( 'asks nothing for a submit another handler already stopped', async () => {
+		const confirm = ( window.confirm = vi.fn( () => false ) );
+		const submit = await screen( {
+			'data-descendants': '3',
+			'data-capped': '0',
+			'data-urls-change': '1',
+			'data-served': '1',
+		} );
+
+		expect( submit( true ) ).toBe( false );
 		expect( confirm ).not.toHaveBeenCalled();
 	} );
 

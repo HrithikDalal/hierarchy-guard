@@ -5,7 +5,7 @@
  */
 import config from '../common/config';
 import contract from '../common/contract.json';
-import { onFollow } from '../common/follow';
+import { onFollow, onSubmit } from '../common/follow';
 import { submitAction } from '../common/submit-action';
 import { linkWithChoice, rowFacts, rowTitle } from './trash-choice';
 
@@ -112,8 +112,8 @@ export function bulkTrashUrl( form, policy ) {
 
 /**
  * Asks before whatever follows the row's Trash link (onFollow()), a
- * middle-click included, or submits the bulk Trash, for a page with
- * subpages. Confirm goes to the trash's address in this tab. A page the
+ * middle-click included, or submits the bulk Trash (onSubmit()), for a page
+ * with subpages, unless another handler already stopped it. Confirm goes to the trash's address in this tab. A page the
  * browser brings back from its back/forward cache had the dialog open and
  * busy: it closes, so the list can be used again.
  *
@@ -131,9 +131,7 @@ export default function bindTrashGuard( win, ask ) {
 		} );
 	};
 	onFollow( doc, ( event ) => {
-		const trash = event.defaultPrevented
-			? null
-			: rowTrash( doc, event.target );
+		const trash = rowTrash( doc, event.target );
 		if ( trash ) {
 			open( event, trash.dialog, ( policy ) =>
 				linkWithChoice( trash.link.href, policy )
@@ -142,7 +140,7 @@ export default function bindTrashGuard( win, ask ) {
 	} );
 	const form = doc.getElementById( contract.CORE_LIST_FORM );
 	if ( form ) {
-		form.addEventListener( 'submit', ( event ) => {
+		onSubmit( form, ( event ) => {
 			const dialog = bulkTrash( doc, form, event.submitter );
 			if ( dialog ) {
 				open( event, dialog, ( policy ) =>
