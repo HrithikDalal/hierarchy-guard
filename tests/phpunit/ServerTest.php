@@ -826,6 +826,21 @@ final class ServerTest extends WP_UnitTestCase {
 		);
 	}
 
+	public function test_a_request_whose_read_of_the_moved_markers_fails_sends_nothing_and_keeps_nothing(): void {
+		// Team sits where a trash moved it, and About, which could take it back, exists.
+		( new Ledger() )->record( $this->team, 'old-team' );
+		Markers::add( $this->team, Markers::moved_key( $this->about ), Markers::encode_moved( $this->about, 'team', 'team', time() ) );
+		$this->go_to( '/old-team/' );
+		$this->assertSame( 302, $this->server->target_for_current_request()['status'], 'Precondition: a restore could still move it back.' );
+		// A cold cache, as another server or an eviction leaves it.
+		wp_cache_delete( $this->team, 'post_meta' );
+		$meta = static fn( string $query ): bool => 1 === preg_match( '/FROM \S*postmeta WHERE post_id IN \(/', $query );
+
+		$this->assertNull( Harness::while_failing( $meta, [ $this->server, 'target_for_current_request' ] ), 'Not a 301 that browsers keep after the restore.' );
+
+		$this->assertSame( 302, $this->server->target_for_current_request()['status'], 'The next request, on the same cache, reads the markers again.' );
+	}
+
 	public function test_a_url_target_is_sent_for_its_exact_old_url_only(): void {
 		$ledger = new Ledger();
 		$ledger->record( $this->company, 'old/sub' );
