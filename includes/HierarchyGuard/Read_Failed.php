@@ -16,9 +16,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 /**
- * Thrown by the ledger's old-URL lookups when their query failed, so no
- * caller reads the failure as "nothing there". Ledger::checked() tells the
- * two apart.
+ * Thrown by a read the old-URL lookup or a change's redirect list needs
+ * when its query failed, so no caller reads the failure as "nothing
+ * there". Database_Read::rows() tells the two apart.
  */
 final class Read_Failed extends RuntimeException {
 }

@@ -739,8 +739,8 @@ final class Ledger {
 	/**
 	 * What a read of the database gave, or null when its query failed
 	 * (Database_Read::rows()): so its caller keeps what it holds rather than
-	 * act on an answer it never got. The ledger and the newest-records list
-	 * read through it.
+	 * act on an answer it never got. The ledger, the newest-records list,
+	 * the moved markers and the redirect lists' reads go through it.
 	 *
 	 * @param string   $sql  A prepared SELECT.
 	 * @param callable $read Takes its rows, each an array by column, and returns what the caller reads from them, never null.

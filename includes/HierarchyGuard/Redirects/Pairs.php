@@ -67,7 +67,7 @@ final class Pairs {
 	 *
 	 * @param array<string,mixed> $change A change from Change_Log.
 	 * @return array{post_type:string,pairs:array<int,array{old:string,id:int,temporary:bool,url:string}>,unresolved:array<int,array{old:string,reason:string}>,capped:bool,gone:bool}
-	 * @throws Read_Failed When a ledger read failed; nothing is cached.
+	 * @throws Read_Failed When a read the build needs failed; nothing is cached.
 	 */
 	public function collect_change( array $change ): array {
 		return $this->cached(
