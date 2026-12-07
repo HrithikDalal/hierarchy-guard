@@ -385,7 +385,8 @@ final class Trash_Handler {
 			return [];
 		}
 		$lines = self::outcome_lines( $job );
-		if ( $queued ) {
+		// A restore handed off with nothing counted may have nothing to bring back: it says nothing is queued.
+		if ( $queued && ! Operations::nothing_counted( Operations::action_for( (string) $job['type'] ), $job ) ) {
 			$lines[] = self::queued_line( $job );
 		}
 		return $lines;
