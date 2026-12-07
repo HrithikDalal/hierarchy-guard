@@ -15,17 +15,24 @@ beforeAll( () => {
  * Parent fields (a top-level page's Parent is the empty "(no parent)"),
  * starts the script, and edits the fields.
  *
- * @param {Object<string,string>} box            The box's data attributes.
- * @param {Object}                fields         The fields.
- * @param {string}                fields.loaded  The slug in the field when the script starts, as the browser left it.
- * @param {string}                fields.parent  The Parent field's value when the script starts.
- * @param {string|null}           fields.typed   The slug typed afterwards, or null.
- * @param {string}                fields.preview The hidden field core sets to dopreview for Preview Changes.
+ * @param {Object<string,string>} box                The box's data attributes.
+ * @param {Object}                fields             The fields.
+ * @param {string}                fields.loaded      The slug in the field when the script starts, as the browser left it.
+ * @param {string}                fields.parent      The Parent field's value when the script starts.
+ * @param {string|null}           fields.typed       The slug typed afterwards, or null.
+ * @param {string}                fields.preview     The hidden field core sets to dopreview for Preview Changes.
+ * @param {boolean}               fields.invalidDate Whether the date core checks is invalid, so core's own handler cancels the save.
  * @return {Promise<(prevented?: boolean) => boolean>} Submits the form, already stopped by another handler when passed true, saying whether the submit was stopped.
  */
 async function screen(
 	box,
-	{ loaded = 'about', parent = '', typed = 'about-us', preview = '' } = {}
+	{
+		loaded = 'about',
+		parent = '',
+		typed = 'about-us',
+		preview = '',
+		invalidDate = false,
+	} = {}
 ) {
 	const attributes = Object.entries( {
 		'data-slug': 'about',
@@ -38,29 +45,50 @@ async function screen(
 	window.document.getElementById( 'post_name' ).value = loaded;
 	window.document.getElementById( 'parent_id' ).value = parent;
 	window.document.getElementById( 'wp-preview' ).value = preview;
-	const handlers = {};
-	window.jQuery = ( selector ) => ( {
-		on: ( event, handler ) => {
-			handlers[ selector ] = handler;
-		},
-		val: () => window.document.querySelector( selector )?.value || '',
-	} );
+	// jQuery as core's screen has it: ready callbacks queued in order and run
+	// after DOM ready, and the form's submit handlers run in the order bound.
+	const ready = [];
+	const bound = [];
+	window.jQuery = ( selector ) => {
+		if ( 'function' === typeof selector ) {
+			ready.push( selector );
+			return undefined;
+		}
+		return {
+			on: ( event, handler ) => {
+				if ( '#post' === selector ) {
+					bound.push( handler );
+				}
+			},
+			val: () => window.document.querySelector( selector )?.value || '',
+		};
+	};
+	// Core's post.js queues its ready callback before any plugin script runs;
+	// it binds the cancel of a save with an invalid date.
+	window.jQuery( () =>
+		window.jQuery( '#post' ).on( 'submit', ( event ) => {
+			if ( invalidDate ) {
+				event.preventDefault();
+			}
+		} )
+	);
 	vi.resetModules();
 	await import( '../index' );
+	// jQuery runs its ready callbacks after DOM ready, in the order queued.
+	ready.splice( 0 ).forEach( ( callback ) => callback() );
 	if ( null !== typed ) {
 		window.document.getElementById( 'post_name' ).value = typed;
 	}
 	return ( prevented = false ) => {
-		let stopped = false;
-		if ( handlers[ '#post' ] ) {
-			// A jQuery event, which says whether an earlier handler stopped it.
-			handlers[ '#post' ]( {
-				isDefaultPrevented: () => prevented || stopped,
-				preventDefault: () => {
-					stopped = true;
-				},
-			} );
-		}
+		let stopped = prevented;
+		// A jQuery event, which says whether an earlier handler stopped it.
+		const event = {
+			isDefaultPrevented: () => stopped,
+			preventDefault: () => {
+				stopped = true;
+			},
+		};
+		bound.forEach( ( handler ) => handler( event ) );
 		return stopped;
 	};
 }
@@ -139,7 +167,24 @@ describe( 'the classic confirmation', () => {
 			'data-served': '1',
 		} );
 
-		expect( submit( true ) ).toBe( false );
+		// Stopped already, and left so: nothing asked.
+		expect( submit( true ) ).toBe( true );
+		expect( confirm ).not.toHaveBeenCalled();
+	} );
+
+	it( 'asks nothing for a save core cancels for an invalid date, whichever script loads first', async () => {
+		const confirm = ( window.confirm = vi.fn( () => true ) );
+		const submit = await screen(
+			{
+				'data-descendants': '3',
+				'data-capped': '0',
+				'data-urls-change': '1',
+				'data-served': '1',
+			},
+			{ invalidDate: true }
+		);
+
+		expect( submit() ).toBe( true );
 		expect( confirm ).not.toHaveBeenCalled();
 	} );
 
