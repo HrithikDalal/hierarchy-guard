@@ -9,6 +9,7 @@ declare( strict_types=1 );
 
 namespace HierarchyGuard\Admin;
 
+use HierarchyGuard\Batch\CLI_Command;
 use HierarchyGuard\Batch\Queue;
 use HierarchyGuard\Export\Csv;
 use HierarchyGuard\Ledger;
@@ -45,11 +46,6 @@ final class Notices {
 
 	public const NUDGE_POINTER = 'hierarchy_guard_nudge';
 	public const MAX_PROGRESS  = 3;
-
-	/**
-	 * The WP-CLI command the stopped sentences name.
-	 */
-	private const COMMAND = 'wp hierarchy-guard process-jobs';
 
 	/**
 	 * Change log.
@@ -438,7 +434,7 @@ final class Notices {
 		}
 		foreach ( $progress as $sentence ) {
 			wp_admin_notice(
-				self::code( esc_html( $sentence ) ),
+				$sentence,
 				[
 					'type'               => 'info',
 					'additional_classes' => [ 'hierarchy-guard-progress' ],
@@ -448,18 +444,6 @@ final class Notices {
 		if ( $this->wants_nudge() ) {
 			$this->render_nudge( self::setup_url( $this->providers->detect() ) );
 		}
-	}
-
-	/**
-	 * An escaped sentence with the WP-CLI command it names, in backticks,
-	 * shown as code. Only the command is wrapped: a page title in the
-	 * sentence may hold backticks of its own.
-	 *
-	 * @param string $escaped Sentence, escaped for HTML.
-	 * @return string
-	 */
-	private static function code( string $escaped ): string {
-		return str_replace( '`' . self::COMMAND . '`', '<code>' . self::COMMAND . '</code>', $escaped );
 	}
 
 	/**
@@ -558,7 +542,7 @@ final class Notices {
 
 	/**
 	 * One sentence per root of the user's change whose batch is still running,
-	 * for the first few, then one for the rest.
+	 * for the first few, then one for the rest, each escaped for HTML.
 	 *
 	 * @param string $post_type List screen's post type.
 	 * @return string[]
@@ -583,7 +567,7 @@ final class Notices {
 		$rest = count( $running ) - count( $first ) - max( 0, count( $stopped ) - self::MAX_PROGRESS );
 		if ( $rest > 0 && [] !== $out ) {
 			/* translators: %s: number of pages. */
-			$out[] = sprintf( _n( 'The subpages of %s more page are still being processed in the background.', 'The subpages of %s more pages are still being processed in the background.', $rest, 'hierarchy-guard' ), number_format_i18n( $rest ) );
+			$out[] = esc_html( sprintf( _n( 'The subpages of %s more page are still being processed in the background.', 'The subpages of %s more pages are still being processed in the background.', $rest, 'hierarchy-guard' ), number_format_i18n( $rest ) ) );
 		}
 		return $out;
 	}
@@ -595,7 +579,7 @@ final class Notices {
 	 *
 	 * @param array<string,mixed> $change The user's change.
 	 * @param array<string,mixed> $root   One of its roots.
-	 * @return string
+	 * @return string Escaped for HTML.
 	 */
 	private function root_progress( array $change, array $root ): string {
 		$job = $this->queue->job_for( (int) $root['root'], (string) $change['id'] );
@@ -607,23 +591,25 @@ final class Notices {
 			return self::stopped_sentence( (string) $change['action'], $title );
 		}
 		$progress = Operations::progress( $job );
-		return self::progress_sentence( (string) $change['action'], (string) $root['policy'], $title, $progress['done'], $progress['total'] ?? 0 );
+		return esc_html( self::progress_sentence( (string) $change['action'], (string) $root['policy'], $title, $progress['done'], $progress['total'] ?? 0 ) );
 	}
 
 	/**
 	 * One root's sentence when its job's step keeps failing: the subpages
-	 * stay where the step left them, so it names what to do.
+	 * stay where the step left them, so it names what to do, with the
+	 * WP-CLI command shown as code.
 	 *
 	 * @param string $action One of the Change_Log::ACTION_ constants.
 	 * @param string $title  The root's title.
-	 * @return string
+	 * @return string Escaped for HTML.
 	 */
 	private static function stopped_sentence( string $action, string $title ): string {
+		$command = '<code>' . esc_html( CLI_Command::PROCESS_JOBS ) . '</code>';
 		return match ( $action ) {
-			/* translators: %s: page title. The text in backticks is a WP-CLI command, shown as code: leave it and its backticks as they are. */
-			Change_Log::ACTION_TRASH   => sprintf( __( 'Moving the subpages of “%s” stopped because of an error: run `wp hierarchy-guard process-jobs` to try again, or restore the page.', 'hierarchy-guard' ), $title ),
-			/* translators: %s: page title. The text in backticks is a WP-CLI command, shown as code: leave it and its backticks as they are. */
-			Change_Log::ACTION_RESTORE => sprintf( __( 'Restoring the subpages of “%s” stopped because of an error: run `wp hierarchy-guard process-jobs` to try again.', 'hierarchy-guard' ), $title ),
+			/* translators: 1: page title, 2: a WP-CLI command, shown as code. */
+			Change_Log::ACTION_TRASH   => sprintf( esc_html__( 'Moving the subpages of “%1$s” stopped because of an error: run %2$s to try again, or restore the page.', 'hierarchy-guard' ), esc_html( $title ), $command ),
+			/* translators: 1: page title, 2: a WP-CLI command, shown as code. */
+			Change_Log::ACTION_RESTORE => sprintf( esc_html__( 'Restoring the subpages of “%1$s” stopped because of an error: run %2$s to try again.', 'hierarchy-guard' ), esc_html( $title ), $command ),
 		};
 	}
 

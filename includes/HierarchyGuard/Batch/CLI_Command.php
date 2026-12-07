@@ -23,6 +23,13 @@ if ( ! defined( 'ABSPATH' ) ) {
 final class CLI_Command {
 
 	/**
+	 * The command that runs every queued job, as an admin types it: the
+	 * name the plugin registers the command under and process_jobs()'s
+	 * subcommand. The notices and the CLI lines that name it read it here.
+	 */
+	public const PROCESS_JOBS = 'wp hierarchy-guard process-jobs';
+
+	/**
 	 * The longest pause --sleep takes, in milliseconds.
 	 */
 	private const MAX_SLEEP = 60000;

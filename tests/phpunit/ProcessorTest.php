@@ -770,7 +770,7 @@ final class ProcessorTest extends WP_UnitTestCase {
 		$this->processor->run( $this->ids['about'], 0, 0, 1 );
 
 		$this->assertTrue( $during['failed'], 'Recorded before the step, as the run that died never recorded anything.' );
-		$this->assertSame( [ 'Moving the subpages of “About” stopped because of an error: run `wp hierarchy-guard process-jobs` to try again, or restore the page.' ], $during['progress'] );
+		$this->assertSame( [ 'Moving the subpages of “About” stopped because of an error: run <code>wp hierarchy-guard process-jobs</code> to try again, or restore the page.' ], $during['progress'] );
 		$this->assertFalse( $this->log->latest( $admin )['roots'][ $this->ids['about'] ]['failed'] ?? true, 'The step went through, so it no longer says the work stopped.' );
 	}
 
