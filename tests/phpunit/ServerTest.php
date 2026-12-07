@@ -663,7 +663,7 @@ final class ServerTest extends WP_UnitTestCase {
 		$this->go_to( '/old/team/' );
 		$this->assertNull( Harness::while_failing( $seek, [ $this->server, 'target_for_current_request' ] ), 'A lookup that failed sends nothing: WordPress\'s own 404 stands.' );
 
-		$this->go_to( '/old/team/' );
+		// Asked again on the same cache: go_to() would empty it.
 		$this->assertSame(
 			[
 				'url'    => home_url( '/company/about/team/' ),
@@ -684,7 +684,7 @@ final class ServerTest extends WP_UnitTestCase {
 		$this->go_to( '/old-offers/' );
 		$this->assertNull( Harness::while_failing( $read, [ $this->server, 'target_for_current_request' ] ), 'Not the holder page with a 301: the record\'s URL and code were never read.' );
 
-		$this->go_to( '/old-offers/' );
+		// Asked again on the same cache: go_to() would empty it.
 		$this->assertSame(
 			[
 				'url'    => 'https://shop.example.com/sale/',
