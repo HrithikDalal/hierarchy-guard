@@ -318,9 +318,9 @@ final class Pairs_Blocks {
 
 	/**
 	 * The page a root's subpages live under now: the one they moved up to or,
-	 * when that page went to the trash since, the page its trash moved them
-	 * under when it was trashed (Trash_Handler::trash_moved_under()), whatever
-	 * the Trash is set to now. When it was deleted and was itself a root of
+	 * when that page went to the trash since, where they would sit had that
+	 * trash moved them up (Trash_Handler::trash_moved_under()), whatever the
+	 * Trash is set to now. When it was deleted and was itself a root of
 	 * the change, its own target is followed, since core moves a deleted page's children up to
 	 * its parent. A root of the change missing from the statuses was deleted,
 	 * so it is followed without a read, and each target is worked out once.
