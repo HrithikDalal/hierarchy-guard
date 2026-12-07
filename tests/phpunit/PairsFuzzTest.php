@@ -1036,7 +1036,7 @@ final class PairsFuzzTest extends WP_UnitTestCase {
 			$this->tally( 'rows checked ' . $row['reason'] );
 			$line = $this->row_contradiction( (string) $row['reason'], $got, Live_Model::is_404( $old, $type ) );
 			if ( '' !== $line && ! ( Pairs::REASON_IN_USE === $row['reason'] && $this->another_rule_first( $old, $type ) ) ) {
-				$out[] = sprintf( '%s: %s shows /%s/ as %s, but %s', Pairs::REASON_IN_USE === $row['reason'] && '' !== $got ? 'STRING-STATE' : 'ROW', $name, Rules::request_path( $type, $old ), $row['reason'], $line );
+				$out[] = sprintf( 'R: %s shows /%s/ as %s, but %s', $name, Rules::request_path( $type, $old ), $row['reason'], $line );
 			}
 		}
 		return $out;
@@ -1088,7 +1088,7 @@ final class PairsFuzzTest extends WP_UnitTestCase {
 			$got = $this->request( $server, $old, $status, (string) $collected['post_type'] );
 			$this->tally( 'own old URLs accounted for' );
 			if ( '' !== $got ) {
-				$out[] = sprintf( 'HEAD: %s neither lists nor shows /%s/, which a request is redirected to %s for', $name, Rules::request_path( (string) $collected['post_type'], $old ), $got );
+				$out[] = sprintf( 'H: %s neither lists nor shows /%s/, which a request is redirected to %s for', $name, Rules::request_path( (string) $collected['post_type'], $old ), $got );
 			}
 		}
 		return $out;
