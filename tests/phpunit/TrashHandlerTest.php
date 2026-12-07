@@ -684,6 +684,36 @@ final class TrashHandlerTest extends WP_UnitTestCase {
 		$this->assertSame( $this->ids['about'], (int) get_post( $this->ids['history'] )->post_parent );
 	}
 
+	public function test_a_restore_handed_to_the_process_holding_the_lock_counts_its_total_under_that_lock(): void {
+		global $wpdb;
+		add_filter( 'hierarchy_guard_batch_threshold', static fn(): int => 2 );
+		$this->more_subpages( [ 'a', 'b', 'c' ] );
+		wp_trash_post( $this->ids['about'] );
+		$left = array_values( array_filter( [ 'team', 'history', 'a', 'b', 'c' ], fn( string $slug ): bool => (int) get_post( $this->ids[ $slug ] )->post_parent === $this->ids['about'] ) );
+		$this->assertCount( 3, $left, 'Precondition: two moved inline, three wait for the job.' );
+
+		Harness::fresh_budget( $this->handler() );
+		Harness::new_request();
+		$token = $this->queue->lock( $this->ids['about'] );
+		$this->core_undo( $this->ids['about'] );
+		$this->assertSame( 2, $this->queue->offered( $this->ids['about'] )['total'], 'Precondition: offered with the two marks counted without the lock.' );
+
+		// The holder's step goes on meanwhile: one more subpage moves up under Company, with its mark.
+		$moved = $this->ids[ $left[0] ];
+		$wpdb->update( $wpdb->posts, [ 'post_parent' => $this->ids['company'] ], [ 'ID' => $moved ] );
+		clean_post_cache( $moved );
+		Markers::add( $moved, Markers::moved_key( $this->ids['about'] ), Markers::encode_moved( $this->ids['company'], $left[0], $left[0], time() ) );
+		$this->queue->unlock( $this->ids['about'], $token );
+
+		$this->processor()->run( $this->ids['about'], 0, 0, 1 );
+
+		$this->assertSame( 3, $this->queue->load( $this->ids['about'] )['total'], 'Counted when the holder adopted it, between its steps.' );
+		Harness::new_request();
+		$this->assertSame( [ 'Still restoring the subpages of “About” in the background: 2 of 3 done.' ], $this->notices()->progress_sentences( 'page' ) );
+		$this->processor()->run( $this->ids['about'] );
+		$this->assertSame( 5, Subtree::count_live_children( $this->ids['about'], 'page', 10 ) );
+	}
+
 	public function test_a_background_run_before_the_trash_request_ends_keeps_what_it_did(): void {
 		add_filter( 'hierarchy_guard_batch_threshold', static fn(): int => 2 );
 		$this->more_subpages( [ 'a', 'b', 'c' ] );
