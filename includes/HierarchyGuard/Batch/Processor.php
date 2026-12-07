@@ -132,21 +132,21 @@ final class Processor {
 
 	/**
 	 * Scheduler entry point: one time-boxed run through the queued roots,
-	 * oldest first, reading more roots once it has passed those it read. The
-	 * next run is scheduled before the first step, so a run that dies still
-	 * leaves one, and again when the run stops for time, in case a run beside
-	 * it cleared it. At the end the run is cleared, unless a root this run
-	 * could step is left. A root another process holds is passed over: that
-	 * process schedules its own next run, and in case it died, a run left
-	 * with only such roots is due when the first of their locks expires. So
-	 * is a root whose step failed, reported under WP_DEBUG and recorded on
-	 * its job's record: the watchdog restarts it, and the roots behind it go
-	 * on. A root whose step
-	 * killed the run, past what a catch can stop, is passed over for the
-	 * same reason, by the next run and by the runs after a time stop, until
-	 * a run ends or the watchdog retries it: the stepping note carries up to
-	 * Queue::PASSED_CAP such roots. A root with nothing to step is left to
-	 * the watchdog, which drops a row that does not decode.
+	 * oldest first, reading more roots once it has passed those it read.
+	 *
+	 * The next run is scheduled before the first step, so a run that dies still
+	 * leaves one, and again on a time stop, in case a run beside it cleared it.
+	 * At the end the run is cleared unless a root it could step is left.
+	 *
+	 * Passed over: a root another process holds, as that process schedules its
+	 * own next run (in case it died, a run left with only such roots is due
+	 * when the first of their locks expires); a root whose step failed,
+	 * reported under WP_DEBUG and on its job's record, for the watchdog to
+	 * restart while the roots behind it go on; and a root whose step killed
+	 * the run, by the runs after it until one ends or the watchdog retries it
+	 * (the stepping note carries up to Queue::PASSED_CAP of these). A root with
+	 * nothing to step is left to the watchdog, which drops a row that does not
+	 * decode.
 	 */
 	public function handle(): void {
 		$max    = null === $this->limit ? self::max_execution_time() : (int) ( $this->limit )();
@@ -453,7 +453,7 @@ final class Processor {
 
 	/**
 	 * Restarts roots whose run has been silent past STALE_AFTER: a run is
-	 * scheduled unless one is, and runs no longer pass them over.
+	 * scheduled unless one is, and runs stop passing them over.
 	 *
 	 * @param int[] $stale Roots.
 	 */

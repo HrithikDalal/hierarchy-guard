@@ -47,15 +47,12 @@
 	width: 20%;
 }
 
-// The Tree view: each level indents its title by one step, and a row's
-// toggle sits in the step before its title, so titles line up by level.
-// A status row (Show more, loading, a failure, the cap) lines up with the
-// titles of the subpages it is about. A row deeper than level 20 indents
-// as level 20: $deep matches a level class that is none of level-0 to 20.
-// On a desktop the steps are 24 pixels until a smaller step takes over, which
-// brings level 20 to a fifth of the screen, so every level still steps and a
-// deep title keeps its room: a cell's percentage padding would be the table's.
-// The smaller step is 8 pixels, or less where 19 of them don't fit.
+// The Tree view: each level indents its title one step, and a row's toggle
+// sits in the step before its title. A status row (Show more, loading, a
+// failure, the cap) lines up with the subpages it is about. Levels past 20
+// indent as 20 ($deep). On a desktop a step is 24px until $small takes over,
+// so level 20 stays within a fifth of the screen: 8px, or less where 19 don't
+// fit. vw, because a cell's percentage padding would be the table's.
 $small: min(8px, (20vw - 58px) / 19);
 
 @function indent($level) {
