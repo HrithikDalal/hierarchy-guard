@@ -334,7 +334,7 @@ final class TrashHandlerTest extends WP_UnitTestCase {
 		$root = $this->log->latest( $this->admin )['roots'][ $this->ids['about'] ];
 		$this->assertTrue( $root['job'] );
 		$this->assertTrue( $root['failed'], 'Its change says the step failed.' );
-		$this->assertSame( [ 'Moving the subpages of “About” stopped because of an error: run `wp hierarchy-guard process-jobs` to try again, or restore the page.' ], $this->notices()->progress_sentences( 'page' ) );
+		$this->assertSame( [ 'Moving the subpages of “About” stopped because of an error: run <code>wp hierarchy-guard process-jobs</code> to try again, or restore the page.' ], $this->notices()->progress_sentences( 'page' ) );
 		$this->assertGreaterThan( 0, $this->queue->lock( $this->ids['about'] ), 'The lock was released.' );
 	}
 

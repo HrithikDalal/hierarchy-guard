@@ -24,6 +24,23 @@ class WP_CLI {
 	public static array $lines = [];
 
 	/**
+	 * Commands added, by name.
+	 *
+	 * @var array<string,mixed>
+	 */
+	public static array $commands = [];
+
+	/**
+	 * Records a command, as WP-CLI registers it.
+	 *
+	 * @param string $name    Command name.
+	 * @param mixed  $command What runs it.
+	 */
+	public static function add_command( $name, $command ): void {
+		self::$commands[ (string) $name ] = $command;
+	}
+
+	/**
 	 * Records a line.
 	 *
 	 * @param string $message Line.

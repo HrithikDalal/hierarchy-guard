@@ -13,6 +13,7 @@ use HierarchyGuard\Batch\CLI_Command;
 use HierarchyGuard\Batch\Processor;
 use HierarchyGuard\Batch\Queue;
 use HierarchyGuard\Ledger;
+use HierarchyGuard\Plugin;
 use HierarchyGuard\Trash\Change_Log;
 use HierarchyGuard\Trash\Mover;
 use HierarchyGuard\Trash\Operations;
@@ -96,6 +97,26 @@ final class CLICommandTest extends WP_UnitTestCase {
 			[ 'Could not move 1 subpage back under page 12; it is where it was.' ],
 			CLI_Command::describe( $this->job( Operations::TYPE_RESTORE, 0, [ 'left' => 1 ] ) )
 		);
+	}
+
+	/**
+	 * In a process of its own, so the stub WP-CLI and the constant it sets
+	 * never reach another test.
+	 *
+	 * @runInSeparateProcess
+	 * @preserveGlobalState disabled
+	 */
+	public function test_the_command_the_plugin_registers_answers_to_its_name(): void {
+		require_once __DIR__ . '/stubs/wp-cli.php';
+		define( 'WP_CLI', true ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- WP-CLI's own constant, which the plugin checks.
+
+		( new Plugin() )->register();
+
+		$names = array_keys( array_filter( WP_CLI::$commands, static fn( $command ): bool => $command instanceof CLI_Command ) );
+		$this->assertCount( 1, $names, 'One command is registered.' );
+		preg_match( '/@subcommand (\S+)/', (string) ( new \ReflectionMethod( CLI_Command::class, 'process_jobs' ) )->getDocComment(), $sub );
+		$this->assertSame( 'wp ' . $names[0] . ' ' . ( $sub[1] ?? '' ), CLI_Command::PROCESS_JOBS );
+		$this->assertSame( 'wp hierarchy-guard process-jobs', CLI_Command::PROCESS_JOBS );
 	}
 
 	/**

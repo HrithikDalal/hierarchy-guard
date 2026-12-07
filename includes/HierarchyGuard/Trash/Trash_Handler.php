@@ -422,11 +422,11 @@ final class Trash_Handler {
 		$progress = Operations::progress( $job );
 		$more     = null === $progress['total'] ? 0 : $progress['total'] - $progress['done'];
 		if ( $more < 1 ) {
-			return 'The rest are queued. Run `wp hierarchy-guard process-jobs` to finish now.';
+			return sprintf( 'The rest are queued. Run `%s` to finish now.', CLI_Command::PROCESS_JOBS );
 		}
 		return 1 === $more
-			? '1 more is queued. Run `wp hierarchy-guard process-jobs` to finish now.'
-			: sprintf( '%s more are queued. Run `wp hierarchy-guard process-jobs` to finish now.', number_format( $more ) );
+			? sprintf( '1 more is queued. Run `%s` to finish now.', CLI_Command::PROCESS_JOBS )
+			: sprintf( '%s more are queued. Run `%s` to finish now.', number_format( $more ), CLI_Command::PROCESS_JOBS );
 	}
 
 	/**

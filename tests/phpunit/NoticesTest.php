@@ -1009,6 +1009,12 @@ final class NoticesTest extends WP_UnitTestCase {
 		$this->assertSame( [ 'Still moving the subpages of “About” in the background: 25 of 40 done.' ], $this->notice->progress_sentences( 'page' ) );
 		$this->assertSame( [], $this->notice->progress_sentences( 'post' ), 'Another list screen.' );
 
+		global $wpdb;
+		// Written as it is, past the save's filters.
+		$wpdb->update( $wpdb->posts, [ 'post_title' => 'Q&A < 5' ], [ 'ID' => $this->ids['about'] ] );
+		clean_post_cache( $this->ids['about'] );
+		$this->assertSame( [ 'Still moving the subpages of “Q&amp;A &lt; 5” in the background: 25 of 40 done.' ], $this->notice->progress_sentences( 'page' ), 'Escaped for HTML.' );
+
 		$_REQUEST['ids'] = (string) $this->ids['about'];
 		$this->notice->append( $this->core_messages(), [ 'trashed' => 1 ] );
 		$this->assertSame( [], $this->notice->progress_sentences( 'page' ), 'The outcome notice on this load already says so.' );
@@ -1069,7 +1075,7 @@ final class NoticesTest extends WP_UnitTestCase {
 			true
 		);
 
-		$this->assertSame( [ 'Moving the subpages of “About” stopped because of an error: run `wp hierarchy-guard process-jobs` to try again, or restore the page.' ], $this->notice->progress_sentences( 'page' ) );
+		$this->assertSame( [ 'Moving the subpages of “About” stopped because of an error: run <code>wp hierarchy-guard process-jobs</code> to try again, or restore the page.' ], $this->notice->progress_sentences( 'page' ) );
 		$this->assertSame( [ '25 subpages moved up under “Company”.' ], $this->notice->told( $this->log->latest( $this->admin ) ), 'Nothing says the rest are still moving.' );
 
 		Harness::new_request();
@@ -1087,7 +1093,7 @@ final class NoticesTest extends WP_UnitTestCase {
 			true,
 			true
 		);
-		$this->assertSame( [ 'Restoring the subpages of “About” stopped because of an error: run `wp hierarchy-guard process-jobs` to try again.' ], $this->notice->progress_sentences( 'page' ) );
+		$this->assertSame( [ 'Restoring the subpages of “About” stopped because of an error: run <code>wp hierarchy-guard process-jobs</code> to try again.' ], $this->notice->progress_sentences( 'page' ) );
 		$queue->delete( $this->ids['about'] );
 	}
 
@@ -1113,6 +1119,37 @@ final class NoticesTest extends WP_UnitTestCase {
 			]
 		);
 		$this->assertStringContainsString( 'Moving the subpages of “Old `about` page” stopped because of an error: run <code>wp hierarchy-guard process-jobs</code> to try again, or restore the page.', $this->rendered(), 'Backticks in the title stay as they are.' );
+
+		global $wpdb;
+		// Written as it is, past the save's filters.
+		$wpdb->update( $wpdb->posts, [ 'post_title' => 'Q&A < 5' ], [ 'ID' => $this->ids['about'] ] );
+		clean_post_cache( $this->ids['about'] );
+		$this->assertSame( [ 'Moving the subpages of “Q&amp;A &lt; 5” stopped because of an error: run <code>wp hierarchy-guard process-jobs</code> to try again, or restore the page.' ], $this->notice->progress_sentences( 'page' ), 'The title is escaped; only the command is markup.' );
+		$queue->delete( $this->ids['about'] );
+	}
+
+	public function test_the_stopped_notice_shows_the_command_as_code_whatever_quotes_a_translation_uses(): void {
+		add_filter(
+			'gettext',
+			static fn( string $translation, string $text, string $domain ): string => 'hierarchy-guard' === $domain && str_contains( $text, 'stopped because of an error' )
+				? str_replace( [ '`wp hierarchy-guard process-jobs`', '“', '”' ], [ '„wp hierarchy-guard process-jobs“', '«', '»' ], $translation )
+				: $translation,
+			10,
+			3
+		);
+		$queue = new Queue();
+		$id    = $this->change( 'trash', [ $this->about( [ 'job' => true ] ) ] )['id'];
+		$job   = array_merge(
+			$this->waiting_job( $id, 40, [ 'moved' => 25 ] ),
+			[
+				'user'     => $this->admin,
+				'kept_ids' => [],
+			]
+		);
+		$queue->save( $job );
+		$this->log->update( $job, true, true );
+
+		$this->assertStringContainsString( 'Moving the subpages of «About» stopped because of an error: run <code>wp hierarchy-guard process-jobs</code> to try again, or restore the page.', $this->rendered() );
 		$queue->delete( $this->ids['about'] );
 	}
 
@@ -1235,9 +1272,9 @@ final class NoticesTest extends WP_UnitTestCase {
 
 		$this->assertSame(
 			[
-				'Moving the subpages of “Two” stopped because of an error: run `wp hierarchy-guard process-jobs` to try again, or restore the page.',
-				'Moving the subpages of “Three” stopped because of an error: run `wp hierarchy-guard process-jobs` to try again, or restore the page.',
-				'Moving the subpages of “Four” stopped because of an error: run `wp hierarchy-guard process-jobs` to try again, or restore the page.',
+				'Moving the subpages of “Two” stopped because of an error: run <code>wp hierarchy-guard process-jobs</code> to try again, or restore the page.',
+				'Moving the subpages of “Three” stopped because of an error: run <code>wp hierarchy-guard process-jobs</code> to try again, or restore the page.',
+				'Moving the subpages of “Four” stopped because of an error: run <code>wp hierarchy-guard process-jobs</code> to try again, or restore the page.',
 				'The subpages of 1 more page are still being processed in the background.',
 			],
 			$this->notice->progress_sentences( 'page' ),
