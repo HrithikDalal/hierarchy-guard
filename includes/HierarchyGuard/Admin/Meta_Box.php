@@ -92,7 +92,8 @@ final class Meta_Box {
 		self::parents( $data['ancestors'] );
 		self::subpages( $data );
 		if ( '' !== $data['trash_note'] ) {
-			echo '<p class="description">' . Overview::trash_note_html( $data, $post ) . '</p>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped by Overview::trash_note_html().
+			// Plain text that names a page, encoded as a page's name is (name_html()).
+			echo '<p class="description">' . Overview::name_html( (string) $data['trash_note'] ) . '</p>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Encoded by Overview::name_html().
 		}
 		echo '</div>';
 	}
