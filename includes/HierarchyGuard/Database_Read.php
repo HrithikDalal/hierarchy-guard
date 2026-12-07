@@ -31,7 +31,7 @@ final class Database_Read {
 	public static function rows( string $sql ): ?array {
 		global $wpdb;
 
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.NotPrepared -- Every caller passes a query it prepared; each caller caches as its data needs.
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Every caller passes a query it prepared; each caller caches as its data needs.
 		if ( false === $wpdb->query( $sql ) ) {
 			return null;
 		}
