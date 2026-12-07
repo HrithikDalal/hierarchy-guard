@@ -9,8 +9,10 @@ declare( strict_types=1 );
 
 namespace HierarchyGuard\Tests;
 
+use HierarchyGuard\Ledger;
 use HierarchyGuard\Trash\Change_Log;
 use HierarchyGuard\Trash\Markers;
+use HierarchyGuard\Trash\Request;
 
 /**
  * Builds a small page tree and moves posts in and out of the trash without
@@ -98,6 +100,51 @@ trait Trash_Fixtures {
 	}
 
 	/**
+	 * A bulk trash of team, then about, as the Trash left them with the
+	 * Trash on: team moved Leadership up under About, then about moved
+	 * Leadership and History up under $moved_to, with the old paths the
+	 * moves left recorded on them. Written without hooks, so a process with
+	 * the Trash turned off can hold it, as after the Trash was turned off.
+	 *
+	 * @param array<string,int> $ids      From make_tree().
+	 * @param int               $moved_to Where about's trash moved its subpages: Company, or 0 when Company was in the Trash.
+	 * @return array<string,mixed> The change, as Change_Log records it.
+	 */
+	protected function team_then_about_trashed( array $ids, int $moved_to ): array {
+		global $wpdb;
+		$now = time();
+		Markers::add( $ids['leadership'], Markers::moved_key( $ids['team'] ), Markers::encode_moved( $ids['about'], 'leadership', 'leadership', $now ) );
+		foreach ( [ 'leadership', 'history' ] as $slug ) {
+			Markers::add( $ids[ $slug ], Markers::moved_key( $ids['about'] ), Markers::encode_moved( $moved_to, $slug, $slug, $now ) );
+			$wpdb->update( $wpdb->posts, [ 'post_parent' => $moved_to ], [ 'ID' => $ids[ $slug ] ] );
+			clean_post_cache( $ids[ $slug ] );
+		}
+		$ledger = new Ledger();
+		$ledger->record( $ids['leadership'], 'company/about/team/leadership' );
+		$ledger->record( $ids['leadership'], 'company/about/leadership' );
+		$ledger->record( $ids['history'], 'company/about/history' );
+		$this->trash_raw( $ids['team'] );
+		$this->trash_raw( $ids['about'] );
+		$root = static fn( int $root, string $path, int $to, int $moved ): array => [
+			'root'   => $root,
+			'policy' => 'reparent',
+			'path'   => $path,
+			'to'     => $to,
+			'counts' => [ 'moved' => $moved ],
+		];
+		return [
+			'id'        => 'team-then-about',
+			'updated'   => $now,
+			'action'    => Change_Log::ACTION_TRASH,
+			'post_type' => 'page',
+			'roots'     => [
+				$ids['team']  => $root( $ids['team'], 'company/about/team', $ids['about'], 1 ),
+				$ids['about'] => $root( $ids['about'], 'company/about', $moved_to, 2 ),
+			],
+		];
+	}
+
+	/**
 	 * Makes every moved marker of a root look older, so a restore treats the
 	 * move as one visitors may have bookmarked.
 	 *
@@ -124,13 +171,20 @@ trait Trash_Fixtures {
 	}
 
 	/**
-	 * Makes the request look like core's bulk action on the Pages list.
+	 * Makes the request look like core's bulk action on the Pages list, made
+	 * by a user who may trash and restore the pages: an administrator, unless
+	 * the test logged a user in. The selection is read at once, as the plugin
+	 * reads it when the list loads, before core's loop trashes or restores
+	 * anything.
 	 *
 	 * @param string $action  trash or untrash.
 	 * @param int[]  $ids     Selected IDs.
 	 * @param bool   $as_list Pass them the way Undo does, as a comma-separated ids parameter.
 	 */
 	protected function start_core_bulk( string $action, array $ids, bool $as_list = false ): void {
+		if ( 0 === get_current_user_id() ) {
+			wp_set_current_user( self::factory()->user->create( [ 'role' => 'administrator' ] ) );
+		}
 		$GLOBALS['pagenow'] = 'edit.php';
 		$_REQUEST['action'] = $action;
 		if ( $as_list ) {
@@ -138,6 +192,21 @@ trait Trash_Fixtures {
 		} else {
 			$_REQUEST['post'] = array_map( 'strval', $ids );
 		}
+		Request::prime();
+	}
+
+	/**
+	 * Starts core's bulk trash of a selection whose first page the test has
+	 * already put in the trash, as core's loop has by the time the page's
+	 * subpages are handled: the selection is read with that page still out
+	 * of the trash, as the plugin reads it when the list loads.
+	 *
+	 * @param int[] $ids Selected IDs, the trashed page first.
+	 */
+	protected function start_core_bulk_trash_of_trashed( array $ids ): void {
+		$this->untrash_raw( $ids[0] );
+		$this->start_core_bulk( 'trash', $ids );
+		$this->trash_raw( $ids[0] );
 	}
 
 	/**

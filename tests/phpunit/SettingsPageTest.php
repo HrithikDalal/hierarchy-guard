@@ -37,7 +37,12 @@ final class SettingsPageTest extends WP_UnitTestCase {
 
 	public function tear_down(): void {
 		// add_fields() and add_page() write core's globals; later tests must not see them.
-		unset( $GLOBALS['wp_settings_sections'][ Settings_Page::SLUG ], $GLOBALS['wp_settings_fields'][ Settings_Page::SLUG ], $GLOBALS['submenu']['options-general.php'], $GLOBALS['_registered_pages'][ 'settings_page_' . Settings_Page::SLUG ], $GLOBALS['_parent_pages'][ Settings_Page::SLUG ] );
+		unset( $GLOBALS['wp_settings_sections'][ Settings_Page::SLUG ], $GLOBALS['wp_settings_fields'][ Settings_Page::SLUG ], $GLOBALS['submenu']['options-general.php'], $GLOBALS['_registered_pages'][ Settings_Page::screen() ], $GLOBALS['_parent_pages'][ Settings_Page::SLUG ], $GLOBALS['admin_page_hooks']['options-general.php'] );
+		// The page's screen as before any page was added: each test adds the page it needs.
+		$screen = new \ReflectionProperty( Settings_Page::class, 'screen' );
+		$screen->setAccessible( true );
+		$screen->setValue( null, '' );
+		$this->set_permalink_structure( '' );
 		parent::tear_down();
 	}
 
@@ -80,6 +85,13 @@ final class SettingsPageTest extends WP_UnitTestCase {
 		$this->assertSame( 'hierarchy-guard.php', wp_basename( plugin_basename( HIERARCHY_GUARD_FILE ) ), 'The link follows the plugin’s file, whatever its folder is named.' );
 	}
 
+	public function test_the_settings_tab_s_save_asks_for_the_capability_the_page_asks_for(): void {
+		$this->assertTrue( $this->hooked( 'option_page_capability_hierarchy_guard', static fn( $callback ): bool => [ Settings_Page::class, 'capability' ] === $callback ), 'Core\'s filter for the group options.php saves.' );
+		$this->assertSame( 'hierarchy_guard', Settings::GROUP );
+		$this->assertSame( 'manage_options', Settings_Page::CAPABILITY );
+		$this->assertSame( Settings_Page::CAPABILITY, apply_filters( 'option_page_capability_hierarchy_guard', 'edit_posts' ), 'Whatever core passes, the page\'s own.' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Core's filter for the plugin's group.
+	}
+
 	public function test_the_option_is_registered_on_init_in_the_page_s_group(): void {
 		global $wp_registered_settings;
 
@@ -103,7 +115,18 @@ final class SettingsPageTest extends WP_UnitTestCase {
 		$this->assertCount( 1, $entry );
 		$this->assertSame( [ 'Hierarchy Guard', 'manage_options' ], [ $entry[0][0], $entry[0][1] ] );
 		$this->assertStringEndsWith( '/wp-admin/options-general.php?page=hierarchy-guard', Settings_Page::url() );
-		$this->assertStringEndsWith( '/wp-admin/options-general.php?page=hierarchy-guard&tab=redirects', Settings_Page::url( 'redirects' ) );
+	}
+
+	public function test_the_page_s_screen_is_the_one_core_gave_it(): void {
+		// As core's menu names the Settings menu once it is built.
+		$GLOBALS['admin_page_hooks']['options-general.php'] = 'settings';
+
+		$this->page->add_page();
+
+		$this->assertSame( 'settings_page_hierarchy-guard', Settings_Page::screen() );
+		$this->assertStringEndsWith( '/wp-admin/options-general.php?page=hierarchy-guard&tab=redirects', Settings_Page::url( Settings_Page::TAB_REDIRECTS ) );
+		$this->assertStringEndsWith( '/wp-admin/options-general.php?page=hierarchy-guard', Settings_Page::url( Settings_Page::TAB_SETTINGS ), 'The Settings tab is the page itself.' );
+		$this->assertSame( [ 'settings', 'redirects' ], [ Settings_Page::TAB_SETTINGS, Settings_Page::TAB_REDIRECTS ], 'The tabs, as the tab argument names them.' );
 	}
 
 	public function test_the_fields_are_on_the_page_and_nothing_is_on_settings_writing(): void {
@@ -161,7 +184,49 @@ final class SettingsPageTest extends WP_UnitTestCase {
 		$this->assertStringContainsString( 'value="page"', $html );
 		$this->assertMatchesRegularExpression( '/value="page"[^>]*checked/', $html );
 		$this->assertStringNotContainsString( 'value="post"', $html );
-		$this->assertStringContainsString( 'Public hierarchical post types appear here automatically.', $html );
+		$this->assertStringContainsString( '<p class="description">Public hierarchical post types appear here automatically. While every type is ticked, post types added later are included too.</p>', $html, 'Pages is the only type listed: nothing to explain about messages, and nothing overrides the choice.' );
+	}
+
+	public function test_with_another_type_listed_the_field_says_messages_speak_of_pages(): void {
+		register_post_type(
+			'hg_docs',
+			[
+				'public'       => true,
+				'hierarchical' => true,
+			]
+		);
+		ob_start();
+		$this->page->render_post_types();
+		$html = (string) ob_get_clean();
+		unregister_post_type( 'hg_docs' );
+
+		$this->assertStringContainsString( '<p class="description">Public hierarchical post types appear here automatically. While every type is ticked, post types added later are included too. Hierarchy Guard’s messages say “page” and “subpage” for every post type.</p>', $html );
+	}
+
+	public function test_the_field_says_later_types_are_included_only_while_no_stored_type_is_missing(): void {
+		foreach ( [ 'hg_docs', 'hg_later' ] as $type ) {
+			register_post_type(
+				$type,
+				[
+					'public'       => true,
+					'hierarchical' => true,
+				]
+			);
+		}
+		update_option( Settings::OPTION, [ 'post_types' => [ 'page', 'hg_docs' ] ] );
+		$this->assertSame( [ 'page', 'hg_docs' ], Settings::post_types(), 'Precondition: a partial choice.' );
+		ob_start();
+		$this->page->render_post_types();
+		$partial = (string) ob_get_clean();
+
+		unregister_post_type( 'hg_docs' );
+		ob_start();
+		$this->page->render_post_types();
+		$missing = (string) ob_get_clean();
+		unregister_post_type( 'hg_later' );
+
+		$this->assertStringContainsString( 'While every type is ticked, post types added later are included too.', $partial, 'A partial choice of types all on offer: ticking every one stores "every type".' );
+		$this->assertStringContainsString( '<p class="description">Public hierarchical post types appear here automatically. Hierarchy Guard’s messages say', $missing, 'Documentation is stored but gone, so ticking every type on offer keeps a list: later types would not be included.' );
 	}
 
 	public function test_post_types_field_always_submits_the_key(): void {
@@ -194,13 +259,28 @@ final class SettingsPageTest extends WP_UnitTestCase {
 		unregister_post_type( 'hg_docs' );
 
 		$this->assertMatchesRegularExpression( '/value="hg_docs"[^>]*checked/', $html, 'With the all-types default stored, a filtered-out type still renders checked.' );
+		$this->assertStringContainsString( 'for every post type. Code on this site changes this setting.</p>', $html, 'And the field says the filter acts otherwise.' );
+	}
+
+	public function test_the_policy_field_says_when_code_changes_the_setting_and_still_shows_the_saved_choice(): void {
+		update_option( Settings::OPTION, [ 'trash_policy' => Settings::POLICY_REPARENT ] );
+		$filter = static fn(): string => Settings::POLICY_TRASH_CHILDREN;
+		add_filter( 'hierarchy_guard_default_trash_policy', $filter );
+
+		ob_start();
+		$this->page->render_trash_policy();
+		$html = (string) ob_get_clean();
+		remove_filter( 'hierarchy_guard_default_trash_policy', $filter );
+
+		$this->assertMatchesRegularExpression( '/value="reparent"\s+checked/', $html, 'The saved choice, so a save never stores the filter\'s answer.' );
+		$this->assertStringContainsString( 'With JavaScript on, the Pages list asks each time. Code on this site changes this setting.</p>', $html );
 	}
 
 	public function test_serve_redirects_field_names_the_detected_provider_or_says_none_found(): void {
 		ob_start();
 		$this->page->render_serve_redirects();
 		$html = (string) ob_get_clean();
-		$this->assertStringContainsString( 'name="hierarchy_guard_settings[serve_redirects]"', $html );
+		$this->assertStringContainsString( '<input type="hidden" name="hierarchy_guard_settings[serve_redirects]" value="0"><label><input type="checkbox" id="hierarchy-guard-redirects" name="hierarchy_guard_settings[serve_redirects]" value="1" >', $html, 'Unticked, the box sends nothing, so the hidden 0 before it says off.' );
 		$this->assertStringNotContainsString( 'checked', $html );
 		$this->assertStringContainsString( 'No redirect plugin was found.', $html );
 
@@ -219,7 +299,7 @@ final class SettingsPageTest extends WP_UnitTestCase {
 		$html = (string) ob_get_clean();
 		remove_filter( 'hierarchy_guard_redirect_providers', $filter );
 
-		$this->assertStringContainsString( 'Custom Redirects is active and can handle these.', $html );
+		$this->assertStringContainsString( 'Custom Redirects is active and can redirect old URLs to their new pages instead.', $html );
 	}
 
 	public function test_trash_policy_field_renders_three_radios_with_the_stored_choice(): void {
@@ -233,10 +313,69 @@ final class SettingsPageTest extends WP_UnitTestCase {
 		$this->assertStringContainsString( '<fieldset id="hierarchy-guard-trash-policy">', $html, 'The target of the editor panel’s Settings link.' );
 		$this->assertMatchesRegularExpression( '/value="keep"\s+checked/', $html );
 		$this->assertStringContainsString( 'Move subpages up one level', $html );
-		$this->assertStringContainsString( 'Trash the subpages too', $html );
+		$this->assertStringContainsString( 'Trash subpages too', $html );
 		$this->assertStringContainsString( 'Leave subpages where they are', $html );
-		$this->assertStringContainsString( 'Used when there’s no chance to ask, for example in the editor, the REST API, or WP-CLI. The Pages list asks each time.', $html );
+		$this->assertStringContainsString( 'Applies whenever there’s no chance to ask, for example in the editor, the REST API or WP-CLI. With JavaScript on, the Pages list asks each time.', $html );
 		$this->assertStringNotContainsString( 'The Trash is turned off', $html, 'This test site keeps its Trash.' );
+		$this->assertStringNotContainsString( 'Code on this site', $html, 'No filter changes it.' );
+	}
+
+	public function test_each_trash_policy_says_what_it_does_to_the_subpages(): void {
+		$this->set_permalink_structure( '/%postname%/' );
+		ob_start();
+		$this->page->render_trash_policy();
+		$html = (string) ob_get_clean();
+
+		foreach (
+			[
+				Settings::POLICY_REPARENT       => 'Their URLs change.',
+				Settings::POLICY_TRASH_CHILDREN => 'Restoring their parent restores them with their original status.',
+				Settings::POLICY_KEEP           => 'Their URLs will contain “__trashed” until you move them.',
+			] as $policy => $description
+		) {
+			$this->assertStringContainsString( 'value="' . $policy . '"', $html );
+			$this->assertMatchesRegularExpression( '/value="' . $policy . '"[^>]*aria-describedby="hierarchy-guard-policy-' . $policy . '"/', $html );
+			// Each description sits with its own option, under the label's text.
+			$this->assertMatchesRegularExpression( '#<div style="margin-bottom:12px"><label><input [^>]*value="' . $policy . '"[^>]*>[^<]*</label><p class="description" id="hierarchy-guard-policy-' . $policy . '" style="margin-top:0;margin-inline-start:24px">' . preg_quote( esc_html( $description ), '#' ) . '</p></div>#', $html );
+		}
+		$this->assertMatchesRegularExpression( '#</div><p class="description">[^<]+</p></fieldset>$#', $html, 'The help for the whole field comes after the last option\'s space.' );
+	}
+
+	public function test_under_plain_permalinks_no_policy_says_the_subpages_urls_change(): void {
+		$this->set_permalink_structure( '' );
+		ob_start();
+		$this->page->render_trash_policy();
+		$html = (string) ob_get_clean();
+
+		$this->assertStringNotContainsString( 'URLs', $html );
+		$this->assertStringContainsString( '<p class="description" id="hierarchy-guard-policy-trash_children" style="margin-top:0;margin-inline-start:24px">Restoring their parent restores them with their original status.</p>', $html );
+		$this->assertMatchesRegularExpression( '#<div style="margin-bottom:12px"><label><input type="radio" name="hierarchy_guard_settings\[trash_policy\]" value="reparent" [^>]*> Move subpages up one level</label></div>#', $html, 'No description, and nothing describing it.' );
+		$this->assertStringNotContainsString( 'hierarchy-guard-policy-keep', $html );
+	}
+
+	public function test_under_plain_permalinks_the_redirects_help_says_nothing_about_recording(): void {
+		$this->set_permalink_structure( '' );
+		update_option( Settings::OPTION, [ 'serve_redirects' => true ] );
+		ob_start();
+		$this->page->render_serve_redirects();
+		$html = (string) ob_get_clean();
+
+		$this->assertStringContainsString( '<p class="description">No redirect plugin was found.</p>', $html, 'Nothing is recorded under plain permalinks.' );
+	}
+
+	public function test_the_redirects_help_asks_to_turn_them_on_only_while_they_are_off(): void {
+		$this->set_permalink_structure( '/%postname%/' );
+		ob_start();
+		$this->page->render_serve_redirects();
+		$off = (string) ob_get_clean();
+		update_option( Settings::OPTION, [ 'serve_redirects' => true ] );
+		ob_start();
+		$this->page->render_serve_redirects();
+		$on = (string) ob_get_clean();
+
+		$this->assertStringContainsString( 'Turn this on so old URLs reach their new pages.', $off );
+		$this->assertStringNotContainsString( 'Turn this on', $on );
+		$this->assertStringContainsString( 'No redirect plugin was found. URL changes are recorded either way.', $on );
 	}
 
 	public function test_a_provider_without_a_name_gets_a_generic_sentence(): void {
@@ -253,7 +392,7 @@ final class SettingsPageTest extends WP_UnitTestCase {
 		$html = (string) ob_get_clean();
 		remove_filter( 'hierarchy_guard_redirect_providers', $filter );
 
-		$this->assertStringContainsString( 'A redirect plugin is active and can handle these.', $html );
+		$this->assertStringContainsString( 'A redirect plugin is active and can redirect old URLs to their new pages instead.', $html );
 	}
 
 	public function test_settings_links_open_the_page_at_their_field(): void {
@@ -262,6 +401,9 @@ final class SettingsPageTest extends WP_UnitTestCase {
 		$html = (string) ob_get_clean();
 
 		$this->assertStringContainsString( 'id="hierarchy-guard-redirects"', $html );
+		ob_start();
+		$this->page->render_trash_policy();
+		$this->assertStringContainsString( '<fieldset id="hierarchy-guard-trash-policy">', (string) ob_get_clean() );
 		$this->assertSame( admin_url( 'options-general.php?page=hierarchy-guard#hierarchy-guard-redirects' ), Settings_Page::redirects_url() );
 		$this->assertSame( admin_url( 'options-general.php?page=hierarchy-guard#hierarchy-guard-trash-policy' ), Settings_Page::policy_url() );
 	}

@@ -17,6 +17,7 @@ use WP_UnitTestCase;
  */
 final class MoverTest extends WP_UnitTestCase {
 
+	use Error_Reports;
 	use Trash_Fixtures;
 
 	/**
@@ -38,6 +39,36 @@ final class MoverTest extends WP_UnitTestCase {
 	public function tear_down(): void {
 		$this->set_permalink_structure( '' );
 		parent::tear_down();
+	}
+
+	public function test_a_move_the_database_refuses_is_reported_with_its_error(): void {
+		global $wpdb;
+		$team  = $this->ids['team'];
+		$break = static function ( string $query ) use ( $wpdb, $team ): string {
+			return str_starts_with( $query, "UPDATE `{$wpdb->posts}`" ) && str_ends_with( $query, "`ID` = {$team}" ) ? "UPDATE `{$wpdb->posts}` SET no_such_column = 1 WHERE `ID` = {$team}" : $query;
+		};
+		add_filter( 'query', $break );
+		$suppressed = $wpdb->suppress_errors();
+
+		$reports = $this->reports(
+			function () use ( &$moved, &$reparented ): void {
+				$moved      = $this->mover->move( $this->ids['team'], 0 )['moved'];
+				$reparented = $this->mover->reparent( $this->ids['team'], 0 );
+			}
+		);
+
+		$wpdb->suppress_errors( $suppressed );
+		remove_filter( 'query', $break );
+		$this->assertFalse( $moved );
+		$this->assertFalse( $reparented );
+		$this->assertSame( $this->ids['about'], (int) get_post( $team )->post_parent );
+		if ( null !== $reports ) {
+			$this->assertCount( 2, $reports, 'Once for the move, once for the reparent.' );
+			foreach ( $reports as $report ) {
+				// The rest of the error names the clause, in the database server's own words.
+				$this->assertStringStartsWith( "HierarchyGuard\\Trash\\Mover::report(): Post {$team} could not be moved: Unknown column 'no_such_column'", $report );
+			}
+		}
 	}
 
 	public function test_moves_a_post_without_touching_its_modified_date(): void {

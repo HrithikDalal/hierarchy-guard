@@ -13,11 +13,15 @@ use HierarchyGuard\Admin\Redirect_Edit;
 use HierarchyGuard\Admin\Redirects_Table;
 use HierarchyGuard\Admin\Settings_Page;
 use HierarchyGuard\Ledger;
+use HierarchyGuard\Paths;
 use HierarchyGuard\Post_Types;
+use HierarchyGuard\Recent_Records;
 use HierarchyGuard\Redirects\Providers;
 use HierarchyGuard\Redirects\Records;
+use HierarchyGuard\Root_List;
 use HierarchyGuard\Settings;
 use WPDieException;
+use WP_HTML_Decoder;
 use WP_UnitTestCase;
 
 /**
@@ -47,10 +51,10 @@ final class RedirectsTabTest extends WP_UnitTestCase {
 		require_once ABSPATH . 'wp-admin/includes/template.php';
 		require_once ABSPATH . 'wp-admin/includes/plugin.php';
 		delete_option( Settings::OPTION );
-		delete_option( Ledger::ROOT_OPTION );
-		delete_option( Ledger::ROOT_TARGETS );
-		delete_option( Ledger::RECENT );
-		delete_option( Ledger::RECENT_STATE );
+		delete_option( Root_List::OPTION );
+		delete_option( Root_List::TARGETS );
+		delete_option( Recent_Records::OPTION );
+		delete_option( Recent_Records::STATE );
 		delete_transient( 'settings_errors' );
 		Post_Types::reset();
 		$this->set_permalink_structure( '/%postname%/' );
@@ -59,17 +63,24 @@ final class RedirectsTabTest extends WP_UnitTestCase {
 		$this->records = new Records( $this->ledger );
 		$this->page    = new Settings_Page( new Providers(), $this->records );
 		$this->ids     = $this->make_tree();
+		// The page added as core adds it once its menu names the Settings menu.
+		$GLOBALS['admin_page_hooks']['options-general.php'] = 'settings';
+		$this->page->add_page();
 		set_current_screen( 'settings_page_hierarchy-guard' );
 		$_GET['tab'] = 'redirects';
 	}
 
 	public function tear_down(): void {
-		foreach ( [ 'tab', 'action', 'action2', 'redirect', '_wpnonce', '_wp_http_referer', 's', 'redirect_type', 'paged', 'filter_action' ] as $key ) {
+		foreach ( [ 'tab', 'action', 'action2', 'redirect', '_wpnonce', '_wp_http_referer', 's', 'hierarchy_guard_type', 'paged', 'filter_action' ] as $key ) {
 			unset( $_GET[ $key ], $_REQUEST[ $key ], $_POST[ $key ] );
 		}
 		$GLOBALS['wp_settings_errors'] = [];
 		unregister_post_type( 'hg_docs' );
-		unset( $GLOBALS['submenu']['options-general.php'] );
+		unset( $GLOBALS['submenu']['options-general.php'], $GLOBALS['admin_page_hooks']['options-general.php'] );
+		// The page's screen as before any page was added: each test adds the page it needs.
+		$screen = new \ReflectionProperty( Settings_Page::class, 'screen' );
+		$screen->setAccessible( true );
+		$screen->setValue( null, '' );
 		set_current_screen( 'front' );
 		$this->set_permalink_structure( '' );
 		parent::tear_down();
@@ -131,8 +142,9 @@ final class RedirectsTabTest extends WP_UnitTestCase {
 
 		$html = $this->rendered();
 
-		$this->assertMatchesRegularExpression( '#<a href="[^"]*page=hierarchy-guard&\#038;tab=redirects" class="nav-tab nav-tab-active" aria-current="page">Redirects</a>#', $html );
-		$this->assertStringContainsString( 'class="wp-list-table widefat fixed striped table-view-list redirects"', $html );
+		$this->assertSame( 1, preg_match( '#<a href="([^"]*)" class="nav-tab nav-tab-active" aria-current="page">Redirects</a>#', $html, $tab ) );
+		$this->assertSame( admin_url( 'options-general.php?page=hierarchy-guard&tab=redirects' ), WP_HTML_Decoder::decode_attribute( $tab[1] ), 'As a browser reads the link, however core escapes it.' );
+		$this->assertStringContainsString( 'class="wp-list-table widefat fixed striped table-view-list hierarchy_guard_redirects"', $html );
 		foreach ( [ 'Old URL', 'Redirects to', 'Code', 'Status' ] as $column ) {
 			$this->assertMatchesRegularExpression( '#<th scope="col" id=\'[a-z_]+\' class=\'manage-column column-[a-z_]+[^\']*\'\s*>' . $column . '</th>#', $html, $column );
 		}
@@ -143,6 +155,24 @@ final class RedirectsTabTest extends WP_UnitTestCase {
 		$this->assertStringContainsString( 'name="_wpnonce" value="' . wp_create_nonce( Redirect_Edit::NONCE_BULK ) . '"', $html );
 		$this->assertStringNotContainsString( 'page-title-action', $html, 'There is no Add button.' );
 		$this->assertStringNotContainsString( 'options.php', $html, 'The Settings tab’s form is not on this tab.' );
+	}
+
+	public function test_the_list_form_s_own_hidden_fields_keep_the_redirects_tab(): void {
+		$_GET[ Settings_Page::TAB_ARG ] = Settings_Page::TAB_REDIRECTS;
+		$doc                            = new \DOMDocument();
+		libxml_use_internal_errors( true );
+		$doc->loadHTML( '<?xml encoding="utf-8"?><div>' . $this->rendered() . '</div>' );
+		libxml_clear_errors();
+		unset( $_GET[ Settings_Page::TAB_ARG ] );
+		$this->assertSame( Settings_Page::TAB_SETTINGS, Settings_Page::current_tab(), 'Precondition: no tab asked for.' );
+
+		// Sent as a browser sends the list's form, a search or a bulk action: its hidden fields as printed.
+		foreach ( ( new \DOMXPath( $doc ) )->query( '//form[@id="hierarchy-guard-redirects-list"]/input[@type="hidden"]' ) as $input ) {
+			$_GET[ $input->getAttribute( 'name' ) ] = $input->getAttribute( 'value' );
+		}
+
+		$this->assertSame( Settings_Page::TAB_REDIRECTS, Settings_Page::current_tab() );
+		unset( $_GET['page'] );
 	}
 
 	public function test_a_redirect_s_page_titled_0_is_named_as_core_s_list_names_it(): void {
@@ -165,9 +195,14 @@ final class RedirectsTabTest extends WP_UnitTestCase {
 
 		$html = $this->rendered();
 
-		$this->assertStringContainsString( '<code>/old-about/</code></a> and the URLs under it', $html, 'In code, so it reads left to right in a right-to-left language too.' );
-		$this->assertStringContainsString( '<code>/careers/</code><', $html, 'A URL target covers its exact old URL only.' );
-		$this->assertStringContainsString( '<code>/archive/</code></a> and the URLs under it', $html );
+		$this->assertStringContainsString( '<span class="code">/old-about/</span></a> and the URLs under it', $html, 'Core’s monospace, left to right in a right-to-left language too, without code’s grey fill behind the link.' );
+		$this->assertStringNotContainsString( '<code>/old-about/</code></a>', $html );
+		$this->assertStringContainsString( '<span class="code">/careers/</span><', $html, 'A URL target covers its exact old URL only.' );
+		$this->assertStringContainsString( '>The URLs under <a class="row-title"', $html, 'A top-level entry never redirects its old URL itself.' );
+		$this->assertStringContainsString( '<span class="code">/archive/</span></a>', $html );
+		$this->assertStringNotContainsString( '<span class="code">/archive/</span></a> and the URLs under it', $html );
+		$this->assertStringContainsString( '<span class="code">/archive/</span></a><p class="description">This redirect stays even after the pages under it are gone, so delete it once you no longer need it.</p>', $html );
+		$this->assertSame( 1, substr_count( $html, 'This redirect stays even after the pages under it are gone' ), 'Only the root-list record says so: the others go when their page does.' );
 		$this->assertStringContainsString( '<a href="' . esc_url( get_edit_post_link( $this->ids['about'] ) ) . '">About</a><br><span dir="ltr">/company/about/</span>', $html );
 		$this->assertStringContainsString( '">Whats-on</a> &mdash; <span class=\'post-state\'>Draft</span><br><span dir="ltr">/?page_id=' . $draft . '</span>', $html );
 		$this->assertStringContainsString( '<span dir="ltr">https://jobs.example.org/</span>', $html );
@@ -179,7 +214,16 @@ final class RedirectsTabTest extends WP_UnitTestCase {
 		$this->assertStringContainsString( '<input id="cb-select-' . Records::id( $this->ids['about'], 'page', 'old-about' ) . '" type="checkbox" name="redirect[]" value="' . Records::id( $this->ids['about'], 'page', 'old-about' ) . '" data-hierarchy-guard-confirm-one="Delete the redirect from /old-about/? This can’t be undone." /><label for="cb-select-' . Records::id( $this->ids['about'], 'page', 'old-about' ) . '"><span class="screen-reader-text">Select the redirect from /old-about/</span></label>', $html, 'Core’s markup: the label after the box fills the cell, so the whole cell ticks it.' );
 		$this->assertStringContainsString( 'aria-label="Delete the redirect from /old-about/" data-hierarchy-guard-confirm="Delete the redirect from /old-about/? This can’t be undone."', $html );
 		$this->assertStringContainsString( 'data-hierarchy-guard-confirm-one="Delete the redirect from /old-about/? This can’t be undone."', $html, 'A bulk Delete of one row asks about that row.' );
-		$this->assertStringContainsString( '<form method="get" id="hierarchy-guard-redirects" data-hierarchy-guard-confirm="Delete the selected redirects? This can’t be undone.">', $html );
+		$this->assertStringContainsString( '<form method="get" id="hierarchy-guard-redirects-list" data-hierarchy-guard-confirm="Delete the selected redirects? This can’t be undone.">', $html );
+		$this->assertStringNotContainsString( 'id="hierarchy-guard-redirects"', $html, 'That id is the Built-in redirects field’s, on the Settings tab.' );
+	}
+
+	public function test_the_table_is_on_the_screen_core_gave_the_page(): void {
+		// The page added under another menu, such as Tools: core names its screen after that menu.
+		$GLOBALS['admin_page_hooks']['options-general.php'] = 'tools';
+		$this->page->add_page();
+
+		$this->assertSame( 'tools_page_hierarchy-guard', ( new Redirects_Table( $this->records ) )->screen->id );
 	}
 
 	public function test_a_row_with_no_status_computed_never_reads_active(): void {
@@ -190,13 +234,12 @@ final class RedirectsTabTest extends WP_UnitTestCase {
 		$record = $this->records->find( Records::id( $this->ids['about'], 'page', 'old-about' ) );
 
 		$this->assertSame( '', $column->invoke( $table, $record ), 'Statuses were never read for this row: the cell stays empty.' );
-		$this->assertSame( '', Redirects_Table::status_label( 'unknown' ) );
 		$this->assertSame( 'Active', Redirects_Table::status_label( Records::STATUS_ACTIVE ) );
 	}
 
 	public function test_the_post_type_filter_appears_only_when_two_types_are_supported(): void {
 		$this->recorded( $this->ids['about'], 'old-about' );
-		$this->assertStringNotContainsString( 'name="redirect_type"', $this->rendered() );
+		$this->assertStringNotContainsString( 'name="hierarchy_guard_type"', $this->rendered() );
 
 		register_post_type(
 			'hg_docs',
@@ -208,13 +251,13 @@ final class RedirectsTabTest extends WP_UnitTestCase {
 		);
 		Post_Types::reset();
 		$html = $this->rendered();
-		$this->assertStringContainsString( '<select name="redirect_type" id="hierarchy-guard-post-type">', $html );
+		$this->assertStringContainsString( '<select name="hierarchy_guard_type" id="hierarchy-guard-post-type">', $html );
 		$this->assertStringContainsString( '<option value="">All post types</option>', $html );
 		$this->assertStringContainsString( '<option value="hg_docs">Docs</option>', $html );
 
-		$_GET['redirect_type']     = 'hg_docs';
-		$_REQUEST['redirect_type'] = 'hg_docs';
-		$html                      = $this->rendered();
+		$_GET['hierarchy_guard_type']     = 'hg_docs';
+		$_REQUEST['hierarchy_guard_type'] = 'hg_docs';
+		$html                             = $this->rendered();
 		$this->assertStringContainsString( '<option value="hg_docs" selected=\'selected\'>Docs</option>', $html );
 		$this->assertStringContainsString( 'No redirects found.', $html, 'Under a filter, not “No redirects have been recorded yet.”' );
 	}
@@ -228,10 +271,10 @@ final class RedirectsTabTest extends WP_UnitTestCase {
 			]
 		);
 		Post_Types::reset();
-		$id                        = $this->recorded( $this->ids['about'], 'old-about' );
-		$_GET['redirect_type']     = 'page';
-		$_REQUEST['redirect_type'] = 'page';
-		$html                      = $this->rendered();
+		$id                               = $this->recorded( $this->ids['about'], 'old-about' );
+		$_GET['hierarchy_guard_type']     = 'page';
+		$_REQUEST['hierarchy_guard_type'] = 'page';
+		$html                             = $this->rendered();
 		$this->follow( Redirect_Edit::delete_url( $id ) );
 		$after = ( new Redirect_Edit( $this->records ) )->handle();
 
@@ -239,7 +282,7 @@ final class RedirectsTabTest extends WP_UnitTestCase {
 		preg_match_all( '#name="([^"]+)"#', $html, $names );
 		$this->assertEmpty( array_intersect( [ 'post_type', 'taxonomy' ], $names[1] ) );
 		$this->assertStringNotContainsString( 'post_type=', $html );
-		$this->assertStringContainsString( 'redirect_type=page', $after );
+		$this->assertStringContainsString( 'hierarchy_guard_type=page', $after );
 		$this->assertStringNotContainsString( 'post_type=', $after );
 	}
 
@@ -263,21 +306,25 @@ final class RedirectsTabTest extends WP_UnitTestCase {
 		$this->recorded( $this->ids['about'], 'old-about' );
 
 		$html = $this->rendered();
-		$this->assertStringContainsString( 'Built-in redirects are off, so these redirects aren’t served. Turn them on in the <a href="' . esc_url( Settings_Page::redirects_url() ) . '">Settings tab</a>.', $html );
+		$this->assertStringContainsString( 'Built-in redirects are off, so these redirects aren’t served. Turn on built-in redirects in the <a href="' . esc_url( Settings_Page::redirects_url() ) . '">Settings tab</a>.', $html );
 		$this->assertStringContainsString( 'notice notice-warning inline', $html );
 		$this->assertStringNotContainsString( 'is active.', $html );
 
-		update_option( Settings::OPTION, [ 'serve_redirects' => true ] );
 		$provider = static function ( array $providers ): array {
 			$providers['redirection']['active'] = true;
 			return $providers;
 		};
 		add_filter( 'hierarchy_guard_redirect_providers', $provider );
 		$html = $this->rendered();
+		$this->assertStringContainsString( 'Redirection is active. After each URL change, Hierarchy Guard’s notice offers to add these redirects to Redirection.', $html, 'Built-in redirects off: the notices offer the redirects to add.' );
+
+		update_option( Settings::OPTION, [ 'serve_redirects' => true ] );
+		$html = $this->rendered();
 		remove_filter( 'hierarchy_guard_redirect_providers', $provider );
 
 		$this->assertStringNotContainsString( 'Built-in redirects are off', $html );
-		$this->assertStringContainsString( 'Redirection is active. These are the redirects Hierarchy Guard recorded; its notices after each change offer to add them in Redirection.', $html );
+		$this->assertStringContainsString( '<p>Redirection is active.</p>', $html );
+		$this->assertStringNotContainsString( 'offers to add these redirects', $html, 'Built-in redirects on: the notices say the old URLs redirect and offer nothing to add.' );
 
 		$cap = static fn(): int => 1;
 		add_filter( 'hierarchy_guard_count_cap', $cap );
@@ -286,6 +333,25 @@ final class RedirectsTabTest extends WP_UnitTestCase {
 		remove_filter( 'hierarchy_guard_count_cap', $cap );
 		$this->assertStringContainsString( 'Only the newest 1 recorded redirect is listed. To find another, search for its full old URL.', $html );
 		$this->assertStringContainsString( '<span class="displaying-num">1+ item</span>', $html, 'Past the cap, the count is a lower bound.' );
+	}
+
+	public function test_a_redirect_plugin_without_a_name_is_named_generically_with_built_in_redirects_off_or_on(): void {
+		$this->recorded( $this->ids['about'], 'old-about' );
+		$provider = static fn(): array => [
+			'custom' => [
+				'active' => true,
+				'url'    => '',
+				'csv'    => 'generic',
+			],
+		];
+		add_filter( 'hierarchy_guard_redirect_providers', $provider );
+		$off      = $this->rendered();
+		update_option( Settings::OPTION, [ 'serve_redirects' => true ] );
+		$on = $this->rendered();
+		remove_filter( 'hierarchy_guard_redirect_providers', $provider );
+
+		$this->assertStringContainsString( '<p>A redirect plugin is active. After each URL change, Hierarchy Guard’s notice offers to add these redirects to that plugin.</p>', $off );
+		$this->assertStringContainsString( '<p>A redirect plugin is active.</p>', $on );
 	}
 
 	public function test_under_plain_permalinks_a_notice_says_why_nothing_is_served(): void {
@@ -298,11 +364,18 @@ final class RedirectsTabTest extends WP_UnitTestCase {
 		$html = $this->rendered();
 
 		$this->assertStringContainsString( $notice, $html );
-		$this->assertStringContainsString( '>Not active: built-in redirects are off<', $html );
+		$this->assertStringContainsString( '>Not active: permalinks are set to Plain<', $html );
+		$this->assertStringNotContainsString( 'Not active: built-in redirects are off', $html, 'The switch is on: the permalinks are why.' );
 		$this->assertStringNotContainsString( 'Built-in redirects are off, so', $html, 'The switch is on: only the permalinks notice.' );
+
+		delete_option( Settings::OPTION );
+		$html = $this->rendered();
+		$off  = strpos( $html, 'Built-in redirects are off, so these redirects aren’t served.' );
+		$this->assertNotFalse( $off, 'Both switches stop the server: a notice for each.' );
+		$this->assertNotFalse( strpos( $html, $notice, (int) $off ), 'The permalinks notice follows the built-in redirects one.' );
 	}
 
-	public function test_delete_from_a_row_deletes_the_record_and_says_its_old_url_no_longer_redirects_through_it(): void {
+	public function test_delete_from_a_row_deletes_the_record_and_says_which_redirect_was_deleted(): void {
 		$id = $this->recorded( $this->ids['about'], 'old-about' );
 		$this->ledger->set_target( 'page', 'old-about', $this->ids['about'], '', 302 );
 		$this->follow( Redirect_Edit::delete_url( $id ) );
@@ -314,7 +387,7 @@ final class RedirectsTabTest extends WP_UnitTestCase {
 		$this->assertFalse( metadata_exists( 'post', $this->ids['about'], Ledger::target_key( 'page', 'old-about' ) ) );
 		$this->assertSame(
 			[
-				'message' => 'Redirect deleted. <code>/old-about/</code> no longer redirects through it.',
+				'message' => 'The redirect from <code>/old-about/</code> was deleted.',
 				'type'    => 'success',
 			],
 			$this->kept_notice()
@@ -351,7 +424,77 @@ final class RedirectsTabTest extends WP_UnitTestCase {
 		$this->assertSame( [], $this->ledger->paths_for( $this->ids['about'] ) );
 		$this->assertSame( [], $this->ledger->paths_for( $this->ids['team'] ) );
 		$this->assertSame( [ 'old-history' ], $this->ledger->paths_for( $this->ids['history'] ) );
-		$this->assertSame( '2 redirects deleted. Their old URLs no longer redirect through them.', $this->kept_notice()['message'] );
+		$this->assertSame( '2 redirects deleted.', $this->kept_notice()['message'] );
+	}
+
+	/**
+	 * Nonces a bulk Delete never carries: none at all, the action the list's
+	 * old name shared with any other plugin's "redirects" table, another
+	 * list's, the Edit view's save of the same record, and the right action
+	 * in the wrong case.
+	 *
+	 * @return array<string,array{0:string|null}> The nonce action, null for no nonce.
+	 */
+	public static function foreign_nonce_actions(): array {
+		return [
+			'none at all'           => [ null ],
+			'the old shared action' => [ 'bulk-redirects' ],
+			'another list'          => [ 'bulk-posts' ],
+			'the edit view’s save'  => [ Redirect_Edit::NONCE_SAVE ],
+			'wrong case'            => [ 'BULK-HIERARCHY_GUARD_REDIRECTS' ],
+		];
+	}
+
+	/**
+	 * @dataProvider foreign_nonce_actions
+	 *
+	 * @param string|null $action Nonce action the request was signed for, null for none; the Edit view's save gets the record's ID.
+	 */
+	public function test_a_bulk_delete_signed_for_another_action_deletes_nothing( ?string $action ): void {
+		$id                   = $this->recorded( $this->ids['about'], 'old-about' );
+		$_REQUEST['action']   = 'delete';
+		$_REQUEST['redirect'] = [ $id ];
+		if ( null !== $action ) {
+			$_REQUEST['_wpnonce'] = wp_create_nonce( Redirect_Edit::NONCE_SAVE === $action ? $action . $id : $action );
+		}
+
+		try {
+			( new Redirect_Edit( $this->records ) )->handle();
+			$this->fail( 'A foreign nonce must stop the request.' );
+		} catch ( WPDieException $stopped ) {
+			$this->assertSame( [ 'old-about' ], $this->ledger->paths_for( $this->ids['about'] ) );
+		}
+	}
+
+	/**
+	 * Post type filter values the select never sends, and what the tab filters on.
+	 *
+	 * @return array<string,array{0:mixed,1:string}>
+	 */
+	public static function crafted_types(): array {
+		return [
+			'array'            => [ [ 'page' ], '' ],
+			'unknown'          => [ 'nope', '' ],
+			'not hierarchical' => [ 'post', '' ],
+			'empty'            => [ '', '' ],
+			'markup'           => [ 'page<script>', '' ],
+			'upper case'       => [ 'PAGE', 'page' ],
+			'slashed'          => [ 'pa\\ge', 'page' ],
+		];
+	}
+
+	/**
+	 * @dataProvider crafted_types
+	 *
+	 * @param mixed  $value    The hierarchy_guard_type argument.
+	 * @param string $expected The type filtered on, '' for all.
+	 */
+	public function test_a_crafted_post_type_filter_falls_back_to_every_type( $value, string $expected ): void {
+		$_GET['hierarchy_guard_type']     = $value;
+		$_REQUEST['hierarchy_guard_type'] = $value;
+
+		$this->assertSame( $expected, Redirects_Table::post_type() );
+		$this->assertStringContainsString( 'id="hierarchy-guard-redirects-list"', $this->rendered(), 'The tab renders without a warning.' );
 	}
 
 	public function test_a_bulk_delete_without_the_table_s_nonce_deletes_nothing(): void {
@@ -397,10 +540,18 @@ final class RedirectsTabTest extends WP_UnitTestCase {
 	}
 
 	public function test_a_record_deleted_by_someone_else_after_it_was_found_says_it_no_longer_exists(): void {
-		$id  = $this->recorded( $this->ids['about'], 'old-about' );
-		$key = Ledger::key( 'page', 'old-about' );
-		// Another tab deletes it between find() and delete(): the ledger finds no entry to forget.
-		$gone = static fn( $value, int $object_id, string $meta_key ) => $key === $meta_key ? false : $value;
+		global $wpdb;
+		$id    = $this->recorded( $this->ids['about'], 'old-about' );
+		$key   = Ledger::key( 'page', 'old-about' );
+		$about = $this->ids['about'];
+		// Another tab deletes its row between find() and delete(): the ledger finds no entry to forget.
+		$gone = static function ( $value, int $object_id, string $meta_key ) use ( $key, $about, $wpdb ) {
+			if ( $key === $meta_key && $about === $object_id ) {
+				$wpdb->delete( $wpdb->postmeta, [ 'meta_key' => $key ] ); // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- Another request's delete, in a test.
+				wp_cache_delete( $about, 'post_meta' );
+			}
+			return $value;
+		};
 		add_filter( 'get_post_metadata', $gone, 10, 3 );
 		$this->follow( Redirect_Edit::delete_url( $id ) );
 
@@ -414,6 +565,120 @@ final class RedirectsTabTest extends WP_UnitTestCase {
 			],
 			$this->kept_notice()
 		);
+	}
+
+	public function test_a_root_list_record_deleted_by_someone_else_after_it_was_found_says_it_no_longer_exists(): void {
+		global $wpdb;
+		$this->ledger->record_root( 'page', 'old-section' );
+		$id = Records::id( 0, 'page', 'old-section' );
+		$this->assertSame( [ 'old-section' ], Root_List::paths( 'page' ), 'Precondition: this request has the list cached.' );
+		// Another tab deletes the list's row between find() and delete(): the writer's own read finds no row.
+		$done    = false;
+		$between = static function ( string $query ) use ( &$done, $wpdb ): string {
+			if ( ! $done && str_starts_with( $query, 'SELECT option_value FROM' ) && str_contains( $query, Root_List::OPTION ) ) {
+				$done = true;
+				$wpdb->delete( $wpdb->options, [ 'option_name' => Root_List::OPTION ] );
+			}
+			return $query;
+		};
+		add_filter( 'query', $between );
+		$this->follow( Redirect_Edit::delete_url( $id ) );
+
+		( new Redirect_Edit( $this->records ) )->handle();
+		remove_filter( 'query', $between );
+
+		$this->assertTrue( $done, 'Precondition: the row went between the two.' );
+		$this->assertSame(
+			[
+				'message' => 'This redirect no longer exists.',
+				'type'    => 'error',
+			],
+			$this->kept_notice()
+		);
+	}
+
+	/**
+	 * Refuses every delete of a ledger entry, as a plugin that guards meta does.
+	 *
+	 * @param mixed  $check    Null to let core delete.
+	 * @param int    $post_id  Post ID.
+	 * @param string $meta_key Meta key.
+	 * @return mixed
+	 */
+	public static function refuse_entry_deletes( $check, $post_id, $meta_key ) {
+		return str_starts_with( (string) $meta_key, Ledger::KEY_PREFIX ) && 'refused' === get_post_field( 'post_name', (int) $post_id ) ? false : $check;
+	}
+
+	public function test_a_delete_another_plugin_refuses_says_the_redirect_could_not_be_deleted(): void {
+		$id = $this->recorded( $this->ids['about'], 'old-about' );
+		wp_update_post(
+			[
+				'ID'        => $this->ids['about'],
+				'post_name' => 'refused',
+			]
+		);
+		add_filter( 'delete_post_metadata', [ self::class, 'refuse_entry_deletes' ], 20, 3 );
+		$this->follow( Redirect_Edit::delete_url( $id ) );
+
+		( new Redirect_Edit( $this->records ) )->handle();
+		remove_filter( 'delete_post_metadata', [ self::class, 'refuse_entry_deletes' ], 20 );
+
+		$this->assertContains( 'old-about', $this->ledger->paths_for( $this->ids['about'] ), 'The record is still there.' );
+		$this->assertSame(
+			[
+				'message' => 'The redirect from <code>/old-about/</code> could not be deleted.',
+				'type'    => 'error',
+			],
+			$this->kept_notice()
+		);
+	}
+
+	public function test_a_bulk_delete_says_how_many_were_deleted_and_how_many_could_not_be(): void {
+		$refused = self::factory()->post->create(
+			[
+				'post_type' => 'page',
+				'post_name' => 'refused',
+			]
+		);
+		$ids     = [
+			$this->recorded( $this->ids['about'], 'old-about' ),
+			$this->recorded( $this->ids['team'], 'old-team' ),
+			$this->recorded( $refused, 'old-refused' ),
+			$this->recorded( $refused, 'old-refused-too' ),
+			$this->recorded( $this->ids['history'], 'old-history' ),
+		];
+		$this->ledger->forget( $this->ids['history'], 'old-history' );
+		add_filter( 'delete_post_metadata', [ self::class, 'refuse_entry_deletes' ], 20, 3 );
+		$_REQUEST['action']   = 'delete';
+		$_REQUEST['redirect'] = $ids;
+		$_REQUEST['_wpnonce'] = wp_create_nonce( Redirect_Edit::NONCE_BULK );
+
+		( new Redirect_Edit( $this->records ) )->handle();
+		remove_filter( 'delete_post_metadata', [ self::class, 'refuse_entry_deletes' ], 20 );
+
+		$this->assertSame(
+			[
+				[ 'hierarchy_guard_redirects', '2 redirects deleted.', 'success' ],
+				[ 'hierarchy_guard_not_deleted', '2 redirects could not be deleted.', 'error' ],
+			],
+			array_map( static fn( array $kept ): array => [ $kept['code'], $kept['message'], $kept['type'] ], get_transient( 'settings_errors' ) ),
+			'The one gone since is left out, as when every other one is deleted; each notice has its own code, so its own element ID.'
+		);
+
+		delete_transient( 'settings_errors' );
+		$GLOBALS['wp_settings_errors'] = [];
+		add_filter( 'delete_post_metadata', [ self::class, 'refuse_entry_deletes' ], 20, 3 );
+		$_REQUEST['redirect'] = [ $ids[2] ];
+		( new Redirect_Edit( $this->records ) )->handle();
+		remove_filter( 'delete_post_metadata', [ self::class, 'refuse_entry_deletes' ], 20 );
+		$this->assertSame(
+			[
+				'message' => '1 redirect could not be deleted.',
+				'type'    => 'error',
+			],
+			$this->kept_notice()
+		);
+		$this->assertCount( 1, get_transient( 'settings_errors' ), 'Nothing was deleted, so nothing says so.' );
 	}
 
 	public function test_a_search_drops_the_table_form_s_nonce_from_the_address_and_keeps_the_rest(): void {
@@ -433,8 +698,7 @@ final class RedirectsTabTest extends WP_UnitTestCase {
 
 		$this->page->add_page();
 
-		// The suffix core gives the page: settings_page_hierarchy-guard once core's menu is built.
-		$hook   = 'load-' . get_plugin_page_hookname( Settings_Page::SLUG, 'options-general.php' );
+		$hook   = 'load-settings_page_hierarchy-guard';
 		$hooked = false;
 		foreach ( $wp_filter[ $hook ]->callbacks[10] ?? [] as $callback ) {
 			$hooked = $hooked || ( is_array( $callback['function'] ) && $this->page === $callback['function'][0] && 'load' === $callback['function'][1] );
@@ -455,7 +719,7 @@ final class RedirectsTabTest extends WP_UnitTestCase {
 		( new Redirect_Edit( $this->records ) )->handle();
 
 		$this->assertCount( 5, $this->ledger->paths_for( $this->ids['about'] ), 'Twenty deleted, one page of the table.' );
-		$this->assertSame( '20 redirects deleted. Their old URLs no longer redirect through them.', $this->kept_notice()['message'] );
+		$this->assertSame( '20 redirects deleted.', $this->kept_notice()['message'] );
 	}
 
 	public function test_filter_never_runs_a_bulk_delete_and_an_empty_selection_returns_to_the_list(): void {
@@ -475,6 +739,34 @@ final class RedirectsTabTest extends WP_UnitTestCase {
 		$this->assertFalse( get_transient( 'settings_errors' ) );
 	}
 
+	public function test_the_filter_button_the_tab_prints_runs_no_bulk_delete(): void {
+		$id = $this->recorded( $this->ids['about'], 'old-about' );
+		register_post_type(
+			'hg_docs',
+			[
+				'public'       => true,
+				'hierarchical' => true,
+				'label'        => 'Docs',
+			]
+		);
+		Post_Types::reset();
+		$doc = new \DOMDocument();
+		libxml_use_internal_errors( true );
+		$doc->loadHTML( '<?xml encoding="utf-8"?><div>' . $this->rendered() . '</div>' );
+		libxml_clear_errors();
+		$button = ( new \DOMXPath( $doc ) )->query( '//input[@id="hierarchy-guard-filter"]' )->item( 0 );
+
+		$this->assertSame( 'filter_action', $button->getAttribute( 'name' ), 'Core\'s name for Filter, which runs no action.' );
+
+		// The button sent back as the browser sends it, with Delete chosen and a row ticked.
+		$_REQUEST['action']                          = 'delete';
+		$_REQUEST['redirect']                        = [ $id ];
+		$_REQUEST['_wpnonce']                        = wp_create_nonce( Redirect_Edit::NONCE_BULK );
+		$_REQUEST[ $button->getAttribute( 'name' ) ] = $button->getAttribute( 'value' );
+		$this->assertNull( ( new Redirect_Edit( $this->records ) )->handle(), 'Filter prints the list.' );
+		$this->assertSame( [ 'old-about' ], $this->ledger->paths_for( $this->ids['about'] ) );
+	}
+
 	public function test_a_bulk_delete_of_records_all_gone_since_says_so_in_the_plural(): void {
 		$ids = [ $this->recorded( $this->ids['about'], 'old-about' ), $this->recorded( $this->ids['team'], 'old-team' ) ];
 		$this->ledger->forget( $this->ids['about'], 'old-about' );
@@ -489,13 +781,13 @@ final class RedirectsTabTest extends WP_UnitTestCase {
 	}
 
 	public function test_a_percent_encoded_search_finds_the_old_url_it_names(): void {
-		$this->recorded( $this->ids['about'], 'café/équipe' );
+		$this->recorded( $this->ids['about'], Paths::normalize( 'café/équipe' ) );
 		$this->recorded( $this->ids['team'], 'other' );
 		$_REQUEST['s'] = home_url( '/caf%C3%A9/%C3%A9quipe/' );
 
 		$html = $this->rendered();
 
-		$this->assertStringContainsString( '<code>/café/équipe/</code>', $html );
+		$this->assertStringContainsString( '<span class="code">/café/équipe/</span>', $html );
 		$this->assertStringNotContainsString( '/other/', $html );
 		$this->assertStringContainsString( '<span class="subtitle">Search results for: <strong><span dir="ltr">' . esc_html( home_url( '/café/équipe/' ) ) . '</span></strong></span>', $html, 'A URL searched reads left to right in a right-to-left admin too.' );
 	}
@@ -534,9 +826,9 @@ final class RedirectsTabTest extends WP_UnitTestCase {
 		}
 		$id = Records::id( $this->ids['about'], 'page', 'old-21' );
 		foreach ( [
-			's'             => 'old',
-			'redirect_type' => 'page',
-			'paged'         => '2',
+			's'                    => 'old',
+			'hierarchy_guard_type' => 'page',
+			'paged'                => '2',
 		] as $key => $value ) {
 			$_GET[ $key ]     = $value;
 			$_REQUEST[ $key ] = $value;
@@ -545,27 +837,27 @@ final class RedirectsTabTest extends WP_UnitTestCase {
 		$html = $this->rendered();
 		$edit = Redirect_Edit::edit_url( $id );
 
-		foreach ( [ 's=old', 'redirect_type=page', 'paged=2' ] as $arg ) {
+		foreach ( [ 's=old', 'hierarchy_guard_type=page', 'paged=2' ] as $arg ) {
 			$this->assertStringContainsString( $arg, $edit );
 			$this->assertStringContainsString( $arg, Redirect_Edit::delete_url( $id ) );
 		}
-		$this->assertStringContainsString( '<a class="row-title" href="' . esc_url( $edit ) . '"><code>/old-21/</code></a> and the URLs under it', $html, 'The old URL links to Edit, as core’s row titles do, named by its own text.' );
+		$this->assertStringContainsString( '<a class="row-title" href="' . esc_url( $edit ) . '"><span class="code">/old-21/</span></a> and the URLs under it', $html, 'The old URL links to Edit, as core’s row titles do, named by its own text.' );
 		$this->assertStringContainsString( '<a href="' . esc_url( $edit ) . '" aria-label="Edit the redirect from /old-21/">Edit</a>', $html );
 		$this->assertStringContainsString( '<a href="' . esc_url( Redirect_Edit::delete_url( $id ) ) . '" class="submitdelete"', $html );
 
 		$this->follow( Redirect_Edit::delete_url( $id ) );
-		$this->assertSame( admin_url( 'options-general.php?page=hierarchy-guard&tab=redirects&s=old&redirect_type=page&paged=2&settings-updated=true' ), ( new Redirect_Edit( $this->records ) )->handle(), 'A row’s Delete returns to the same list.' );
+		$this->assertSame( admin_url( 'options-general.php?page=hierarchy-guard&tab=redirects&s=old&hierarchy_guard_type=page&paged=2&settings-updated=true' ), ( new Redirect_Edit( $this->records ) )->handle(), 'A row’s Delete returns to the same list.' );
 	}
 
 	public function test_while_the_list_is_first_built_an_empty_table_says_so(): void {
-		update_option( Ledger::RECENT_STATE, 'building' );
+		update_option( Recent_Records::STATE, 'building' );
 
 		$html = $this->rendered();
 
 		$this->assertStringContainsString( '<td class="colspanchange" colspan="5">No redirects are listed yet.</td>', $html, 'The notice above says why; the cell does not repeat it.' );
 		$this->assertStringNotContainsString( 'No redirects have been recorded yet.', $html, 'Records may exist that the list does not hold yet.' );
 
-		update_option( Ledger::RECENT_STATE, 'done:page' );
+		update_option( Recent_Records::STATE, 'done:page' );
 		$this->assertStringContainsString( 'No redirects have been recorded yet.', $this->rendered() );
 	}
 
@@ -587,17 +879,17 @@ final class RedirectsTabTest extends WP_UnitTestCase {
 		$this->recorded( $this->ids['about'], 'old-about' );
 
 		$this->assertStringContainsString( '</table>', $this->rendered() );
-		$this->assertMatchesRegularExpression( '#</table>.*<p class="description">Status checks posts and pages at each old URL. Other WordPress URLs, such as archives or other plugins’ rules, aren’t checked. When two recorded redirects share an old URL, at most one is served, and both can read Active.</p>#s', $this->rendered() );
+		$this->assertMatchesRegularExpression( '#</table>.*<p class="description">At each old URL, the Status column checks only for a post or page. It doesn’t check archives or other plugins’ redirect rules. If two recorded redirects have the same old URL, only one is served, though both may show Active.</p>#s', $this->rendered() );
 	}
 
 	public function test_while_the_newest_list_is_built_the_tab_says_so(): void {
 		$this->recorded( $this->ids['about'], 'old-about' );
 		$this->assertStringNotContainsString( 'still being built', $this->rendered() );
 
-		update_option( Ledger::RECENT_STATE, 'building' );
-		$this->assertStringContainsString( '<div class="notice notice-info inline"><p>The list of recorded redirects is still being built. Older redirects appear here once it’s done.</p></div>', $this->rendered() );
+		update_option( Recent_Records::STATE, 'building' );
+		$this->assertStringContainsString( '<div class="notice notice-info inline"><p>The list of recorded redirects is still being built. Older redirects will appear when it’s finished.</p></div>', $this->rendered() );
 
-		update_option( Ledger::RECENT_STATE, 'done' );
+		update_option( Recent_Records::STATE, 'done' );
 		$this->assertStringNotContainsString( 'still being built', $this->rendered() );
 	}
 }

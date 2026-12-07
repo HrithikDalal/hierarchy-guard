@@ -13,6 +13,7 @@ use HierarchyGuard\Change_Listener;
 use HierarchyGuard\Ledger;
 use HierarchyGuard\Post_Types;
 use HierarchyGuard\Redirects\Resolver;
+use HierarchyGuard\Root_List;
 use HierarchyGuard\Settings;
 use HierarchyGuard\Trash\Change_Log;
 use HierarchyGuard\Trash\Markers;
@@ -39,10 +40,9 @@ final class ChangeListenerTest extends WP_UnitTestCase {
 	public function set_up(): void {
 		parent::set_up();
 		delete_option( Settings::OPTION );
-		delete_option( Ledger::ROOT_OPTION );
+		delete_option( Root_List::OPTION );
 		Post_Types::reset();
-		Change_Listener::suspend( false );
-		Change_Log::reset_request();
+		Harness::new_request();
 		$this->set_permalink_structure( '/%postname%/' );
 		// These tests exercise core's own trash behaviour, which the keep policy leaves untouched.
 		add_filter( 'hierarchy_guard_trash_policy', static fn(): string => Settings::POLICY_KEEP );
@@ -72,7 +72,6 @@ final class ChangeListenerTest extends WP_UnitTestCase {
 	}
 
 	public function tear_down(): void {
-		Change_Listener::suspend( false );
 		$this->set_permalink_structure( '' );
 		parent::tear_down();
 	}
@@ -227,16 +226,8 @@ final class ChangeListenerTest extends WP_UnitTestCase {
 				'post_title' => 'About us',
 			]
 		);
-		Change_Listener::suspend( true );
-		wp_update_post(
-			[
-				'ID'        => $this->team,
-				'post_name' => 'crew',
-			]
-		);
-		Change_Listener::suspend( false );
 
-		$this->assertNull( $this->log->latest( $user ), 'A draft has no URL, a title is no URL, and a suspended listener records nothing.' );
+		$this->assertNull( $this->log->latest( $user ), 'A draft has no URL, and a title is no URL.' );
 	}
 
 	public function test_a_save_the_ledger_does_not_record_is_no_change(): void {
@@ -268,7 +259,7 @@ final class ChangeListenerTest extends WP_UnitTestCase {
 		// Back at its old path without a save, as a raw move makes it: the entry stays.
 		$wpdb->update( $wpdb->posts, [ 'post_name' => 'about' ], [ 'ID' => $this->about ] );
 		clean_post_cache( $this->about );
-		Change_Log::reset_request();
+		Harness::new_request();
 
 		wp_update_post(
 			[
@@ -302,7 +293,7 @@ final class ChangeListenerTest extends WP_UnitTestCase {
 		$this->assertSame( [ $this->about, $this->team ], array_keys( $first['roots'] ) );
 		$this->assertSame( 'company/company-info/team', $first['roots'][ $this->team ]['path'] );
 
-		Change_Log::reset_request();
+		Harness::new_request();
 		wp_update_post(
 			[
 				'ID'          => $this->team,
@@ -313,7 +304,7 @@ final class ChangeListenerTest extends WP_UnitTestCase {
 		$this->assertNotSame( $first['id'], $second['id'] );
 		$this->assertSame( [ $this->team ], array_keys( $second['roots'] ) );
 
-		Change_Log::reset_request();
+		Harness::new_request();
 		remove_all_filters( 'hierarchy_guard_trash_policy' );
 		wp_trash_post( $this->company );
 		$this->assertSame( 'trash', $this->log->latest( $user )['action'], 'A trash replaces the save.' );
@@ -367,7 +358,7 @@ final class ChangeListenerTest extends WP_UnitTestCase {
 		);
 
 		$this->bulk_edit( $ids, $target );
-		Change_Log::reset_request();
+		Harness::new_request();
 
 		$this->assertCount( 20, $this->log->latest( $user )['roots'] );
 		$this->assertSame( 1, $writes, 'One write for the whole Bulk Edit, not one per page.' );
@@ -410,7 +401,7 @@ final class ChangeListenerTest extends WP_UnitTestCase {
 		$user = self::factory()->user->create( [ 'role' => 'administrator' ] );
 		wp_set_current_user( $user );
 		$made   = function ( callable $save ) use ( $user ): array {
-			Change_Log::reset_request();
+			Harness::new_request();
 			$save();
 			$change = $this->log->latest( $user );
 			return [ $change['origin'], $change['shown'] ];
@@ -426,7 +417,8 @@ final class ChangeListenerTest extends WP_UnitTestCase {
 		$this->assertSame( [ 'list', true ], $made( fn() => $this->as_quick_edit( $rename( $this->about, 'a2' ) ) ), 'Quick Edit shows it in place.' );
 		$this->assertSame( [ 'list', false ], $made( fn() => $this->bulk_edit( [ $this->team ], $this->company ) ), 'The Pages list prints it when core redirects back.' );
 		$this->assertSame( [ 'editor', true ], $made( fn() => $this->assertSame( 200, $this->rest_save( $this->about, 'a3' ) ) ), 'The block editor shows it in place.' );
-		$this->assertSame( [ '', false ], $made( $rename( $this->about, 'a4' ) ), 'Code saves it nowhere in particular.' );
+		$this->assertSame( [ 'other', false ], $made( $rename( $this->about, 'a4' ) ), 'Code saves it nowhere in particular.' );
+		$this->assertSame( [ 'classic', 'list', 'editor', 'other' ], [ Change_Log::ORIGIN_CLASSIC, Change_Log::ORIGIN_LIST, Change_Log::ORIGIN_EDITOR, Change_Log::ORIGIN_OTHER ], 'The stored origins.' );
 	}
 
 	public function test_a_rest_save_that_changes_the_slug_records_a_change(): void {
@@ -481,19 +473,6 @@ final class ChangeListenerTest extends WP_UnitTestCase {
 
 		wp_untrash_post( $this->about );
 		$this->assertSame( 'about', get_post( $this->about )->post_name, 'Precondition: core restores the slug on untrash.' );
-		$this->assertSame( [], $this->ledger->paths_for( $this->about ) );
-	}
-
-	public function test_suspended_listener_records_nothing(): void {
-		Change_Listener::suspend( true );
-		wp_update_post(
-			[
-				'ID'        => $this->about,
-				'post_name' => 'company-info',
-			]
-		);
-
-		$this->assertTrue( Change_Listener::is_suspended() );
 		$this->assertSame( [], $this->ledger->paths_for( $this->about ) );
 	}
 
@@ -611,6 +590,69 @@ final class ChangeListenerTest extends WP_UnitTestCase {
 		$resolved = ( new Resolver( $this->ledger ) )->resolve( 'page', 'company/about/team/leadership' );
 		$this->assertNotNull( $resolved );
 		$this->assertSame( $leadership, $resolved->ID );
+	}
+
+	public function test_deleting_a_page_reads_its_entries_once_and_its_children_without_a_sort(): void {
+		global $wpdb;
+		$queries = [];
+		$keep    = static function ( string $sql ) use ( &$queries ): string {
+			$queries[] = $sql;
+			return $sql;
+		};
+		add_filter( 'query', $keep );
+
+		wp_delete_post( $this->team, true );
+
+		remove_filter( 'query', $keep );
+		$entries  = array_filter( $queries, fn( string $sql ): bool => str_contains( $sql, "post_id = {$this->team} AND meta_key LIKE" ) );
+		$children = array_filter( $queries, fn( string $sql ): bool => str_contains( $sql, "post_parent = {$this->team}" ) );
+		$this->assertCount( 1, $entries, 'The delete bracket reads the entries, once.' );
+		$own = "SELECT ID FROM {$wpdb->posts} WHERE post_parent = {$this->team} AND post_type = 'page' ORDER BY ID ASC LIMIT 1";
+		$this->assertContains( $own, $children, 'One child, read in the post_parent index order.' );
+		foreach ( array_diff( $children, [ $own ] ) as $sql ) {
+			$this->assertStringNotContainsString( 'ORDER BY', $sql, 'No other query sorts the children: core’s own reads are unsorted.' );
+		}
+	}
+
+	public function test_a_subpage_another_plugin_hides_from_queries_still_gets_its_path_when_its_parent_is_deleted(): void {
+		$hidden = self::factory()->post->create(
+			[
+				'post_type'   => 'page',
+				'post_name'   => 'hidden',
+				'post_parent' => $this->team,
+			]
+		);
+		wp_trash_post( $this->team );
+		Markers::add( $this->team, Markers::trashed_key( $this->about ), '1' );
+		$hide = static function ( \WP_Query $query ) use ( $hidden ): void {
+			$query->set( 'post__not_in', [ $hidden ] );
+		};
+		add_action( 'pre_get_posts', $hide );
+
+		wp_delete_post( $this->team, true );
+
+		remove_action( 'pre_get_posts', $hide );
+		$this->assertSame( [ 'company/about/team/hidden' ], $this->ledger->paths_for( $hidden ) );
+	}
+
+	public function test_a_subpage_trashed_with_its_parent_and_deleted_for_good_records_each_published_subpage_past_a_hundred(): void {
+		$kids = [];
+		for ( $i = 1; $i <= 120; $i++ ) {
+			$kids[] = self::factory()->post->create(
+				[
+					'post_type'   => 'page',
+					'post_name'   => "kid-{$i}",
+					'post_parent' => $this->team,
+				]
+			);
+		}
+		wp_trash_post( $this->team );
+		Markers::add( $this->team, Markers::trashed_key( $this->about ), '1' );
+
+		wp_delete_post( $this->team, true );
+
+		$this->assertSame( [ 'company/about/team/kid-120' ], $this->ledger->paths_for( end( $kids ) ) );
+		$this->assertSame( [ 'company/about/team/kid-1' ], $this->ledger->paths_for( $kids[0] ) );
 	}
 
 	public function test_deleting_a_subpage_trashed_with_its_parent_records_nothing(): void {

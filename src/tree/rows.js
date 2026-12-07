@@ -10,8 +10,7 @@ import {
 	treeRowLabels,
 	viewSubpagesLabel,
 } from '../common/copy';
-
-export const PER_PAGE = 50;
+import contract from '../common/contract.json';
 
 /**
  * An element with a class and text.
@@ -84,8 +83,8 @@ export function placeUrl( place, parent, page = 1 ) {
 		return place;
 	}
 	return addQueryArgs( place, {
-		hierarchy_guard_open: parent,
-		...( page > 1 ? { hierarchy_guard_children_page: page } : {} ),
+		[ contract.PARAM_OPEN ]: parent,
+		...( page > 1 ? { [ contract.PARAM_CHILDREN_PAGE ]: page } : {} ),
 	} );
 }
 
@@ -101,7 +100,7 @@ export function placeUrl( place, parent, page = 1 ) {
 function subtreeUrl( place, type, id ) {
 	return addQueryArgs( place.split( '?' )[ 0 ] || 'edit.php', {
 		post_type: type,
-		hierarchy_guard_under: id,
+		[ contract.PARAM_UNDER ]: id,
 	} );
 }
 
@@ -113,12 +112,14 @@ function subtreeUrl( place, type, id ) {
  * @return {HTMLElement} The row actions.
  */
 function rowActions( doc, actions ) {
-	const box = el( doc, 'div', 'row-actions' );
+	const box = el( doc, 'div', contract.CORE_ROW_ACTIONS );
 	actions.forEach( ( [ name, node ], index ) => {
 		const item = el( doc, 'span', name );
 		item.appendChild( node );
 		if ( index < actions.length - 1 ) {
-			item.appendChild( doc.createTextNode( ' | ' ) );
+			item.appendChild(
+				doc.createTextNode( contract.CORE_ACTION_SEPARATOR )
+			);
 		}
 		box.appendChild( item );
 	} );
@@ -126,52 +127,45 @@ function rowActions( doc, actions ) {
 }
 
 /**
- * The title cell's content as core prints it: the edit lock, the title with
- * its "Child of" description and its post states, and the row actions.
+ * Core's lock notice, which its heartbeat fills when another user starts
+ * editing.
  *
- * @param {Document}              doc     The document.
- * @param {Object}                child   The subpage from the route.
- * @param {Object}                context Where it goes.
- * @param {Object<string,string>} labels  The row's labels, from treeRowLabels().
- * @return {DocumentFragment} Content.
+ * @param {Document} doc   The document.
+ * @param {Object}   child The subpage from the route.
+ * @return {HTMLElement} Notice.
  */
-function titleContent( doc, child, context, labels ) {
+function lockNotice( doc, child ) {
+	const lock = el( doc, 'div', 'locked-info' );
+	lock.appendChild( el( doc, 'span', 'locked-avatar' ) );
+	lock.appendChild( doc.createTextNode( ' ' ) );
+	lock.appendChild(
+		el(
+			doc,
+			'span',
+			'locked-text',
+			child.locked_by ? lockedLabel( child.locked_by ) : ''
+		)
+	);
+	return lock;
+}
+
+/**
+ * The title, linked to the editor when the user may edit the page, with
+ * the "Child of" description core gives it: hidden and pointed to from a
+ * link, read in brackets after plain text.
+ *
+ * @param {Document} doc     The document.
+ * @param {Object}   child   The subpage from the route.
+ * @param {Object}   context Where it goes.
+ * @return {DocumentFragment} Title.
+ */
+function titleWithDescription( doc, child, context ) {
 	const out = doc.createDocumentFragment();
 	const described = `post-hierarchy-${ child.id }`;
-	if ( child.edit_link ) {
-		// Core's lock notice, which its heartbeat fills when another user starts editing.
-		const lock = el( doc, 'div', 'locked-info' );
-		lock.appendChild( el( doc, 'span', 'locked-avatar' ) );
-		lock.appendChild( doc.createTextNode( ' ' ) );
-		lock.appendChild(
-			el(
-				doc,
-				'span',
-				'locked-text',
-				child.locked_by ? lockedLabel( child.locked_by ) : ''
-			)
-		);
-		out.appendChild( lock );
-	}
-	const strong = el( doc, 'strong' );
-	if ( child.edit_link ) {
-		const title = link( doc, child.edit_link, child.title );
-		title.className = 'row-title';
-		strong.appendChild( title );
-		if ( 'string' === typeof context.parentTitle ) {
-			title.setAttribute( 'aria-describedby', described );
-			const description = el(
-				doc,
-				'span',
-				'hidden',
-				childOfLabel( context.parentTitle )
-			);
-			description.id = described;
-			strong.appendChild( description );
-		}
-	} else {
+	const childOf = 'string' === typeof context.parentTitle;
+	if ( ! child.edit_link ) {
 		const title = el( doc, 'span', '', child.title );
-		if ( 'string' === typeof context.parentTitle ) {
+		if ( childOf ) {
 			const description = el(
 				doc,
 				'span',
@@ -181,26 +175,63 @@ function titleContent( doc, child, context, labels ) {
 			description.id = described;
 			title.appendChild( description );
 		}
-		strong.appendChild( title );
+		out.appendChild( title );
+		return out;
 	}
-	const states =
-		child.states ||
-		( 'publish' !== child.status ? [ child.status_label ] : [] );
-	if ( states.length ) {
-		strong.appendChild( doc.createTextNode( ' — ' ) );
-		states.forEach( ( state, index ) =>
-			strong.appendChild(
-				el(
-					doc,
-					'span',
-					'post-state',
-					state + ( index < states.length - 1 ? ', ' : '' )
-				)
-			)
+	const title = link( doc, child.edit_link, child.title );
+	title.className = contract.CORE_ROW_TITLE;
+	out.appendChild( title );
+	if ( childOf ) {
+		title.setAttribute( 'aria-describedby', described );
+		const description = el(
+			doc,
+			'span',
+			'hidden',
+			childOfLabel( context.parentTitle )
 		);
+		description.id = described;
+		out.appendChild( description );
 	}
-	out.appendChild( strong );
+	return out;
+}
 
+/**
+ * The post states after the title, as core prints them: " — " then each
+ * state, comma-separated, as the route reads them from get_post_states().
+ *
+ * @param {Document}    doc    The document.
+ * @param {HTMLElement} strong The title's strong.
+ * @param {Object}      child  The subpage from the route.
+ */
+function appendStates( doc, strong, child ) {
+	const states = child.states;
+	if ( ! states.length ) {
+		return;
+	}
+	strong.appendChild( doc.createTextNode( ' — ' ) );
+	states.forEach( ( state, index ) =>
+		strong.appendChild(
+			el(
+				doc,
+				'span',
+				'post-state',
+				state + ( index < states.length - 1 ? ', ' : '' )
+			)
+		)
+	);
+}
+
+/**
+ * The row's actions the user may take, each with its key: Edit, Trash
+ * (back to this place in the Tree view), View, and View subpages.
+ *
+ * @param {Document}              doc     The document.
+ * @param {Object}                child   The subpage from the route.
+ * @param {Object}                context Where it goes.
+ * @param {Object<string,string>} labels  The row's labels, from treeRowLabels().
+ * @return {Array<Array>} Actions, each [ key, link ].
+ */
+function actionsOf( doc, child, context, labels ) {
 	const actions = [];
 	if ( child.edit_link ) {
 		actions.push( [
@@ -222,7 +253,7 @@ function titleContent( doc, child, context, labels ) {
 			labels.trashLabel
 		);
 		trash.className = 'submitdelete';
-		actions.push( [ 'trash', trash ] );
+		actions.push( [ contract.CORE_TRASH_ACTION, trash ] );
 	}
 	if ( child.view_link ) {
 		const view = link(
@@ -236,7 +267,7 @@ function titleContent( doc, child, context, labels ) {
 	}
 	if ( child.children_count > 0 ) {
 		actions.push( [
-			'hierarchy_guard_subpages',
+			contract.ACTION_SUBPAGES,
 			link(
 				doc,
 				subtreeUrl( context.place, context.type, child.id ),
@@ -245,6 +276,30 @@ function titleContent( doc, child, context, labels ) {
 			),
 		] );
 	}
+	return actions;
+}
+
+/**
+ * The title cell's content as core prints it: the edit lock, the title with
+ * its "Child of" description and its post states, and the row actions.
+ *
+ * @param {Document}              doc     The document.
+ * @param {Object}                child   The subpage from the route.
+ * @param {Object}                context Where it goes.
+ * @param {Object<string,string>} labels  The row's labels, from treeRowLabels().
+ * @return {DocumentFragment} Content.
+ */
+function titleContent( doc, child, context, labels ) {
+	const out = doc.createDocumentFragment();
+	if ( child.edit_link ) {
+		out.appendChild( lockNotice( doc, child ) );
+	}
+	const strong = el( doc, 'strong' );
+	strong.appendChild( titleWithDescription( doc, child, context ) );
+	appendStates( doc, strong, child );
+	out.appendChild( strong );
+
+	const actions = actionsOf( doc, child, context, labels );
 	if ( actions.length ) {
 		out.appendChild( rowActions( doc, actions ) );
 		// Core prints "Show more details" with the row actions, and neither without them.
@@ -269,25 +324,27 @@ function titleContent( doc, child, context, labels ) {
  * @return {HTMLElement} Cell content.
  */
 function hierarchyContent( doc, child, context, labels ) {
-	const cell = el( doc, 'span', 'hierarchy-guard-cell' );
+	const cell = el( doc, 'span', contract.CLASS_CELL );
 	const count = child.children_count;
 	const data = {
-		id: child.id,
-		children: child.children_capped ? count + 1 : count,
-		status: child.status,
-		level: context.level,
-		parent: context.parent,
-		page: context.page,
+		[ contract.DATA_CHILDREN ]: count,
+		[ contract.DATA_CAPPED ]: child.children_capped ? 1 : 0,
+		[ contract.DATA_URLS_CHANGE ]: child.urls_change ? 1 : 0,
+		[ contract.DATA_POLICY ]: child.policy,
+		[ contract.DATA_TITLE ]: child.plain_title,
+		[ contract.DATA_LEVEL ]: context.level,
+		[ contract.DATA_PARENT ]: context.parent,
+		[ contract.DATA_PAGE ]: context.page,
 	};
 	// A place left out or null is not printed, as the server leaves it off.
 	if ( undefined !== context.position && null !== context.position ) {
-		data.position = context.position;
+		data[ contract.DATA_POSITION ] = context.position;
 	}
 	if ( undefined !== context.setsize && null !== context.setsize ) {
-		data.setsize = context.setsize;
+		data[ contract.DATA_SETSIZE ] = context.setsize;
 	}
-	Object.entries( data ).forEach( ( [ key, value ] ) => {
-		cell.dataset[ key ] = String( value );
+	Object.entries( data ).forEach( ( [ name, value ] ) => {
+		cell.setAttribute( name, String( value ) );
 	} );
 	if ( count > 0 ) {
 		cell.appendChild(
@@ -295,7 +352,11 @@ function hierarchyContent( doc, child, context, labels ) {
 				doc,
 				subtreeUrl( context.place, context.type, child.id ),
 				subpagesLabel( count, child.children_capped ),
-				viewSubpagesLabel( count, child.children_capped, child.title )
+				viewSubpagesLabel(
+					count,
+					child.children_capped,
+					child.plain_title
+				)
 			)
 		);
 	} else {
@@ -322,7 +383,7 @@ function hierarchyContent( doc, child, context, labels ) {
 function fill( doc, cell, column, child, context, labels ) {
 	if ( 'title' === column ) {
 		cell.appendChild( titleContent( doc, child, context, labels ) );
-	} else if ( 'hierarchy_guard' === column ) {
+	} else if ( contract.COLUMN_HIERARCHY === column ) {
 		cell.appendChild( hierarchyContent( doc, child, context, labels ) );
 	} else if ( 'author' === column ) {
 		if ( child.author ) {
@@ -364,25 +425,28 @@ export function childRow( template, child, context ) {
 		doc,
 		'tr',
 		[
-			...( child.classes || [ `status-${ child.status }` ] ),
+			...child.classes,
 			`level-${ context.level }`,
 			'hierarchy-guard-loaded',
 			...( child.locked_by ? [ 'wp-locked' ] : [] ),
 		].join( ' ' )
 	);
-	row.id = `post-${ child.id }`;
+	row.id = `${ contract.CORE_ROW_ID }${ child.id }`;
 	Array.from( template.children ).forEach( ( source ) => {
 		const cell = doc.createElement( source.tagName.toLowerCase() );
 		cell.className = source.className;
 		if ( source.hasAttribute( 'scope' ) ) {
 			cell.setAttribute( 'scope', source.getAttribute( 'scope' ) );
 		}
-		if ( source.dataset.colname ) {
-			cell.dataset.colname = source.dataset.colname;
+		if ( source.hasAttribute( contract.CORE_COLUMN_NAME ) ) {
+			cell.setAttribute(
+				contract.CORE_COLUMN_NAME,
+				source.getAttribute( contract.CORE_COLUMN_NAME )
+			);
 		}
 		const column = Array.from( source.classList )
-			.find( ( name ) => name.startsWith( 'column-' ) )
-			?.slice( 'column-'.length );
+			.find( ( name ) => name.startsWith( contract.CORE_COLUMN ) )
+			?.slice( contract.CORE_COLUMN.length );
 		if ( 'title' === column && source.hasAttribute( 'aria-label' ) ) {
 			// WordPress 7.1 names the row by its title alone, or "no title".
 			cell.setAttribute(
@@ -414,7 +478,7 @@ export function statusRow( template, parent, level ) {
 	row.dataset.level = String( level );
 	const cell = el( doc, 'td', 'colspanchange' );
 	cell.colSpan = Array.from( template.children ).filter(
-		( source ) => ! source.classList.contains( 'hidden' )
+		( source ) => ! source.classList.contains( contract.CORE_HIDDEN_COLUMN )
 	).length;
 	row.appendChild( cell );
 	return { row, cell };

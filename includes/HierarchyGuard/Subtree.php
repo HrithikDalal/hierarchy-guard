@@ -11,6 +11,10 @@ namespace HierarchyGuard;
 
 use WP_Post;
 
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
 /**
  * Every query here is bounded by a limit or a cap, never by the size of the
  * subtree. "Live" means any status except trash and core's internal
@@ -22,6 +26,20 @@ final class Subtree {
 	public const COUNT_CAP = 1000;
 
 	/**
+	 * The statuses that are not live: the trash, and core's internal
+	 * auto-draft and inherit. Every query here, and the pairs' rows, leaves
+	 * them out with post_status NOT IN one %s per status, passing these as
+	 * the values.
+	 */
+	public const NOT_LIVE = [ 'trash', 'auto-draft', 'inherit' ];
+
+	/**
+	 * The most levels a level-by-level walk reads, one query each, so a loop
+	 * in the parent data or a very deep tree can't make it run on.
+	 */
+	public const WALK_DEPTH = 50;
+
+	/**
 	 * The most a subtree count reports exactly.
 	 *
 	 * @return int
@@ -29,6 +47,8 @@ final class Subtree {
 	public static function count_cap(): int {
 		/**
 		 * Filters the cap on subtree counts.
+		 *
+		 * @since 1.0.0
 		 *
 		 * @param int $cap Largest count reported exactly, 1,000 by default.
 		 */
@@ -78,13 +98,71 @@ final class Subtree {
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Cursor over the post_parent index; every batch writes, so a cache would serve stale pages.
 		$ids = $wpdb->get_col(
 			$wpdb->prepare(
-				"SELECT ID FROM {$wpdb->posts} WHERE post_parent = %d AND post_type = %s AND post_status NOT IN ( 'trash', 'auto-draft', 'inherit' ) AND ID > %d ORDER BY ID ASC LIMIT %d",
-				$parent_id,
-				$post_type,
-				$after_id,
-				$limit
+				"SELECT ID FROM {$wpdb->posts} WHERE post_parent = %d AND post_type = %s AND post_status NOT IN ( " . implode( ', ', array_fill( 0, count( self::NOT_LIVE ), '%s' ) ) . ' ) AND ID > %d ORDER BY ID ASC LIMIT %d',
+				array_merge( [ $parent_id, $post_type ], self::NOT_LIVE, [ $after_id, $limit ] )
 			)
 		);
+
+		return array_map( 'intval', $ids );
+	}
+
+	/**
+	 * The direct children a trash of the subtree walks, lowest ID first,
+	 * after a cursor: the live ones, and those in the Trash that carry the
+	 * trash's marker, under which a step that died may have left live
+	 * subpages.
+	 *
+	 * @param int    $parent_id Parent post ID.
+	 * @param string $post_type Post type name.
+	 * @param int    $limit     Maximum IDs to return.
+	 * @param int    $after_id  Only IDs above this one.
+	 * @param string $marker    The trash's marker key.
+	 * @return array{live:int[],marked:int[]}
+	 */
+	public static function children_to_trash( int $parent_id, string $post_type, int $limit, int $after_id, string $marker ): array {
+		global $wpdb;
+
+		$kids = [
+			'live'   => [],
+			'marked' => [],
+		];
+		if ( $limit < 1 ) {
+			return $kids;
+		}
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Cursor over the post_parent index; every batch writes, so a cache would serve stale pages.
+		$rows = $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT ID, post_status FROM {$wpdb->posts} WHERE post_parent = %d AND post_type = %s AND ID > %d AND ( post_status NOT IN ( " . implode( ', ', array_fill( 0, count( self::NOT_LIVE ), '%s' ) ) . " ) OR ( post_status = 'trash' AND EXISTS ( SELECT 1 FROM {$wpdb->postmeta} WHERE post_id = {$wpdb->posts}.ID AND meta_key = %s ) ) ) ORDER BY ID ASC LIMIT %d",
+				array_merge( [ $parent_id, $post_type, $after_id ], self::NOT_LIVE, [ $marker, $limit ] )
+			),
+			ARRAY_A
+		);
+		foreach ( (array) $rows as $row ) {
+			$kids[ self::is_live( (string) $row['post_status'] ) ? 'live' : 'marked' ][] = (int) $row['ID'];
+		}
+		return $kids;
+	}
+
+	/**
+	 * Direct children in any status, lowest ID first, as core's own
+	 * re-parent on a delete finds them: one read of the post_parent index
+	 * that stops at the limit, never sorting every child, and no query
+	 * filter of another plugin narrows it.
+	 *
+	 * @param int    $parent_id Parent post ID.
+	 * @param string $post_type Post type name.
+	 * @param int    $limit     Maximum IDs to return.
+	 * @return int[]
+	 */
+	public static function children_in_any_status( int $parent_id, string $post_type, int $limit ): array {
+		global $wpdb;
+
+		if ( $limit < 1 ) {
+			return [];
+		}
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Index range on post_parent, bounded by LIMIT; once per post deleted for good.
+		$ids = $wpdb->get_col( $wpdb->prepare( "SELECT ID FROM {$wpdb->posts} WHERE post_parent = %d AND post_type = %s ORDER BY ID ASC LIMIT %d", $parent_id, $post_type, $limit ) );
 
 		return array_map( 'intval', $ids );
 	}
@@ -103,10 +181,8 @@ final class Subtree {
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Index range on post_parent, bounded by LIMIT.
 		return (int) $wpdb->get_var(
 			$wpdb->prepare(
-				"SELECT COUNT(*) FROM ( SELECT ID FROM {$wpdb->posts} WHERE post_parent = %d AND post_type = %s AND post_status NOT IN ( 'trash', 'auto-draft', 'inherit' ) LIMIT %d ) AS children",
-				$parent_id,
-				$post_type,
-				max( 1, $cap )
+				"SELECT COUNT(*) FROM ( SELECT ID FROM {$wpdb->posts} WHERE post_parent = %d AND post_type = %s AND post_status NOT IN ( " . implode( ', ', array_fill( 0, count( self::NOT_LIVE ), '%s' ) ) . ' ) LIMIT %d ) AS children',
+				array_merge( [ $parent_id, $post_type ], self::NOT_LIVE, [ max( 1, $cap ) ] )
 			)
 		);
 	}
@@ -127,11 +203,11 @@ final class Subtree {
 		$level = [ $root_id ];
 		$depth = 0;
 
-		while ( [] !== $level && $count <= $cap && $depth < 50 ) {
+		while ( [] !== $level && $count <= $cap && $depth < self::WALK_DEPTH ) {
 			++$depth;
-			$in = implode( ',', array_map( 'intval', $level ) );
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $in holds integers only; LIMIT bounds each level by the remaining cap.
-			$level  = array_map( 'intval', $wpdb->get_col( $wpdb->prepare( "SELECT ID FROM {$wpdb->posts} WHERE post_parent IN ( {$in} ) AND post_type = %s AND post_status NOT IN ( 'trash', 'auto-draft', 'inherit' ) LIMIT %d", $post_type, $cap + 1 - $count ) ) );
+			$in = implode( ',', array_fill( 0, count( $level ), '%d' ) );
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $in holds only %d, one per post of the level; LIMIT bounds each level by the remaining cap.
+			$level  = array_map( 'intval', $wpdb->get_col( $wpdb->prepare( "SELECT ID FROM {$wpdb->posts} WHERE post_parent IN ( {$in} ) AND post_type = %s AND post_status NOT IN ( " . implode( ', ', array_fill( 0, count( self::NOT_LIVE ), '%s' ) ) . ' ) LIMIT %d', array_merge( array_map( 'intval', $level ), [ $post_type ], self::NOT_LIVE, [ $cap + 1 - $count ] ) ) ) );
 			$count += count( $level );
 		}
 
@@ -153,28 +229,40 @@ final class Subtree {
 			return [];
 		}
 
-		$in = implode( ',', $ids );
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $in holds integers only, at most one batch of them.
-		$parents = $wpdb->get_col( $wpdb->prepare( "SELECT DISTINCT post_parent FROM {$wpdb->posts} WHERE post_parent IN ( {$in} ) AND post_type = %s AND post_status NOT IN ( 'trash', 'auto-draft', 'inherit' )", $post_type ) );
+		$in = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $in holds only %d, one per post, at most one batch of them.
+		$parents = $wpdb->get_col( $wpdb->prepare( "SELECT DISTINCT post_parent FROM {$wpdb->posts} WHERE post_parent IN ( {$in} ) AND post_type = %s AND post_status NOT IN ( " . implode( ', ', array_fill( 0, count( self::NOT_LIVE ), '%s' ) ) . ' )', ...array_merge( $ids, [ $post_type ], self::NOT_LIVE ) ) );
 
 		$parents = array_map( 'intval', $parents );
 		return array_values( array_filter( $ids, static fn( int $id ): bool => in_array( $id, $parents, true ) ) );
 	}
 
 	/**
-	 * The closest ancestor that is not in the trash, or 0 for top level.
+	 * The closest live ancestor, or 0 for top level. Its one caller is
+	 * Trash_Handler::trash_moved_under(), which owns where a trash moves a
+	 * page's subpages: read that, or moves_under() for where a trash or
+	 * delete done now would move them.
 	 *
 	 * @param WP_Post $post Post object.
 	 * @return int
 	 */
 	public static function nearest_live_ancestor( WP_Post $post ): int {
 		foreach ( get_post_ancestors( $post ) as $ancestor_id ) {
-			$status = self::status( (int) $ancestor_id );
-			if ( '' !== $status && 'trash' !== $status ) {
+			if ( self::is_live( self::status( (int) $ancestor_id ) ) ) {
 				return (int) $ancestor_id;
 			}
 		}
 		return 0;
+	}
+
+	/**
+	 * Whether a status is live: a post exists with it, and it is none of NOT_LIVE.
+	 *
+	 * @param string $status Post status, '' for no post.
+	 * @return bool
+	 */
+	public static function is_live( string $status ): bool {
+		return '' !== $status && ! in_array( $status, self::NOT_LIVE, true );
 	}
 
 	/**
@@ -199,12 +287,8 @@ final class Subtree {
 		$parts = [];
 		foreach ( $ids as $id ) {
 			$parts[] = $wpdb->prepare(
-				"( SELECT %d AS parent_id, COUNT(*) AS children FROM ( SELECT ID FROM {$wpdb->posts} WHERE post_parent = %d AND post_type = %s AND post_status NOT IN ( 'trash', 'auto-draft', 'inherit' ) LIMIT %d ) AS c%d )",
-				$id,
-				$id,
-				$post_type,
-				$cap,
-				$id
+				"( SELECT %d AS parent_id, COUNT(*) AS children FROM ( SELECT ID FROM {$wpdb->posts} WHERE post_parent = %d AND post_type = %s AND post_status NOT IN ( " . implode( ', ', array_fill( 0, count( self::NOT_LIVE ), '%s' ) ) . ' ) LIMIT %d ) AS c%d )',
+				array_merge( [ $id, $id, $post_type ], self::NOT_LIVE, [ $cap, $id ] )
 			);
 		}
 
@@ -220,8 +304,10 @@ final class Subtree {
 	/**
 	 * Live children of the given parents, at most $limit, in menu order then
 	 * title then ID. The first query follows the post_parent index in its own
-	 * order and stops at the limit; the second sorts only that bounded set. No
-	 * query reads every child of a large parent.
+	 * order and stops at the limit, so past it the set holds the children of
+	 * the lowest parent IDs, each parent's oldest first; the second sorts
+	 * only that bounded set. No query reads every child of a large parent.
+	 * A read that failed reads as none.
 	 *
 	 * @param int[]  $parent_ids Parent post IDs; 0 stands for top level.
 	 * @param string $post_type  Post type name.
@@ -229,6 +315,33 @@ final class Subtree {
 	 * @return array<int,array{ID:string,post_parent:string,post_name:string,post_status:string}>
 	 */
 	public static function ordered_children( array $parent_ids, string $post_type, int $limit ): array {
+		return self::children_read( $parent_ids, $post_type, $limit, static fn( string $sql ): array => Database_Read::rows( $sql ) ?? [] );
+	}
+
+	/**
+	 * ordered_children() for a change's redirect list: a read that failed is
+	 * thrown, so no list is built, or kept, without the pages it missed.
+	 *
+	 * @param int[]  $parent_ids Parent post IDs; 0 stands for top level.
+	 * @param string $post_type  Post type name.
+	 * @param int    $limit      Most children to read.
+	 * @return array<int,array{ID:string,post_parent:string,post_name:string,post_status:string}>
+	 * @throws Read_Failed When a read failed.
+	 */
+	public static function lookup_children( array $parent_ids, string $post_type, int $limit ): array {
+		return self::children_read( $parent_ids, $post_type, $limit, static fn( string $sql ): array => Ledger::looked_up( $sql, static fn( array $rows ): array => $rows ) );
+	}
+
+	/**
+	 * The two reads of ordered_children(), each through $read.
+	 *
+	 * @param int[]    $parent_ids Parent post IDs; 0 stands for top level.
+	 * @param string   $post_type  Post type name.
+	 * @param int      $limit      Most children to read.
+	 * @param callable $read       Takes a prepared SELECT and gives its rows (Database_Read::rows()).
+	 * @return array<int,array{ID:string,post_parent:string,post_name:string,post_status:string}>
+	 */
+	private static function children_read( array $parent_ids, string $post_type, int $limit, callable $read ): array {
 		global $wpdb;
 
 		$parent_ids = array_values( array_unique( array_map( 'intval', $parent_ids ) ) );
@@ -236,56 +349,81 @@ final class Subtree {
 			return [];
 		}
 
-		$in = implode( ',', $parent_ids );
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $in holds integers only; the index's own order lets LIMIT stop the read.
-		$ids = $wpdb->get_col( $wpdb->prepare( "SELECT ID FROM {$wpdb->posts} WHERE post_parent IN ( {$in} ) AND post_type = %s AND post_status NOT IN ( 'trash', 'auto-draft', 'inherit' ) ORDER BY post_parent ASC, ID ASC LIMIT %d", $post_type, $limit ) );
+		$in = implode( ',', array_fill( 0, count( $parent_ids ), '%d' ) );
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $in holds only %d, one per parent; the index's own order lets LIMIT stop the read.
+		$ids = array_column( $read( $wpdb->prepare( "SELECT ID FROM {$wpdb->posts} WHERE post_parent IN ( {$in} ) AND post_type = %s AND post_status NOT IN ( " . implode( ', ', array_fill( 0, count( self::NOT_LIVE ), '%s' ) ) . ' ) ORDER BY post_parent ASC, ID ASC LIMIT %d', array_merge( $parent_ids, [ $post_type ], self::NOT_LIVE, [ $limit ] ) ) ), 'ID' );
 		if ( [] === $ids ) {
 			return [];
 		}
 
 		$ids          = array_map( 'intval', $ids );
 		$placeholders = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- $placeholders holds only %d, one per ID read above, at most $limit of them.
-		return (array) $wpdb->get_results( $wpdb->prepare( "SELECT ID, post_parent, post_name, post_status FROM {$wpdb->posts} WHERE ID IN ( {$placeholders} ) ORDER BY menu_order ASC, post_title ASC, ID ASC", $ids ), ARRAY_A );
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- $placeholders holds only %d, one per ID read above, at most $limit of them.
+		return $read( $wpdb->prepare( "SELECT ID, post_parent, post_name, post_status FROM {$wpdb->posts} WHERE ID IN ( {$placeholders} ) ORDER BY menu_order ASC, post_title ASC, ID ASC", $ids ) );
 	}
 
 	/**
-	 * Live descendants level by level, stopping at the cap.
+	 * Live descendants in the order a tree lists them, stopping at the cap:
+	 * each page followed by its own subpages, siblings in menu order then
+	 * title. The levels are read one query each, nearest the root first, so
+	 * past the cap the levels nearest the root are the ones kept.
 	 *
 	 * @param int    $root_id   Root post ID.
 	 * @param string $post_type Post type name.
 	 * @param int    $cap       Most IDs to return.
-	 * @return array{ids:int[],capped:bool} IDs root-near first, each level in menu order; capped when more exist.
+	 * @return array{ids:int[],capped:bool} IDs in tree order; capped when more exist.
 	 */
 	public static function descendant_ids( int $root_id, string $post_type, int $cap ): array {
 		$cap   = max( 1, $cap );
-		$ids   = [];
+		$rows  = [];
 		$found = 0;
 		$level = [ $root_id ];
 		$depth = 0;
 
-		while ( [] !== $level && $found <= $cap && $depth < 50 ) {
+		while ( [] !== $level && $found <= $cap && $depth < self::WALK_DEPTH ) {
 			++$depth;
-			$level  = array_map( 'intval', array_column( self::ordered_children( $level, $post_type, $cap + 1 - $found ), 'ID' ) );
-			$ids    = array_merge( $ids, $level );
-			$found += count( $level );
+			$read   = self::ordered_children( $level, $post_type, $cap + 1 - $found );
+			$rows   = array_merge( $rows, $read );
+			$found += count( $read );
+			$level  = array_map( 'intval', array_column( $read, 'ID' ) );
+		}
+
+		// A page read again, as a parent loop in the data brings the root back, is listed once.
+		$kids = [];
+		$seen = [ $root_id => true ];
+		foreach ( array_slice( $rows, 0, $cap ) as $row ) {
+			$id = (int) $row['ID'];
+			if ( ! isset( $seen[ $id ] ) ) {
+				$seen[ $id ]                         = true;
+				$kids[ (int) $row['post_parent'] ][] = $id;
+			}
+		}
+		$ids   = [];
+		$stack = array_reverse( $kids[ $root_id ] ?? [] );
+		while ( [] !== $stack ) {
+			$id    = array_pop( $stack );
+			$ids[] = $id;
+			$stack = array_merge( $stack, array_reverse( $kids[ $id ] ?? [] ) );
 		}
 
 		return [
-			'ids'    => array_slice( $ids, 0, $cap ),
+			'ids'    => $ids,
 			'capped' => $found > $cap,
 		];
 	}
 
 	/**
-	 * A count for display: "1,000", or "1,000+" when more exist.
+	 * A count for display: "1,000", or "1,000+" when more exist, as plain
+	 * text, as the scripts get every name and count: core gives a locale
+	 * that spaces thousands the entity &nbsp;, which is read here as the
+	 * no-break space it names. HTML takes it escaped, as plain text.
 	 *
 	 * @param int  $count  Count, already at most the cap.
 	 * @param bool $capped Whether more exist.
-	 * @return string
+	 * @return string Plain text.
 	 */
 	public static function format_count( int $count, bool $capped = false ): string {
-		$number = number_format_i18n( $count );
+		$number = html_entity_decode( number_format_i18n( $count ), ENT_QUOTES, 'UTF-8' );
 		/* translators: %s: a number that is a lower bound, such as 1,000. */
 		return $capped ? sprintf( __( '%s+', 'hierarchy-guard' ), $number ) : $number;
 	}

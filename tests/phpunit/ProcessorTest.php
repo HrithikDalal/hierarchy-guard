@@ -9,6 +9,9 @@ declare( strict_types=1 );
 
 namespace HierarchyGuard\Tests;
 
+use HierarchyGuard\Admin\Notices;
+use HierarchyGuard\Redirects\Pairs;
+use HierarchyGuard\Redirects\Providers;
 use HierarchyGuard\Batch\Processor;
 use HierarchyGuard\Batch\Queue;
 use HierarchyGuard\Ledger;
@@ -23,6 +26,7 @@ use WP_UnitTestCase;
  */
 final class ProcessorTest extends WP_UnitTestCase {
 
+	use Error_Reports;
 	use Trash_Fixtures;
 
 	/**
@@ -45,9 +49,17 @@ final class ProcessorTest extends WP_UnitTestCase {
 	 */
 	private array $job;
 
+	/**
+	 * The request's start as PHP set it, put back after each test.
+	 *
+	 * @var float|null
+	 */
+	private ?float $request_time;
+
 	public function set_up(): void {
 		parent::set_up();
-		Change_Log::reset_request();
+		$this->request_time = isset( $_SERVER['REQUEST_TIME_FLOAT'] ) ? (float) $_SERVER['REQUEST_TIME_FLOAT'] : null;
+		Harness::new_request();
 		add_filter( 'hierarchy_guard_batch_threshold', static fn(): int => 2 );
 		$this->queue     = new Queue();
 		$this->log       = new Change_Log();
@@ -62,6 +74,11 @@ final class ProcessorTest extends WP_UnitTestCase {
 	}
 
 	public function tear_down(): void {
+		if ( null === $this->request_time ) {
+			unset( $_SERVER['REQUEST_TIME_FLOAT'] );
+		} else {
+			$_SERVER['REQUEST_TIME_FLOAT'] = $this->request_time;
+		}
 		wp_unschedule_hook( Queue::HOOK );
 		wp_unschedule_hook( Queue::WATCHDOG );
 		parent::tear_down();
@@ -95,7 +112,569 @@ final class ProcessorTest extends WP_UnitTestCase {
 			}
 			$this->assertTrue( $found, $hook );
 		}
-		$this->assertSame( 10, has_action( 'admin_init', [ Processor::class, 'schedule_watchdog' ] ) );
+		$this->assertFalse( has_action( 'admin_init', [ Processor::class, 'schedule_watchdog' ] ), 'Nothing is scheduled on a site with no job.' );
+	}
+
+	public function test_one_run_works_through_every_queued_root_oldest_first(): void {
+		$other = $this->page( 'other' );
+		foreach ( [ 'x', 'y' ] as $slug ) {
+			$this->page( $slug, $other );
+		}
+		$this->trash_raw( $other );
+		$this->queue->save( Operations::new_job( Operations::TYPE_REPARENT, $other, 'page', 0, [ 'to' => 0 ] ) );
+		$order = [];
+		add_action(
+			'hierarchy_guard_children_reparented',
+			static function ( array $ids, int $from ) use ( &$order ): void {
+				$order[] = $from;
+			},
+			10,
+			2
+		);
+
+		$this->processor->handle();
+
+		$this->assertSame( [ $this->ids['about'], $this->ids['about'], $this->ids['about'], $other ], $order, 'About, queued first, moves its five subpages two at a time, then Other.' );
+		$this->assertSame( [], $this->queue->roots() );
+		$this->assertSame( 0, Subtree::count_live_children( $this->ids['about'], 'page', 10 ) );
+		$this->assertSame( 0, Subtree::count_live_children( $other, 'page', 10 ) );
+		$this->assertFalse( $this->queue->is_scheduled(), 'Nothing is left for another run.' );
+		$this->assertFalse( wp_next_scheduled( Queue::WATCHDOG ), 'With no job left, nothing is scheduled.' );
+	}
+
+	public function test_one_run_reads_more_roots_once_it_has_passed_the_first_hundred(): void {
+		$parents = [];
+		for ( $i = 1; $i <= 120; $i++ ) {
+			$parent = $this->page( "many-{$i}" );
+			$this->page( "many-{$i}-child", $parent );
+			$this->trash_raw( $parent );
+			$this->queue->save( Operations::new_job( Operations::TYPE_REPARENT, $parent, 'page', 0, [ 'to' => 0 ] ) );
+			$parents[] = $parent;
+		}
+
+		$this->processor->handle();
+
+		$this->assertSame( [], $this->queue->roots(), 'All 121 roots, About and the 120, in one run.' );
+		$this->assertSame( 0, Subtree::count_live_children( end( $parents ), 'page', 10 ) );
+		$this->assertFalse( $this->queue->is_scheduled() );
+	}
+
+	public function test_a_root_whose_step_fails_is_passed_over_and_left_to_the_watchdog(): void {
+		$other = $this->page( 'other' );
+		$this->page( 'x', $other );
+		$this->trash_raw( $other );
+		$this->queue->save( Operations::new_job( Operations::TYPE_REPARENT, $other, 'page', 0, [ 'to' => 0 ] ) );
+		$about     = $this->ids['about'];
+		$scheduled = null;
+		$queue     = $this->queue;
+		add_action(
+			'hierarchy_guard_children_reparented',
+			static function ( array $ids, int $from ) use ( $about, $queue, &$scheduled ): void {
+				if ( $about === $from ) {
+					$scheduled = $queue->is_scheduled();
+					throw new \RuntimeException( 'Another plugin failed.' );
+				}
+			},
+			10,
+			2
+		);
+
+		$reports = $this->reports( fn() => $this->processor->handle() );
+
+		$this->assertTrue( $scheduled, 'A next run is scheduled while a step runs, so a run that dies leaves one.' );
+		$this->assertSame( [ $about ], $this->queue->roots(), 'Only the failed root is left.' );
+		$this->assertSame( 0, Subtree::count_live_children( $other, 'page', 10 ), 'The root behind it was stepped.' );
+		$this->assertFalse( $this->queue->is_scheduled(), 'The failed root waits for the watchdog, not the next page load.' );
+		$this->assertNotFalse( wp_next_scheduled( Queue::WATCHDOG ) );
+		if ( null !== $reports ) {
+			$this->assertSame( [ "HierarchyGuard\\Batch\\Processor::step_root(): The background job for post {$about} failed: Another plugin failed." ], $reports );
+		}
+	}
+
+	public function test_a_stored_job_of_a_type_it_does_not_know_is_a_failing_step_not_a_finished_one(): void {
+		$this->queue->delete( $this->ids['about'] );
+		$job         = Operations::new_job( Operations::TYPE_REPARENT, $this->ids['about'], 'page', 0, [ 'to' => 0 ] );
+		$job['type'] = 'trash_childrn';
+		$this->queue->save( $job );
+		$finished = 0;
+		add_action(
+			'hierarchy_guard_job_finished',
+			static function () use ( &$finished ): void {
+				++$finished;
+			}
+		);
+
+		$reports = $this->reports( fn() => $this->processor->handle() );
+
+		$this->assertSame( 0, $finished, 'Not reported as finished.' );
+		$this->assertSame( [ $this->ids['about'] ], $this->queue->roots(), 'Left for the watchdog, as any failing step.' );
+		if ( null !== $reports ) {
+			$this->assertSame( [ "HierarchyGuard\\Batch\\Processor::step_root(): The background job for post {$this->ids['about']} failed: Unhandled match case 'trash_childrn'" ], $reports );
+		}
+	}
+
+	/**
+	 * Queues a trashed top-level page with subpages behind About.
+	 *
+	 * @param string $slug     Slug.
+	 * @param int    $children Subpages.
+	 * @return int Page ID.
+	 */
+	private function queue_behind( string $slug, int $children ): int {
+		$root = $this->page( $slug );
+		for ( $i = 1; $i <= $children; $i++ ) {
+			$this->page( "{$slug}-{$i}", $root );
+		}
+		$this->trash_raw( $root );
+		$this->queue->save( Operations::new_job( Operations::TYPE_REPARENT, $root, 'page', 0, [ 'to' => 0 ] ) );
+		return $root;
+	}
+
+	/**
+	 * A processor whose clock each step moves 25 seconds on, past a run's 20,
+	 * so a run's time is up after one step.
+	 *
+	 * @return Processor
+	 */
+	private function slow_steps(): Processor {
+		$now   = 1000.0;
+		$clock = static function () use ( &$now ): float {
+			return $now;
+		};
+		add_action(
+			'hierarchy_guard_children_reparented',
+			static function () use ( &$now ): void {
+				$now += 25;
+			}
+		);
+		// No time limit, as in WP-CLI, whatever PHPUnit runs with: each run has a box of its own.
+		return new Processor( $this->queue, new Operations( new Ledger(), new Mover() ), $this->log, $clock, static fn(): int => 0 );
+	}
+
+	/**
+	 * Processors of one request that started at 1000 seconds, whose clock
+	 * starts at a time given and each step moves 25 seconds on, under PHP's
+	 * time limit in seconds.
+	 *
+	 * @param int   $max     PHP's time limit, 0 for none.
+	 * @param int   $stepped Steps taken so far, counted.
+	 * @param float $now     The clock's first reading.
+	 * @return Processor
+	 */
+	private function in_request( int $max, int &$stepped, float $now = 1000.0 ): Processor {
+		$_SERVER['REQUEST_TIME_FLOAT'] = 1000.0;
+		add_action(
+			'hierarchy_guard_children_reparented',
+			static function () use ( &$now, &$stepped ): void {
+				$now += 25;
+				++$stepped;
+			}
+		);
+		return new Processor(
+			$this->queue,
+			new Operations( new Ledger(), new Mover() ),
+			$this->log,
+			static function () use ( &$now ): float {
+				return $now;
+			},
+			static fn(): int => $max
+		);
+	}
+
+	public function test_under_a_time_limit_a_run_after_one_that_spent_the_request_budget_starts_no_step(): void {
+		$this->queue_behind( 'other', 1 );
+		$stepped   = 0;
+		$processor = $this->in_request( 40, $stepped );
+
+		$processor->handle();
+		$this->assertSame( 1, $stepped, 'Precondition: the first run spent the 20 seconds of a 40-second request.' );
+
+		$processor->handle();
+
+		$this->assertSame( 1, $stepped, 'The request has no time left, so the second run starts no step.' );
+		$this->assertTrue( $this->queue->is_scheduled(), 'The next run is left to step them.' );
+		$this->assertCount( 2, $this->queue->roots(), 'Both roots still wait.' );
+	}
+
+	/**
+	 * @runInSeparateProcess
+	 * @preserveGlobalState disabled
+	 */
+	public function test_under_a_time_limit_a_run_that_finds_the_request_budget_spent_queues_its_successor_seconds_ahead(): void {
+		require_once __DIR__ . '/stubs/action-scheduler.php';
+		Action_Scheduler_Stub::$on     = true;
+		$stepped                       = 0;
+		$processor                     = $this->in_request( 40, $stepped, 1021.0 );
+		Action_Scheduler_Stub::$queued = [];
+		Action_Scheduler_Stub::$due    = [];
+
+		$processor->handle();
+
+		$this->assertSame( 0, $stepped );
+		$this->assertSame( [ Queue::HOOK ], Action_Scheduler_Stub::$queued, 'One successor.' );
+		$this->assertGreaterThanOrEqual( time() + 4, Action_Scheduler_Stub::$due[0], 'Not due now, so a runner that claims again in this request finds nothing of it due.' );
+		$this->assertLessThanOrEqual( time() + 5, Action_Scheduler_Stub::$due[0], 'Due about 5 seconds later.' );
+	}
+
+	/**
+	 * @runInSeparateProcess
+	 * @preserveGlobalState disabled
+	 */
+	public function test_under_a_time_limit_a_run_that_finds_the_request_budget_spent_and_no_root_left_clears_the_run(): void {
+		require_once __DIR__ . '/stubs/action-scheduler.php';
+		Action_Scheduler_Stub::$on = true;
+		$this->queue->delete( $this->ids['about'] );
+		$stepped                       = 0;
+		$processor                     = $this->in_request( 40, $stepped, 1021.0 );
+		Action_Scheduler_Stub::$queued = [];
+		Action_Scheduler_Stub::$due    = [];
+
+		$processor->handle();
+
+		$this->assertSame( [], Action_Scheduler_Stub::$queued, 'No job waits, so no run is queued.' );
+		$this->assertFalse( wp_next_scheduled( Queue::WATCHDOG ), 'The last delete cleared the watchdog.' );
+	}
+
+	public function test_under_a_time_limit_a_run_that_finds_the_request_budget_spent_schedules_its_wp_cron_successor_seconds_ahead(): void {
+		$stepped   = 0;
+		$processor = $this->in_request( 40, $stepped, 1021.0 );
+		wp_unschedule_hook( Queue::HOOK );
+
+		$processor->handle();
+
+		$this->assertSame( 0, $stepped );
+		$this->assertCount( 1, array_filter( _get_cron_array(), static fn( array $hooks ): bool => isset( $hooks[ Queue::HOOK ] ) ), 'One successor.' );
+		$next = (int) wp_next_scheduled( Queue::HOOK );
+		$this->assertGreaterThanOrEqual( time() + 4, $next, 'Not due now.' );
+		$this->assertLessThanOrEqual( time() + 5, $next, 'Due about 5 seconds later.' );
+	}
+
+	public function test_under_a_time_limit_a_missing_request_start_gives_the_run_a_box_of_its_own(): void {
+		$stepped   = 0;
+		$processor = $this->in_request( 40, $stepped );
+		unset( $_SERVER['REQUEST_TIME_FLOAT'] );
+
+		$processor->handle();
+
+		$this->assertSame( 1, $stepped, 'The box starts with the run, so it has time for a step.' );
+	}
+
+	public function test_under_a_time_limit_a_zero_request_start_gives_the_run_a_box_of_its_own(): void {
+		$stepped                       = 0;
+		$processor                     = $this->in_request( 40, $stepped );
+		$_SERVER['REQUEST_TIME_FLOAT'] = 0;
+
+		$processor->handle();
+
+		$this->assertSame( 1, $stepped, 'A start of 0 would leave the box always spent, and nothing would ever step.' );
+	}
+
+	public function test_with_no_time_limit_each_run_keeps_its_own_time_box(): void {
+		$this->queue_behind( 'other', 1 );
+		$stepped   = 0;
+		$processor = $this->in_request( 0, $stepped );
+
+		$processor->handle();
+		$processor->handle();
+
+		$this->assertSame( 2, $stepped, 'Nothing can stop the process for time, so each run takes its step whenever the process started.' );
+	}
+
+	/**
+	 * @runInSeparateProcess
+	 * @preserveGlobalState disabled
+	 */
+	public function test_each_run_of_a_long_lived_action_scheduler_process_queues_its_successor(): void {
+		require_once __DIR__ . '/stubs/action-scheduler.php';
+		Action_Scheduler_Stub::$on = true;
+		$this->queue_behind( 'other', 1 );
+		$processor = $this->slow_steps();
+		$this->assertSame( Processor::TIME_LIMIT, Processor::time_limit(), 'Precondition: a 20-second run.' );
+
+		$processor->handle();
+		$this->assertSame( [ Queue::HOOK ], Action_Scheduler_Stub::$queued, 'The first run stopped early and queued its successor.' );
+
+		// Action Scheduler runs that successor in the same process: it is no longer pending.
+		Action_Scheduler_Stub::$queued = [];
+		$during                        = null;
+		add_action(
+			'hierarchy_guard_children_reparented',
+			static function () use ( &$during ): void {
+				$during = Action_Scheduler_Stub::$queued;
+			}
+		);
+		$processor->handle();
+
+		$this->assertSame( [ Queue::HOOK ], $during, 'While the second run steps, its successor is queued, so it leaves one should it die.' );
+		$this->assertSame( [ Queue::HOOK ], Action_Scheduler_Stub::$queued, 'The second run queued its own successor too.' );
+		$this->assertCount( 2, $this->queue->roots(), 'Both roots still wait.' );
+	}
+
+	public function test_a_root_a_run_died_stepping_is_passed_over_once_so_the_roots_behind_it_go_on(): void {
+		$other  = $this->queue_behind( 'other', 1 );
+		$marked = [];
+		$queue  = $this->queue;
+		add_action(
+			'hierarchy_guard_children_reparented',
+			static function () use ( $queue, &$marked ): void {
+				$marked[] = $queue->noted()['root'];
+			}
+		);
+		$this->died_stepping( $this->ids['about'] );
+
+		$this->processor->handle();
+
+		$this->assertSame( [ $other ], $marked, 'Only Other was stepped, marked while it was.' );
+		$this->assertSame( 5, Subtree::count_live_children( $this->ids['about'], 'page', 10 ), 'About was passed over.' );
+		$this->assertSame( 0, Subtree::count_live_children( $other, 'page', 10 ) );
+		$this->assertSame( [ $this->ids['about'] ], $this->queue->roots() );
+		$this->assertSame(
+			[
+				'root'   => 0,
+				'passed' => [],
+			],
+			$this->queue->noted(),
+			'Cleared at the end, so the run the watchdog starts steps About again.'
+		);
+		$this->assertFalse( $this->queue->is_scheduled(), 'About waits for the watchdog.' );
+		$this->assertNotFalse( wp_next_scheduled( Queue::WATCHDOG ) );
+	}
+
+	/**
+	 * Leaves the note a run leaves when it dies of a fatal error while
+	 * stepping a root, having passed others over.
+	 *
+	 * @param int   $root_id Root it died on.
+	 * @param int[] $passed  Roots it passed over.
+	 */
+	private function died_stepping( int $root_id, array $passed = [] ): void {
+		$dead = new Queue();
+		$dead->passed_over();
+		$dead->mark_stepping( $root_id, $passed );
+	}
+
+	public function test_two_roots_that_each_kill_the_run_are_both_passed_over_so_the_roots_behind_them_go_on(): void {
+		$bad    = $this->queue_behind( 'bad', 1 );
+		$behind = $this->queue_behind( 'behind', 1 );
+		// About killed one run, then Bad killed the next.
+		$this->died_stepping( $bad, [ $this->ids['about'] ] );
+
+		$this->processor->handle();
+
+		$this->assertSame( 0, Subtree::count_live_children( $behind, 'page', 10 ), 'The root behind them was stepped.' );
+		$this->assertSame( 5, Subtree::count_live_children( $this->ids['about'], 'page', 10 ) );
+		$this->assertSame( 1, Subtree::count_live_children( $bad, 'page', 10 ) );
+		$this->assertSame( [ $this->ids['about'], $bad ], $this->queue->roots() );
+		$this->assertSame(
+			[
+				'root'   => 0,
+				'passed' => [],
+			],
+			$this->queue->noted(),
+			'A run that ends leaves both to the watchdog’s run.'
+		);
+		$this->assertFalse( $this->queue->is_scheduled() );
+	}
+
+	public function test_a_root_that_killed_a_run_stays_passed_over_through_time_stops_until_a_run_ends(): void {
+		$first  = $this->queue_behind( 'first', 1 );
+		$second = $this->queue_behind( 'second', 1 );
+		$this->died_stepping( $this->ids['about'] );
+		$processor = $this->slow_steps();
+
+		$processor->handle();
+
+		$this->assertSame( 0, Subtree::count_live_children( $first, 'page', 10 ) );
+		$this->assertSame( 1, Subtree::count_live_children( $second, 'page', 10 ), 'The run stopped for time.' );
+		$this->assertSame(
+			[
+				'root'   => 0,
+				'passed' => [ $this->ids['about'] ],
+			],
+			$this->queue->noted(),
+			'The time stop carries About forward.'
+		);
+
+		$processor->handle();
+
+		$this->assertSame( 0, Subtree::count_live_children( $second, 'page', 10 ) );
+		$this->assertSame( 5, Subtree::count_live_children( $this->ids['about'], 'page', 10 ), 'The next run passed About over too.' );
+		$this->assertSame(
+			[
+				'root'   => 0,
+				'passed' => [],
+			],
+			$this->queue->noted(),
+			'That run ended, so the watchdog’s run tries About again.'
+		);
+	}
+
+	public function test_the_watchdog_retries_a_passed_over_root_left_waiting(): void {
+		$fresh = $this->queue_behind( 'fresh', 1 );
+		$this->age_job( time() - HOUR_IN_SECONDS, time() - HOUR_IN_SECONDS );
+		$this->died_stepping( 0, [ $this->ids['about'], $fresh ] );
+
+		$this->processor->watchdog();
+
+		$this->assertSame(
+			[
+				'root'   => 0,
+				'passed' => [ $fresh ],
+			],
+			$this->queue->noted(),
+			'About waited past STALE_AFTER: the next run tries it. Fresh was passed over just now.'
+		);
+	}
+
+	/**
+	 * @runInSeparateProcess
+	 * @preserveGlobalState disabled
+	 */
+	public function test_a_run_out_of_time_stops_and_keeps_its_successor_even_when_a_run_beside_it_cleared_it(): void {
+		require_once __DIR__ . '/stubs/action-scheduler.php';
+		Action_Scheduler_Stub::$on = true;
+		$other                     = $this->queue_behind( 'other', 2 );
+		$processor                 = $this->slow_steps();
+		$cleared                   = false;
+		add_action(
+			'hierarchy_guard_children_reparented',
+			static function () use ( &$cleared ): void {
+				if ( ! $cleared ) {
+					// Another run ends meanwhile and clears the site's run.
+					( new Queue() )->unschedule();
+					$cleared = true;
+				}
+			}
+		);
+
+		$processor->handle();
+
+		$this->assertSame( 3, Subtree::count_live_children( $this->ids['about'], 'page', 10 ), 'About took one step of two subpages.' );
+		$this->assertSame( 2, Subtree::count_live_children( $other, 'page', 10 ), 'Other waits for the next run.' );
+		$this->assertSame( [ Queue::HOOK ], Action_Scheduler_Stub::$queued, 'The next run is queued.' );
+		$this->assertSame( 0, $this->queue->noted()['root'] );
+	}
+
+	public function test_a_root_another_process_holds_is_passed_over_and_run_again_when_its_lock_expires(): void {
+		global $wpdb;
+		$other = $this->queue_behind( 'other', 1 );
+		$late  = $this->queue_behind( 'late', 1 );
+		$token = $this->queue->lock( $other );
+		$this->queue->lock( $late );
+		$wpdb->update( $wpdb->options, [ 'option_value' => (string) ( $token + 120 ) ], [ 'option_name' => Queue::lock_option( $late ) ] );
+
+		$this->processor->handle();
+
+		$this->assertSame( [ $other, $late ], $this->queue->roots() );
+		$this->assertSame( 1, Subtree::count_live_children( $other, 'page', 10 ) );
+		$this->assertSame( 0, Subtree::count_live_children( $this->ids['about'], 'page', 10 ) );
+		$this->assertEqualsWithDelta( $token, wp_next_scheduled( Queue::HOOK ), 1, 'The next run is due when the first lock expires, in case the process holding it died.' );
+		$this->assertNotFalse( wp_next_scheduled( Queue::WATCHDOG ), 'A job waits.' );
+		$this->queue->unlock( $other, $token );
+	}
+
+	public function test_a_root_whose_lock_is_released_before_the_run_ends_is_run_again_at_once(): void {
+		$other  = $this->queue_behind( 'other', 1 );
+		$token  = $this->queue->lock( $other );
+		$queue  = $this->queue;
+		$about  = $this->ids['about'];
+		$unlock = static function ( array $ids, int $from ) use ( $queue, $other, $token, $about ): void {
+			if ( $about === $from ) {
+				$queue->unlock( $other, $token );
+			}
+		};
+		add_action( 'hierarchy_guard_children_reparented', $unlock, 10, 2 );
+		add_filter( 'hierarchy_guard_batch_threshold', static fn(): int => 10 );
+		$this->queue->delete( $about );
+		$this->queue->save( Operations::new_job( Operations::TYPE_REPARENT, $about, 'page', 0, [ 'to' => $this->ids['company'] ] ) );
+
+		$before = time();
+		$this->processor->handle();
+
+		$this->assertSame( [ $other ], $this->queue->roots(), 'Precondition: other was passed over while its lock was held.' );
+		$this->assertLessThanOrEqual( time(), wp_next_scheduled( Queue::HOOK ), 'No lock is held, so the next run is due now.' );
+		$this->assertGreaterThanOrEqual( $before, wp_next_scheduled( Queue::HOOK ) );
+	}
+
+	/**
+	 * Passes over two roots another process holds, Other and Late, and
+	 * runs a callback while About steps; Late's lock is held 120 seconds
+	 * past Other's.
+	 *
+	 * @param callable(int,int,int):void $meanwhile Gets Other, its lock's token and Late.
+	 * @return array{0:int,1:int} Other's token and Late's lock expiry.
+	 */
+	private function two_held_roots( callable $meanwhile ): array {
+		global $wpdb;
+		$other = $this->queue_behind( 'other', 1 );
+		$late  = $this->queue_behind( 'late', 1 );
+		$token = $this->queue->lock( $other );
+		$this->queue->lock( $late );
+		$wpdb->update( $wpdb->options, [ 'option_value' => (string) ( $token + 120 ) ], [ 'option_name' => Queue::lock_option( $late ) ] );
+		$about = $this->ids['about'];
+		add_action(
+			'hierarchy_guard_children_reparented',
+			static function ( array $ids, int $from ) use ( $meanwhile, $about, $other, $token, $late ): void {
+				if ( $about === $from ) {
+					$meanwhile( $other, $token, $late );
+				}
+			},
+			10,
+			2
+		);
+		add_filter( 'hierarchy_guard_batch_threshold', static fn(): int => 10 );
+		$this->queue->delete( $about );
+		$this->queue->save( Operations::new_job( Operations::TYPE_REPARENT, $about, 'page', 0, [ 'to' => $this->ids['company'] ] ) );
+		return [ $token, $token + 120 ];
+	}
+
+	public function test_a_held_root_freed_during_the_run_is_run_again_at_once_while_another_stays_held(): void {
+		$queue = $this->queue;
+		$this->two_held_roots( static fn( int $other, int $token ) => $queue->unlock( $other, $token ) );
+
+		$before = time();
+		$this->processor->handle();
+
+		$this->assertCount( 2, $this->queue->roots(), 'Precondition: both were passed over.' );
+		$this->assertLessThanOrEqual( time(), wp_next_scheduled( Queue::HOOK ), 'One of them is free, so the next run is due now, not when the other lock expires.' );
+		$this->assertGreaterThanOrEqual( $before, wp_next_scheduled( Queue::HOOK ) );
+	}
+
+	public function test_a_held_root_whose_job_finished_during_the_run_brings_no_run_forward(): void {
+		$queue            = $this->queue;
+		[ , $late_until ] = $this->two_held_roots(
+			static function ( int $other, int $token ) use ( $queue ): void {
+				$queue->delete( $other );
+				$queue->unlock( $other, $token );
+			}
+		);
+
+		$this->processor->handle();
+
+		$this->assertCount( 1, $this->queue->roots(), 'Precondition: only Late still waits.' );
+		$this->assertEqualsWithDelta( $late_until, wp_next_scheduled( Queue::HOOK ), 1, 'The next run is due when the lock still held expires.' );
+	}
+
+	public function test_a_row_that_does_not_decode_schedules_no_run_and_the_watchdog_drops_it(): void {
+		global $wpdb;
+		$this->queue->delete( $this->ids['about'] );
+		$wpdb->insert(
+			$wpdb->options,
+			[
+				'option_name'  => Queue::job_option( $this->ids['about'] ),
+				'option_value' => 'a:1:{s:4:"root";',
+				'autoload'     => 'off',
+			]
+		);
+
+		$this->processor->handle();
+		$this->assertFalse( $this->queue->is_scheduled(), 'Nothing a run can step is left.' );
+
+		wp_unschedule_hook( Queue::WATCHDOG );
+		$this->processor->watchdog();
+
+		$this->assertSame( [], $this->queue->roots() );
+		$this->assertFalse( wp_next_scheduled( Queue::WATCHDOG ), 'No job waits.' );
 	}
 
 	public function test_a_run_finishes_the_job_and_removes_it(): void {
@@ -114,7 +693,7 @@ final class ProcessorTest extends WP_UnitTestCase {
 		$this->assertNull( $this->queue->load( $this->ids['about'] ) );
 		$this->assertCount( 1, $finished );
 		$this->assertSame( 0, Subtree::count_live_children( $this->ids['about'], 'page', 10 ) );
-		$this->assertFalse( $this->queue->is_scheduled( $this->ids['about'] ) );
+		$this->assertFalse( $this->queue->is_scheduled() );
 	}
 
 	public function test_a_run_that_stops_early_saves_progress_and_schedules_the_rest(): void {
@@ -122,7 +701,7 @@ final class ProcessorTest extends WP_UnitTestCase {
 
 		$this->assertSame( 'queued', $result['state'] );
 		$this->assertSame( 2, $this->queue->load( $this->ids['about'] )['counts']['moved'] );
-		$this->assertTrue( $this->queue->is_scheduled( $this->ids['about'] ) );
+		$this->assertTrue( $this->queue->is_scheduled() );
 	}
 
 	public function test_a_run_backs_off_while_another_holds_the_lock(): void {
@@ -182,24 +761,111 @@ final class ProcessorTest extends WP_UnitTestCase {
 
 	public function test_the_watchdog_restarts_a_stalled_job(): void {
 		$this->age_job( time(), time() - HOUR_IN_SECONDS );
-		$this->assertFalse( $this->queue->is_scheduled( $this->ids['about'] ), 'Precondition: its run died.' );
+		$this->assertFalse( $this->queue->is_scheduled(), 'Precondition: its run died.' );
 
 		$this->processor->watchdog();
 
-		$this->assertTrue( $this->queue->is_scheduled( $this->ids['about'] ) );
+		$this->assertTrue( $this->queue->is_scheduled() );
 	}
 
 	public function test_the_watchdog_leaves_a_recent_job_alone(): void {
 		$this->processor->watchdog();
-		$this->assertFalse( $this->queue->is_scheduled( $this->ids['about'] ) );
+		$this->assertFalse( $this->queue->is_scheduled() );
 	}
 
 	public function test_the_watchdog_gives_up_after_a_week(): void {
+		$admin = $this->job_of_a_user();
 		$this->age_job( time() - 8 * DAY_IN_SECONDS, time() - HOUR_IN_SECONDS );
 
 		$this->processor->watchdog();
 
 		$this->assertNull( $this->queue->load( $this->ids['about'] ) );
+		$this->assertFalse( get_transient( Change_Log::job_key( $admin, $this->ids['about'] ) ), 'Nothing is recorded: by then no change could show it.' );
+	}
+
+	/**
+	 * Makes the queued job about's job of an administrator's trash, whose
+	 * change waits for it.
+	 *
+	 * @return int The administrator.
+	 */
+	private function job_of_a_user(): int {
+		$admin         = self::factory()->user->create( [ 'role' => 'administrator' ] );
+		$job           = $this->queue->load( $this->ids['about'] );
+		$job['user']   = $admin;
+		$job['change'] = $this->log->record(
+			$admin,
+			'trash',
+			'page',
+			[
+				'root'   => $this->ids['about'],
+				'policy' => 'reparent',
+				'job'    => true,
+			]
+		);
+		$this->queue->save( $job );
+		return $admin;
+	}
+
+	public function test_a_run_that_takes_over_a_dead_run_s_lock_records_the_job_stopped_until_a_step_goes_through(): void {
+		global $wpdb;
+		$admin = $this->job_of_a_user();
+		wp_set_current_user( $admin );
+		// A run died mid-step: its lock is left, and has expired.
+		$this->queue->lock( $this->ids['about'] );
+		$wpdb->update( $wpdb->options, [ 'option_value' => (string) ( time() - 1 ) ], [ 'option_name' => Queue::lock_option( $this->ids['about'] ) ] );
+		$notices = new Notices( $this->log, $this->queue, new Pairs(), new Providers() );
+		$during  = null;
+		add_action(
+			'hierarchy_guard_children_reparented',
+			function () use ( &$during, $admin, $notices ): void {
+				$during = $during ?? [
+					'failed'   => $this->log->latest( $admin )['roots'][ $this->ids['about'] ]['failed'] ?? false,
+					'progress' => $notices->progress_sentences( 'page' ),
+				];
+			}
+		);
+
+		$this->processor->run( $this->ids['about'], 0, 0, 1 );
+
+		$this->assertTrue( $during['failed'], 'Recorded before the step, as the run that died never recorded anything.' );
+		$this->assertSame( [ 'Moving the subpages of “About” stopped because of an error: run <code>wp hierarchy-guard process-jobs</code> to try again, or restore the page.' ], $during['progress'] );
+		$this->assertFalse( $this->log->latest( $admin )['roots'][ $this->ids['about'] ]['failed'] ?? true, 'The step went through, so it no longer says the work stopped.' );
+	}
+
+	public function test_a_step_that_fails_records_that_the_job_stopped_and_a_later_step_clears_it(): void {
+		$admin = $this->job_of_a_user();
+		$fail  = static function (): void {
+			throw new \RuntimeException( 'Another plugin failed.' );
+		};
+		add_action( 'hierarchy_guard_children_reparented', $fail );
+
+		$this->reports( fn() => $this->processor->handle() );
+
+		$root = $this->log->latest( $admin )['roots'][ $this->ids['about'] ];
+		// Read with a default, so code that records nothing fails here, not on a missing key.
+		$this->assertTrue( $root['failed'] ?? false, 'Its change says the step failed.' );
+		$this->assertTrue( $root['job'], 'The job still waits, for the watchdog or the WP-CLI command.' );
+		$this->assertSame( [ $this->ids['about'] ], $this->queue->roots() );
+
+		remove_action( 'hierarchy_guard_children_reparented', $fail );
+		$this->processor->run( $this->ids['about'] );
+
+		$root = $this->log->latest( $admin )['roots'][ $this->ids['about'] ];
+		$this->assertFalse( $root['failed'], 'It went on.' );
+		$this->assertFalse( $root['job'] );
+		$this->assertSame( 0, Subtree::count_live_children( $this->ids['about'], 'page', 10 ) );
+	}
+
+	public function test_a_stored_job_of_a_type_it_does_not_know_records_that_it_stopped(): void {
+		$admin       = $this->job_of_a_user();
+		$job         = $this->queue->load( $this->ids['about'] );
+		$job['type'] = 'trash_childrn';
+		$this->queue->save( $job );
+
+		$this->reports( fn() => $this->processor->handle() );
+
+		$this->assertTrue( $this->log->latest( $admin )['roots'][ $this->ids['about'] ]['failed'] ?? false, 'Its change says the step failed.' );
 	}
 
 	public function test_the_watchdog_drops_a_job_whose_root_is_gone_but_keeps_a_cleanup(): void {
@@ -213,21 +879,44 @@ final class ProcessorTest extends WP_UnitTestCase {
 		$this->assertNotNull( $this->queue->load( 999999 ) );
 	}
 
-	public function test_the_watchdog_is_scheduled_hourly_once_and_cleared_on_deactivation(): void {
+	public function test_the_watchdog_is_one_single_event_an_hour_ahead_and_cleared_on_deactivation(): void {
 		Processor::schedule_watchdog();
 		$first = wp_next_scheduled( Queue::WATCHDOG );
 		Processor::schedule_watchdog();
 
 		$this->assertNotFalse( $first );
 		$this->assertSame( $first, wp_next_scheduled( Queue::WATCHDOG ) );
-		$this->assertSame( 'hourly', wp_get_schedule( Queue::WATCHDOG ) );
+		$this->assertGreaterThanOrEqual( time() + HOUR_IN_SECONDS - 5, $first );
+		$this->assertFalse( wp_get_schedule( Queue::WATCHDOG ), 'A single event: with the plugin gone it runs once more and is gone.' );
 
-		$this->queue->schedule( $this->ids['about'] );
+		$this->queue->schedule();
 		Processor::deactivate();
 
 		$this->assertFalse( wp_next_scheduled( Queue::WATCHDOG ) );
-		$this->assertFalse( $this->queue->is_scheduled( $this->ids['about'] ) );
+		$this->assertFalse( $this->queue->is_scheduled() );
 		$this->assertNotNull( $this->queue->load( $this->ids['about'] ), 'Jobs survive deactivation.' );
+	}
+
+	public function test_the_watchdog_checks_again_only_while_a_job_waits(): void {
+		$this->processor->watchdog();
+		$this->assertNotFalse( wp_next_scheduled( Queue::WATCHDOG ), 'A job waits.' );
+
+		wp_unschedule_hook( Queue::WATCHDOG );
+		$this->queue->delete( $this->ids['about'] );
+		$this->processor->watchdog();
+
+		$this->assertFalse( wp_next_scheduled( Queue::WATCHDOG ) );
+	}
+
+	public function test_activation_schedules_the_watchdog_only_when_a_job_waits(): void {
+		Processor::activate();
+		$this->assertNotFalse( wp_next_scheduled( Queue::WATCHDOG ), 'A job from before waits.' );
+
+		wp_unschedule_hook( Queue::WATCHDOG );
+		$this->queue->delete( $this->ids['about'] );
+		Processor::activate();
+
+		$this->assertFalse( wp_next_scheduled( Queue::WATCHDOG ) );
 	}
 
 	public function test_a_run_whose_lock_was_taken_over_stops_without_writing(): void {
@@ -245,7 +934,41 @@ final class ProcessorTest extends WP_UnitTestCase {
 
 		$this->assertSame( 'busy', $result['state'] );
 		$this->assertSame( 0, $this->queue->load( $root )['counts']['moved'], 'The slot keeps what the new holder will read.' );
-		$this->assertFalse( $this->queue->is_scheduled( $root ) );
+		$this->assertFalse( $this->queue->is_scheduled() );
+
+		// The new holder runs the job from the slot.
+		remove_all_actions( 'hierarchy_guard_children_reparented' );
+		delete_option( Queue::lock_option( $root ) );
+		$this->assertSame( 5, $this->processor->run( $root )['job']['counts']['moved'], 'It counts the two moves the run that lost the lock made.' );
+	}
+
+	public function test_a_step_that_dies_after_a_move_is_counted_and_told_by_the_next_run(): void {
+		$children = Subtree::live_children( $this->ids['about'], 'page', 10 );
+		$second   = $children[1];
+		$thrown   = false;
+		$die      = static function ( $post_id ) use ( $second, &$thrown ): void {
+			if ( $second === (int) $post_id && ! $thrown ) {
+				$thrown = true;
+				throw new \RuntimeException( 'The request died.' );
+			}
+		};
+		$told     = [];
+		add_action(
+			'hierarchy_guard_children_reparented',
+			static function ( array $ids ) use ( &$told ): void {
+				$told = array_merge( $told, $ids );
+			}
+		);
+		add_action( 'clean_post_cache', $die );
+
+		$this->reports( fn() => $this->processor->handle() );
+		remove_action( 'clean_post_cache', $die );
+		$result = $this->processor->run( $this->ids['about'] );
+
+		$this->assertSame( 'done', $result['state'] );
+		$this->assertSame( 5, $result['job']['counts']['moved'] );
+		sort( $told );
+		$this->assertSame( $children, $told, 'Each moved page is told once.' );
 	}
 
 	public function test_the_watchdog_leaves_a_job_whose_run_holds_the_lock(): void {

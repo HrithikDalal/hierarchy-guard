@@ -15,14 +15,19 @@ use HierarchyGuard\Export\Csv;
 use HierarchyGuard\Ledger;
 use HierarchyGuard\Paths;
 use HierarchyGuard\Post_Types;
+use HierarchyGuard\Read_Failed;
 use HierarchyGuard\Redirects\Batch_Resolver;
 use HierarchyGuard\Redirects\Pairs;
 use HierarchyGuard\Redirects\Pairs_Blocks;
 use HierarchyGuard\Redirects\Providers;
+use HierarchyGuard\Redirects\Records;
 use HierarchyGuard\Redirects\Resolver;
 use HierarchyGuard\Redirects\Server;
+use HierarchyGuard\Root_List;
 use HierarchyGuard\Settings;
 use HierarchyGuard\Trash\Change_Log;
+use HierarchyGuard\Trash\Markers;
+use HierarchyGuard\Trash\Trash_Handler;
 use WP_UnitTestCase;
 
 /**
@@ -45,13 +50,22 @@ final class PairsTest extends WP_UnitTestCase {
 
 	private Change_Log $log;
 
+	/**
+	 * Core's extra top rules as the test found them.
+	 *
+	 * @var array<string,string>
+	 */
+	private array $rules_top;
+
 	public function set_up(): void {
+		global $wp_rewrite;
 		parent::set_up();
+		$this->rules_top = $wp_rewrite->extra_rules_top;
 		delete_option( Settings::OPTION );
-		delete_option( Ledger::ROOT_OPTION );
-		delete_option( Ledger::ROOT_TARGETS );
+		delete_option( Root_List::OPTION );
+		delete_option( Root_List::TARGETS );
 		Post_Types::reset();
-		Change_Log::reset_request();
+		Harness::new_request();
 		$this->set_permalink_structure( '/%postname%/' );
 		$this->admin = self::factory()->user->create( [ 'role' => 'administrator' ] );
 		wp_set_current_user( $this->admin );
@@ -61,7 +75,12 @@ final class PairsTest extends WP_UnitTestCase {
 	}
 
 	public function tear_down(): void {
+		global $wp_rewrite;
+		// A flush keeps a registered type's rules among the extra top rules, past its unregistering: they would reach the next test.
+		$wp_rewrite->extra_rules_top = $this->rules_top;
 		$this->set_permalink_structure( '' );
+		// The test base keeps post types registered between tests; this one's would reach the next class.
+		unregister_post_type( 'hg_docs' );
 		parent::tear_down();
 	}
 
@@ -106,7 +125,7 @@ final class PairsTest extends WP_UnitTestCase {
 	 * @return array<string,mixed>
 	 */
 	private function save( int $post_id, array $fields ): array {
-		Change_Log::reset_request();
+		Harness::new_request();
 		wp_update_post( array_merge( [ 'ID' => $post_id ], $fields ) );
 		$change = $this->log->latest( $this->admin );
 		$this->assertIsArray( $change, 'The save recorded a change.' );
@@ -123,6 +142,48 @@ final class PairsTest extends WP_UnitTestCase {
 	 */
 	private function rename( int $post_id, string $slug ): array {
 		return $this->save( $post_id, [ 'post_name' => $slug ] );
+	}
+
+	/**
+	 * The two reads of the pages under a page a save moved: their IDs, then
+	 * their rows in the list's order.
+	 *
+	 * @return array<string,array{0:callable}>
+	 */
+	public static function children_reads(): array {
+		return [
+			'their IDs'  => [ static fn( string $query ): bool => str_starts_with( $query, 'SELECT ID FROM ' ) && str_contains( $query, 'WHERE post_parent IN (' ) ],
+			'their rows' => [ static fn( string $query ): bool => str_starts_with( $query, 'SELECT ID, post_parent, post_name, post_status FROM ' ) && str_contains( $query, 'ORDER BY menu_order' ) && ! str_contains( $query, 'post_type' ) ],
+		];
+	}
+
+	/**
+	 * @dataProvider children_reads
+	 *
+	 * @param callable $read Whether a query fails.
+	 */
+	public function test_a_list_whose_read_of_the_subpages_fails_is_neither_built_nor_kept( callable $read ): void {
+		$change = $this->rename( $this->ids['about'], 'about-us' );
+		wp_cache_flush();
+
+		$thrown = false;
+		try {
+			Harness::while_failing( $read, fn(): array => $this->pairs->collect_change( $change ) );
+		} catch ( Read_Failed ) {
+			$thrown = true;
+		}
+
+		$this->assertTrue( $thrown, 'Not a list that leaves its subpages out.' );
+		$this->assertSame(
+			[
+				'/company/about/ -> /company/about-us/',
+				'/company/about/history/ -> /company/about-us/history/',
+				'/company/about/team/ -> /company/about-us/team/',
+				'/company/about/team/leadership/ -> /company/about-us/team/leadership/',
+			],
+			$this->lines( $this->pairs->collect_change( $change ) ),
+			'The next request builds the list again: nothing was kept.'
+		);
 	}
 
 	public function test_a_trash_lists_the_moved_subpages_under_the_old_path(): void {
@@ -213,9 +274,9 @@ final class PairsTest extends WP_UnitTestCase {
 		wp_trash_post( $sibling );
 		$change = $this->log->latest( $this->admin );
 
-		Change_Log::reset_request();
+		Harness::new_request();
 		wp_untrash_post( $sibling );
-		Change_Log::reset_request();
+		Harness::new_request();
 		wp_delete_post( $this->ids['about'], true );
 		$collected = $this->pairs->collect_change( $change );
 
@@ -265,9 +326,9 @@ final class PairsTest extends WP_UnitTestCase {
 
 		// Another admin trashes it, which records no change for this one, then deletes it for good.
 		wp_set_current_user( self::factory()->user->create( [ 'role' => 'administrator' ] ) );
-		Change_Log::reset_request();
+		Harness::new_request();
 		wp_trash_post( $careers );
-		Change_Log::reset_request();
+		Harness::new_request();
 		wp_delete_post( $careers, true );
 		wp_set_current_user( $this->admin );
 		$this->assertSame( $change['id'], $this->log->latest( $this->admin )['id'], 'Precondition: the save is still the admin\'s latest change.' );
@@ -279,19 +340,529 @@ final class PairsTest extends WP_UnitTestCase {
 		$this->assertFalse( $collected['capped'] );
 	}
 
+	/**
+	 * The one block a reparent trash of about leaves while about is in the
+	 * Trash: its old path, and its two subpages moved up under company.
+	 *
+	 * @return array<int,array<string,mixed>>
+	 */
+	private function blocks_of_about_s_trash(): array {
+		return [
+			[
+				'old'      => 'company/about',
+				'head'     => 0,
+				'reason'   => 'trash',
+				'base'     => 'company',
+				'from'     => 0,
+				'children' => [
+					[
+						'id'      => $this->ids['history'],
+						'parent'  => $this->ids['company'],
+						'segment' => 'history',
+						'slug'    => 'history',
+						'status'  => 'publish',
+					],
+					[
+						'id'      => $this->ids['team'],
+						'parent'  => $this->ids['company'],
+						'segment' => 'team',
+						'slug'    => 'team',
+						'status'  => 'publish',
+					],
+				],
+				'capped'   => false,
+			],
+		];
+	}
+
 	public function test_a_restored_page_needs_no_redirects(): void {
 		wp_trash_post( $this->ids['about'] );
 		$change = $this->log->latest( $this->admin );
+		$this->assertSame(
+			[
+				'/company/about/history/ -> /company/history/',
+				'/company/about/team/ -> /company/team/',
+				'/company/about/team/leadership/ -> /company/team/leadership/',
+			],
+			$this->lines( $this->pairs->collect_change( $change ) ),
+			'While the page is in the Trash, its moved subpages are listed.'
+		);
+		$this->assertSame( $this->blocks_of_about_s_trash(), Pairs_Blocks::change_blocks( $change ), 'From one block.' );
 		wp_untrash_post( $this->ids['about'] );
 
 		$this->assertSame( [], Pairs_Blocks::change_blocks( $change ) );
 	}
 
+	public function test_every_reason_an_old_url_has_no_new_one_is_listed(): void {
+		$declared = [];
+		foreach ( ( new \ReflectionClass( Pairs::class ) )->getConstants() as $name => $value ) {
+			if ( str_starts_with( $name, 'REASON_' ) ) {
+				$declared[] = $value;
+			}
+		}
+		$this->assertSame( [ 'in_use', 'unpublished', 'trash', 'none' ], Pairs::REASONS, 'The codes the scripts word.' );
+		$this->assertSame( $declared, Pairs::REASONS, 'A new REASON_ constant joins the list.' );
+	}
+
+	public function test_a_saved_page_s_old_url_whose_newest_holder_sits_under_the_trash_is_listed_as_in_the_trash(): void {
+		$change = $this->rename( $this->ids['about'], 'about-us' );
+		$hidden = $this->page( 'hidden' );
+		$newer  = $this->page( 'newer', $hidden );
+		( new Ledger() )->record( $newer, 'company/about' );
+		$collected = $this->pairs->collect_change( $change );
+		$this->assertSame(
+			[
+				'lines'      => [ '/company/about/ -> /hidden/newer/' ],
+				'unresolved' => [],
+			],
+			[
+				'lines'      => $this->lines( $collected ),
+				'unresolved' => $this->pairs->page( $collected, 1, 20 )['unresolved'],
+			],
+			'With its newest holder live, the old URL leads to that page, and the list says so.'
+		);
+
+		$this->trash_raw( $hidden );
+
+		$this->assertSame(
+			[
+				[
+					'old'    => '/company/about/',
+					'reason' => 'trash',
+				],
+			],
+			$this->pairs->page( $this->pairs->collect_change( $change ), 1, 20 )['unresolved'],
+			'The resolver passes over the holder under the Trash and leads the old URL nowhere.'
+		);
+	}
+
+	public function test_an_old_subpage_url_with_its_own_record_is_listed_though_the_old_url_above_it_leads_elsewhere(): void {
+		$this->rename( $this->ids['team'], 'crew' );
+		$this->rename( $this->ids['about'], 'about-x' );
+		$this->rename( $this->ids['company'], 'old-co' );
+		$x     = $this->page( 'x' );
+		$about = $this->page( 'about', $x );
+		// Team now holds company/about/team, and the old About still holds company/about.
+		$this->save(
+			$this->ids['team'],
+			[
+				'post_parent' => $about,
+				'post_name'   => 'team',
+			]
+		);
+		$this->rename( $x, 'company' );
+		$this->rename( $x, 'corp' );
+
+		$collected = $this->last_change();
+
+		$this->assertSame(
+			[
+				'/company/ -> /corp/',
+				'/company/about/team/ -> /corp/about/team/',
+				'/company/about/team/leadership/ -> /corp/about/team/leadership/',
+			],
+			$this->lines( $collected ),
+			'/company/about/ leads to the old About, but Team holds /company/about/team/, a longer prefix, which the server reads first.'
+		);
+		$this->assert_the_resolver_agrees( $collected );
+	}
+
+	public function test_an_old_subpage_url_with_its_own_record_is_listed_though_another_page_took_the_block_s_own_old_url(): void {
+		$this->rename( $this->ids['team'], 'crew' );
+		$this->rename( $this->ids['about'], 'about-x' );
+		$this->rename( $this->ids['company'], 'old-co' );
+		$x     = $this->page( 'x' );
+		$about = $this->page( 'about', $x );
+		$this->save(
+			$this->ids['team'],
+			[
+				'post_parent' => $about,
+				'post_name'   => 'team',
+			]
+		);
+		$this->rename( $x, 'company' );
+		$change = $this->rename( $x, 'corp' );
+		// Another page takes /company/ and leaves it: it is now the newest holder of the block's own old path.
+		$this->rename( $this->page( 'company' ), 'company2' );
+
+		$collected = $this->pairs->collect_change( $change );
+
+		$this->assertSame(
+			[
+				'/company/ -> /company2/',
+				'/company/about/team/ -> /corp/about/team/',
+				'/company/about/team/leadership/ -> /corp/about/team/leadership/',
+			],
+			$this->lines( $collected ),
+			'/company/ leads to the other page now, as listed, but Team holds /company/about/team/, a longer prefix, which the server reads first.'
+		);
+		$this->assertSame( [], $this->pairs->page( $collected, 1, 20 )['unresolved'] );
+		$this->assert_the_resolver_agrees( $collected );
+	}
+
+	public function test_an_old_subpage_url_another_page_s_record_sends_to_a_url_is_listed_with_that_url(): void {
+		$change = $this->rename( $this->ids['about'], 'about-us' );
+		// Afterwards, pages take /company/about/ and /company/about/team/ and leave them.
+		$taker = $this->page( 'about', $this->ids['company'] );
+		$team2 = $this->page( 'team', $taker );
+		$this->rename( $team2, 'team2' );
+		$this->rename( $taker, 'about-y' );
+		$records = new Records( new Ledger() );
+		$this->assertTrue( $records->save( Records::id( $team2, 'page', 'company/about/team' ), 'https://example.org/x/', null ), 'An administrator sends the record to a URL.' );
+
+		$collected = $this->pairs->collect_change( $change );
+		$served    = [];
+		foreach ( [ 'company/about', 'company/about/history', 'company/about/team', 'company/about/team/leadership' ] as $old ) {
+			$served[ $old ] = $this->target_on_request( $old )['url'] ?? '';
+		}
+
+		$this->assertSame(
+			[
+				'/company/about/ -> /company/about-y/',
+				'/company/about/team/ -> https://example.org/x/',
+			],
+			$this->lines( $collected ),
+			'The block\'s own old URL leads to the page that took it, and the server sends the subpage\'s old URL to the URL the other record holds.'
+		);
+		$this->assertSame( [], $this->pairs->page( $collected, 1, 20 )['unresolved'] );
+		$this->assertSame(
+			[
+				'company/about'                 => home_url( '/company/about-y/' ),
+				'company/about/history'         => '',
+				'company/about/team'            => 'https://example.org/x/',
+				'company/about/team/leadership' => '',
+			],
+			$served,
+			'What the server sends for each old URL of the block.'
+		);
+	}
+
+	public function test_a_saved_page_s_old_url_another_page_s_record_sends_to_a_url_is_listed_with_that_url(): void {
+		$change = $this->rename( $this->ids['about'], 'about-us' );
+		// Afterwards, a page takes /company/about/ and leaves it, and an administrator sends its record to a URL.
+		$taker = $this->page( 'about', $this->ids['company'] );
+		$this->rename( $taker, 'about-y' );
+		$records = new Records( new Ledger() );
+		$this->assertTrue( $records->save( Records::id( $taker, 'page', 'company/about' ), 'https://example.org/y/', null ) );
+
+		$collected = $this->pairs->collect_change( $change );
+
+		$this->assertSame( [ '/company/about/ -> https://example.org/y/' ], $this->lines( $collected ), 'The server sends the old URL to the URL the other record holds.' );
+		$this->assertSame( [], $this->pairs->page( $collected, 1, 20 )['unresolved'] );
+		$this->assertSame( 'https://example.org/y/', $this->target_on_request( 'company/about' )['url'] ?? '' );
+	}
+
+	/**
+	 * Sends an old path's record to a URL, as the Redirects tab's Edit does.
+	 *
+	 * @param string $path Normalized old path.
+	 * @param string $url  URL.
+	 */
+	private function send_to_url( string $path, string $url ): void {
+		$holder = ( new Ledger() )->find( 'page', $path );
+		$this->assertNotNull( $holder, 'Precondition: a record holds /' . $path . '/.' );
+		$this->assertTrue( ( new Records( new Ledger() ) )->save( Records::id( (int) $holder, 'page', $path ), $url, null ) );
+	}
+
+	/**
+	 * A change's list and its unresolved rows, and where the server sends one old path.
+	 *
+	 * @param array<string,mixed> $change A change.
+	 * @param string              $path   Normalized old path asked about.
+	 * @return array{lines:string[],unresolved:array<int,array{old:string,reason:string}>,served:string}
+	 */
+	private function listed_and_served( array $change, string $path ): array {
+		$collected = $this->pairs->collect_change( $change );
+		return [
+			'lines'      => $this->lines( $collected ),
+			'unresolved' => $this->pairs->page( $collected, 1, 100 )['unresolved'],
+			'served'     => $this->target_on_request( $path )['url'] ?? '',
+		];
+	}
+
+	public function test_a_trash_s_own_old_url_another_page_took_and_left_reads_as_the_server_sends_it(): void {
+		Harness::new_request();
+		wp_trash_post( $this->ids['about'] );
+		$change = $this->log->latest( $this->admin );
+		$taker  = $this->page( 'about', $this->ids['company'] );
+		$this->rename( $taker, 'about-q' );
+
+		$this->assertSame(
+			[
+				'lines'      => [ '/company/about/ -> /company/about-q/' ],
+				'unresolved' => [],
+				'served'     => home_url( '/company/about-q/' ),
+			],
+			$this->listed_and_served( $change, 'company/about' ),
+			'The server sends the old URL to the page that took it, and the list says so.'
+		);
+		$this->assertSame(
+			[ '/company/about/ -> /company/about-q/' => [ 302, 302 ] ],
+			$this->statuses( $this->pairs->collect_change( $change ) ),
+			'About in the Trash still holds the old URL, so the server answers it with a 302, and the CSV says so.'
+		);
+
+		$this->send_to_url( 'company/about', 'https://elsewhere.test/q/' );
+
+		$this->assertSame(
+			[
+				'lines'      => [ '/company/about/ -> https://elsewhere.test/q/' ],
+				'unresolved' => [],
+				'served'     => 'https://elsewhere.test/q/',
+			],
+			$this->listed_and_served( $change, 'company/about' ),
+			'The server sends it to the URL its record holds, and the list says so.'
+		);
+	}
+
+	public function test_an_unpublished_page_s_old_url_another_page_took_and_left_reads_as_the_server_sends_it(): void {
+		$change = $this->rename( $this->ids['about'], 'about-us' );
+		Harness::new_request();
+		wp_update_post(
+			[
+				'ID'          => $this->ids['about'],
+				'post_status' => 'draft',
+			]
+		);
+		$this->assertSame(
+			[
+				[
+					'old'    => '/company/about/',
+					'reason' => 'unpublished',
+				],
+			],
+			$this->pairs->page( $this->pairs->collect_change( $change ), 1, 100 )['unresolved'],
+			'Precondition: the server sends the old URL nowhere, and the page is not published.'
+		);
+		$taker = $this->page( 'about', $this->ids['company'] );
+		$this->rename( $taker, 'about-q' );
+
+		$this->assertSame(
+			[
+				'lines'      => [ '/company/about/ -> /company/about-q/' ],
+				'unresolved' => [],
+				'served'     => home_url( '/company/about-q/' ),
+			],
+			$this->listed_and_served( $change, 'company/about' )
+		);
+		$this->assertSame( [ '/company/about/ -> /company/about-q/' => [ 301, 301 ] ], $this->statuses( $this->pairs->collect_change( $change ) ) );
+
+		$this->send_to_url( 'company/about', 'https://elsewhere.test/q/' );
+
+		$this->assertSame(
+			[
+				'lines'      => [ '/company/about/ -> https://elsewhere.test/q/' ],
+				'unresolved' => [],
+				'served'     => 'https://elsewhere.test/q/',
+			],
+			$this->listed_and_served( $change, 'company/about' )
+		);
+	}
+
+	public function test_an_unpublished_page_s_own_old_url_sent_to_a_url_stays_listed(): void {
+		$change = $this->rename( $this->ids['about'], 'about-us' );
+		$this->send_to_url( 'company/about', 'https://elsewhere.test/a/' );
+		Harness::new_request();
+		wp_update_post(
+			[
+				'ID'          => $this->ids['about'],
+				'post_status' => 'draft',
+			]
+		);
+
+		$this->assertSame(
+			[
+				'lines'      => [ '/company/about/ -> https://elsewhere.test/a/' ],
+				'unresolved' => [],
+				'served'     => 'https://elsewhere.test/a/',
+			],
+			$this->listed_and_served( $change, 'company/about' ),
+			'The page is a draft now, but its record still sends the old URL to the URL, and the server does.'
+		);
+	}
+
+	public function test_a_trash_s_own_old_url_a_new_page_takes_reads_in_use_while_there_and_is_listed_to_it_after_it_leaves(): void {
+		Harness::new_request();
+		wp_trash_post( $this->ids['about'] );
+		$change = $this->log->latest( $this->admin );
+		$new    = $this->page( 'about', $this->ids['company'] );
+		$in_use = [
+			[
+				'old'    => '/company/about/',
+				'reason' => 'in_use',
+			],
+		];
+
+		$this->assertSame(
+			[
+				'lines'      => [],
+				'unresolved' => $in_use,
+				'served'     => '',
+			],
+			$this->listed_and_served( $change, 'company/about' ),
+			'The new page shows there: no redirect, and the row says other content shows there.'
+		);
+
+		$this->rename( $new, 'about-n' );
+
+		$this->assertSame(
+			[
+				'lines'      => [ '/company/about/ -> /company/about-n/' ],
+				'unresolved' => [],
+				'served'     => home_url( '/company/about-n/' ),
+			],
+			$this->listed_and_served( $change, 'company/about' ),
+			'The server sends it to the new page where it went, and the list says so: the row would say it needs no redirect.'
+		);
+		$this->assertSame( [ '/company/about/ -> /company/about-n/' => [ 302, 302 ] ], $this->statuses( $this->pairs->collect_change( $change ) ) );
+	}
+
+	/**
+	 * Team's trash moves Leadership up under About; then each step runs in a
+	 * request of its own, as the admin. Returns where a logged-out request
+	 * for Team's old URL and for Leadership's old URL below it is sent.
+	 *
+	 * @param string[] $steps Each one of: trash or delete about or leadership, trash or restore company, restore team.
+	 * @return array{team:?array,leadership:?array}
+	 */
+	private function restored_after_its_parent( array $steps ): array {
+		add_filter( 'wp_untrash_post_status', 'wp_untrash_post_set_previous_status', 10, 3 );
+		Harness::new_request();
+		wp_trash_post( $this->ids['team'] );
+		foreach ( $steps as $step ) {
+			Harness::new_request();
+			[ $verb, $page ] = explode( ' ', $step );
+			match ( $verb ) {
+				'trash'   => wp_trash_post( $this->ids[ $page ] ),
+				'delete'  => wp_delete_post( $this->ids[ $page ], true ),
+				'restore' => wp_untrash_post( $this->ids[ $page ] ),
+			};
+		}
+		$this->assertSame( 'company/team', get_page_uri( $this->ids['team'] ), 'Precondition: Team is back, under Company.' );
+		return [
+			'team'       => $this->target_on_request( 'company/about/team' ),
+			'leadership' => $this->target_on_request( 'company/about/team/leadership' ),
+		];
+	}
+
+	/**
+	 * What a restored Team's old URL and Leadership's old URL below it must get.
+	 *
+	 * @return array{team:array,leadership:array}
+	 */
+	private function team_s_own_redirects(): array {
+		return [
+			'team'       => [
+				'url'    => home_url( '/company/team/' ),
+				'status' => 301,
+			],
+			'leadership' => [
+				'url'    => home_url( '/company/leadership/' ),
+				'status' => 301,
+			],
+		];
+	}
+
+	public function test_a_page_restored_after_its_parent_was_trashed_and_deleted_gets_its_own_old_url_back(): void {
+		$this->assertSame(
+			$this->team_s_own_redirects(),
+			$this->restored_after_its_parent( [ 'trash about', 'delete about', 'restore team' ] ),
+			'About\'s trash carried Team\'s old URL up to Company; once Team is back, that URL is Team\'s again.'
+		);
+	}
+
+	public function test_a_page_restored_while_its_parent_is_in_the_trash_keeps_its_own_old_url_after_the_parent_is_deleted(): void {
+		$this->assertSame(
+			$this->team_s_own_redirects(),
+			$this->restored_after_its_parent( [ 'trash about', 'restore team', 'delete about' ] )
+		);
+	}
+
+	public function test_a_page_restored_after_its_parent_was_deleted_for_good_gets_its_own_old_url_back(): void {
+		$this->assertSame(
+			$this->team_s_own_redirects(),
+			$this->restored_after_its_parent( [ 'delete about', 'restore team' ] ),
+			'About\'s delete carried Team\'s old URL up to Company; once Team is back, that URL is Team\'s again.'
+		);
+	}
+
+	public function test_a_page_restored_while_the_page_above_holding_its_old_url_is_in_the_trash_gets_its_own_old_url_back(): void {
+		$this->assertSame(
+			$this->team_s_own_redirects(),
+			$this->restored_after_its_parent( [ 'trash about', 'delete about', 'trash company', 'restore team', 'restore company' ] ),
+			'About\'s delete carried Team\'s old URL up to Company, which is in the Trash when Team comes back; once Company is back too, that URL is Team\'s.'
+		);
+	}
+
+	public function test_a_page_restored_with_no_subpages_left_to_bring_back_gets_its_own_old_url_back(): void {
+		$this->assertSame(
+			[
+				'team'       => [
+					'url'    => home_url( '/company/team/' ),
+					'status' => 301,
+				],
+				'leadership' => null,
+			],
+			$this->restored_after_its_parent( [ 'trash about', 'delete about', 'trash leadership', 'delete leadership', 'restore team' ] ),
+			'Leadership is gone for good, so Team\'s restore has nothing to move back; About\'s delete carried Team\'s old URL up to Company, and that URL is Team\'s again.'
+		);
+	}
+
+	public function test_a_saved_page_s_old_url_sent_to_a_url_is_listed_though_the_page_is_under_the_trash_now(): void {
+		$change = $this->save( $this->ids['history'], [ 'post_parent' => $this->ids['team'] ] );
+		$this->send_to_url( 'company/about/history', 'https://elsewhere.test/h/' );
+		$this->trash_raw( $this->ids['team'] );
+
+		$this->assertSame(
+			[
+				'lines'      => [ '/company/about/history/ -> https://elsewhere.test/h/' ],
+				'unresolved' => [],
+				'served'     => 'https://elsewhere.test/h/',
+			],
+			$this->listed_and_served( $change, 'company/about/history' ),
+			'History sits under the Trash now, so nothing under it is listed, but its record still sends its old URL to the URL.'
+		);
+	}
+
+	public function test_trashes_and_saves_list_pairs_and_restores_do_not(): void {
+		$this->assertTrue( Pairs_Blocks::lists_pairs( Change_Log::ACTION_TRASH ) );
+		$this->assertTrue( Pairs_Blocks::lists_pairs( Change_Log::ACTION_SAVE ) );
+		$this->assertFalse( Pairs_Blocks::lists_pairs( Change_Log::ACTION_RESTORE ) );
+		$this->assertSame( [ 'trash', 'restore', 'save' ], [ Change_Log::ACTION_TRASH, Change_Log::ACTION_RESTORE, Change_Log::ACTION_SAVE ], 'The stored actions.' );
+	}
+
+	public function test_a_change_of_an_unknown_action_fails_loudly_rather_than_listing_nothing(): void {
+		$this->expectException( \UnhandledMatchError::class );
+		Pairs_Blocks::change_blocks(
+			[
+				'action' => 'archive',
+				'roots'  => [],
+			]
+		);
+	}
+
 	public function test_only_a_trash_that_moved_subpages_up_has_pairs(): void {
+		wp_trash_post( $this->ids['about'] );
+		$this->assertSame(
+			[
+				'/company/about/history/ -> /company/history/',
+				'/company/about/team/ -> /company/team/',
+				'/company/about/team/leadership/ -> /company/team/leadership/',
+			],
+			$this->lines( $this->last_change() ),
+			'Moving the subpages up lists them.'
+		);
+		$this->assertSame( $this->blocks_of_about_s_trash(), Pairs_Blocks::change_blocks( $this->log->latest( $this->admin ) ), 'From one block.' );
+		Harness::new_request();
+		wp_untrash_post( $this->ids['about'] );
+
+		Harness::new_request();
 		add_filter( 'hierarchy_guard_trash_policy', static fn(): string => Settings::POLICY_KEEP );
 		wp_trash_post( $this->ids['about'] );
+		$change = $this->log->latest( $this->admin );
+		$this->assertSame( 'trash', $change['action'], 'Precondition: the same page trashed again, leaving its subpages where they are.' );
 
-		$this->assertSame( [], Pairs_Blocks::change_blocks( $this->log->latest( $this->admin ) ) );
+		$this->assertSame( [], Pairs_Blocks::change_blocks( $change ) );
 
 		$this->assertSame( [], Pairs_Blocks::change_blocks( [ 'action' => 'restore' ] ) );
 	}
@@ -332,7 +903,7 @@ final class PairsTest extends WP_UnitTestCase {
 			'parent first' => false,
 		];
 		foreach ( $orders as $order => $child_first ) {
-			Change_Log::reset_request();
+			Harness::new_request();
 			$b   = $this->page( 'b', $this->ids['company'] );
 			$a   = $this->page( 'a', $b );
 			$kid = $this->page( 'kid', $a );
@@ -359,6 +930,87 @@ final class PairsTest extends WP_UnitTestCase {
 			foreach ( [ $kid, $b ] as $id ) {
 				wp_delete_post( $id, true );
 			}
+		}
+	}
+
+	public function test_a_root_whose_target_went_to_the_trash_since_lists_its_subpages_where_that_trash_moved_them(): void {
+		$change = $this->team_then_about_trashed( $this->ids, $this->ids['company'] );
+
+		$this->assertSame(
+			[
+				'company/about/team' => 'company',
+				'company/about'      => 'company',
+			],
+			array_column( Pairs_Blocks::change_blocks( $change ), 'base', 'old' ),
+			'Team\'s subpage moved up under About, and About\'s trash moved it on under Company.'
+		);
+		$this->assertSame( $this->ids['company'], Trash_Handler::moves_under( get_post( $this->ids['about'] ) ), 'Where the Trash moves About\'s subpages.' );
+		$this->assertSame( $this->ids['company'], (int) get_post_field( 'post_parent', $this->ids['leadership'] ) );
+	}
+
+	public function test_a_subpage_two_roots_moved_is_listed_from_the_root_it_left_whatever_order_its_markers_are_read_in(): void {
+		global $wpdb;
+		// b's marker is written first, and in the first round its key sorts first too, so the row of the root the kid did not leave comes back first whether the markers are read as written or by key.
+		$rounds = [
+			'b sorts first' => true,
+			'b sorts last'  => false,
+		];
+		foreach ( $rounds as $order => $b_first ) {
+			$slug   = $b_first ? 'f' : 'l';
+			$sorted = [ $this->page( $slug . '-1' ), $this->page( $slug . '-2' ) ];
+			usort( $sorted, static fn( int $x, int $y ): int => strcmp( Markers::moved_key( $x ), Markers::moved_key( $y ) ) );
+			[ $b, $a ] = $b_first ? $sorted : array_reverse( $sorted );
+			$wpdb->update(
+				$wpdb->posts,
+				[
+					'post_name'   => $slug . '-b',
+					'post_parent' => $this->ids['company'],
+				],
+				[ 'ID' => $b ]
+			);
+			$wpdb->update(
+				$wpdb->posts,
+				[
+					'post_name'   => $slug . '-a',
+					'post_parent' => $b,
+				],
+				[ 'ID' => $a ]
+			);
+			clean_post_cache( $a );
+			clean_post_cache( $b );
+			$kid = $this->page( $slug . '-kid', $a );
+			$wpdb->update( $wpdb->posts, [ 'post_parent' => $this->ids['company'] ], [ 'ID' => $kid ] );
+			clean_post_cache( $kid );
+			$old = 'company/' . $slug . '-b/' . $slug . '-a/' . $slug . '-kid';
+			( new Ledger() )->record( $kid, $old );
+			$this->trash_raw( $a );
+			$this->trash_raw( $b );
+			// A trash of a, then b, in one bulk action: b's marker is written first here.
+			$now = time();
+			Markers::add( $kid, Markers::moved_key( $b ), Markers::encode_moved( $this->ids['company'], $slug . '-kid', $slug . '-kid', $now ) );
+			Markers::add( $kid, Markers::moved_key( $a ), Markers::encode_moved( $b, $slug . '-kid', $slug . '-kid', $now ) );
+			$root   = static fn( int $id, string $path, int $to ): array => [
+				'root'   => $id,
+				'policy' => 'reparent',
+				'path'   => $path,
+				'to'     => $to,
+				'counts' => [ 'moved' => 1 ],
+			];
+			$change = [
+				'id'        => $order,
+				'updated'   => $now,
+				'action'    => Change_Log::ACTION_TRASH,
+				'post_type' => 'page',
+				'roots'     => [
+					$a => $root( $a, 'company/' . $slug . '-b/' . $slug . '-a', $b ),
+					$b => $root( $b, 'company/' . $slug . '-b', $this->ids['company'] ),
+				],
+			];
+
+			$collected = $this->pairs->collect_change( $change );
+
+			$this->assertSame( [ '/' . $old . '/ -> /company/' . $slug . '-kid/' ], $this->lines( $collected ), $order . ': the kid left a, whose move took it up to b.' );
+			$this->assert_the_resolver_agrees( $collected );
 		}
 	}
 
@@ -391,7 +1043,7 @@ final class PairsTest extends WP_UnitTestCase {
 	 * @return int
 	 */
 	private function queries_to_collect_bulk( string $prefix, int $roots ): int {
-		Change_Log::reset_request();
+		Harness::new_request();
 		$ids = [];
 		for ( $i = 1; $i <= $roots; $i++ ) {
 			$ids[] = $this->page( $prefix . '-' . $i, $this->ids['company'] );
@@ -499,7 +1151,7 @@ final class PairsTest extends WP_UnitTestCase {
 	 * @return int
 	 */
 	private function queries_to_collect_chain( string $prefix, int $length ): int {
-		Change_Log::reset_request();
+		Harness::new_request();
 		$chain  = [];
 		$parent = $this->ids['company'];
 		for ( $i = 1; $i <= $length; $i++ ) {
@@ -674,11 +1326,11 @@ final class PairsTest extends WP_UnitTestCase {
 				[
 					'old'      => 'company/about',
 					'head'     => $this->ids['about'],
-					'reason'   => '',
+					'reason'   => 'unpublished',
 					'base'     => 'company/about-us',
 					'from'     => $this->ids['about'],
 					'children' => [],
-					'target'   => $this->ids['about'],
+					'capped'   => false,
 				],
 			],
 			Pairs_Blocks::change_blocks( $change ),
@@ -722,7 +1374,7 @@ final class PairsTest extends WP_UnitTestCase {
 	}
 
 	public function test_saves_in_one_request_list_every_page_they_moved(): void {
-		Change_Log::reset_request();
+		Harness::new_request();
 		// One request, as a bulk edit makes it.
 		foreach ( [ 'team', 'history' ] as $page ) {
 			wp_update_post(
@@ -746,7 +1398,7 @@ final class PairsTest extends WP_UnitTestCase {
 	}
 
 	public function test_a_bulk_edit_of_a_parent_and_its_subpage_lists_their_urls_from_before_it(): void {
-		Change_Log::reset_request();
+		Harness::new_request();
 
 		// The Pages list shows about above team, so core saves about first.
 		$this->bulk_edit( [ $this->ids['about'], $this->ids['team'] ], 0 );
@@ -778,7 +1430,7 @@ final class PairsTest extends WP_UnitTestCase {
 		);
 
 		// The trash moved team up; restoring about would move it back.
-		Change_Log::reset_request();
+		Harness::new_request();
 		wp_trash_post( $this->ids['about'] );
 		$this->assertSame(
 			[
@@ -878,6 +1530,145 @@ final class PairsTest extends WP_UnitTestCase {
 		);
 	}
 
+	public function test_a_block_that_ends_at_the_count_cap_leaves_the_next_page_s_own_old_url_unlisted(): void {
+		$b = $this->page( 'b', $this->ids['company'] );
+		$this->page( 'bk', $b );
+		$w = $this->page( 'w', $this->ids['company'] );
+		Harness::new_request();
+		$this->bulk_edit( [ $b, $w ], 0 );
+		$change = $this->log->latest( $this->admin );
+		add_filter( 'hierarchy_guard_count_cap', static fn(): int => 2 );
+
+		$collected = $this->pairs->collect_change( $change );
+		$this->assertSame(
+			[
+				'lines'  => [
+					'/company/b/ -> /b/',
+					'/company/b/bk/ -> /b/bk/',
+				],
+				'count'  => [
+					'count'  => 2,
+					'capped' => true,
+				],
+				'served' => '/w/',
+			],
+			[
+				'lines'  => $this->lines( $collected ),
+				'count'  => $this->pairs->count( $collected ),
+				'served' => $this->served_on_request( 'company/w' ),
+			],
+			'B\'s block fills the cap with its last subpage, so W\'s own old URL, served, is past it and not listed.'
+		);
+	}
+
+	public function test_a_later_page_s_own_old_url_past_the_count_cap_still_reads_as_the_server_serves_it(): void {
+		$x = $this->page( 'x', $this->ids['company'] );
+		Harness::new_request();
+		$this->bulk_edit( [ $this->ids['about'], $x ], 0 );
+		$change = $this->log->latest( $this->admin );
+		add_filter( 'hierarchy_guard_count_cap', static fn(): int => 2 );
+
+		$collected = $this->pairs->collect_change( $change );
+		$this->assertSame(
+			[
+				'lines'      => [
+					'/company/about/ -> /about/',
+					'/company/about/history/ -> /about/history/',
+				],
+				'unresolved' => [],
+				'count'      => [
+					'count'  => 2,
+					'capped' => true,
+				],
+				'served'     => '/x/',
+			],
+			[
+				'lines'      => $this->lines( $collected ),
+				'unresolved' => $this->pairs->page( $collected, 1, 100 )['unresolved'],
+				'count'      => $this->pairs->count( $collected ),
+				'served'     => $this->served_on_request( 'company/x' ),
+			],
+			'The list stops at the cap, in its order: X\'s own old URL is served but past the cap, so it is not listed.'
+		);
+
+		// Afterwards a new page takes /company/x/.
+		$this->page( 'x', $this->ids['company'] );
+
+		$this->assertSame(
+			[
+				'lines'      => [
+					'/company/about/ -> /about/',
+					'/company/about/history/ -> /about/history/',
+				],
+				'unresolved' => [
+					[
+						'old'    => '/company/x/',
+						'reason' => 'in_use',
+					],
+				],
+				'shown'      => 'page x',
+			],
+			$this->listed_and_shown( $change, 'company/x' ),
+			'The cap stops About\'s subpages, but X\'s own old URL is still checked: a page shows there now.'
+		);
+		$this->assertTrue( $this->pairs->collect_change( $change )['capped'] );
+	}
+
+	public function test_a_moved_subpage_in_core_s_internal_statuses_since_is_not_listed(): void {
+		global $wpdb;
+		wp_trash_post( $this->ids['about'] );
+		$change = $this->log->latest( $this->admin );
+
+		foreach ( [ 'auto-draft', 'inherit' ] as $status ) {
+			$wpdb->update( $wpdb->posts, [ 'post_status' => $status ], [ 'ID' => $this->ids['team'] ] );
+			clean_post_cache( $this->ids['team'] );
+			// The cached list does not know of the change.
+			wp_cache_flush();
+
+			$this->assertSame(
+				[ '/company/about/history/ -> /company/history/' ],
+				$this->lines( $this->pairs->collect_change( $change ) ),
+				"A subpage in {$status} is not live, so neither it nor the subpages under it are listed."
+			);
+		}
+	}
+
+	public function test_a_trash_whose_moved_subpages_pass_the_count_cap_is_capped_though_one_is_in_the_trash_since(): void {
+		$docs = $this->page( 'docs', $this->ids['company'] );
+		$kids = [];
+		foreach ( [ 'a', 'b', 'c', 'd' ] as $slug ) {
+			$kids[ $slug ] = $this->page( $slug, $docs );
+		}
+		wp_trash_post( $docs );
+		$change = $this->log->latest( $this->admin );
+		$this->trash_raw( $kids['d'] );
+		$four = static fn(): int => 4;
+		add_filter( 'hierarchy_guard_count_cap', $four );
+
+		$this->assertSame(
+			[
+				'count'  => 3,
+				'capped' => false,
+			],
+			$this->pairs->count( $this->pairs->collect_change( $change ) ),
+			'Four moved subpages are read whole under a cap of four.'
+		);
+
+		remove_filter( 'hierarchy_guard_count_cap', $four );
+		add_filter( 'hierarchy_guard_count_cap', static fn(): int => 3 );
+		// The cached list does not know of the cap.
+		wp_cache_flush();
+
+		$this->assertSame(
+			[
+				'count'  => 3,
+				'capped' => true,
+			],
+			$this->pairs->count( $this->pairs->collect_change( $change ) ),
+			'The moved subpages are read one past the cap of three, so more may have moved than were read, whatever is in the Trash since.'
+		);
+	}
+
 	public function test_a_save_s_walk_costs_two_queries_per_level_and_is_then_cached(): void {
 		$change  = $this->rename( $this->ids['about'], 'about-us' );
 		$queries = get_num_queries();
@@ -929,6 +1720,16 @@ final class PairsTest extends WP_UnitTestCase {
 
 	public function test_a_save_back_to_the_current_path_lists_nothing(): void {
 		$first = $this->rename( $this->ids['about'], 'about-us' );
+		$this->assertSame(
+			[
+				'/company/about/ -> /company/about-us/',
+				'/company/about/history/ -> /company/about-us/history/',
+				'/company/about/team/ -> /company/about-us/team/',
+				'/company/about/team/leadership/ -> /company/about-us/team/leadership/',
+			],
+			$this->lines( $this->pairs->collect_change( $first ) ),
+			'Before the save back, the old URLs are listed.'
+		);
 		$this->rename( $this->ids['about'], 'about' );
 
 		$this->assertSame( [], $this->pairs->collect_change( $first )['pairs'], 'The old path is the page’s URL again.' );
@@ -936,6 +1737,16 @@ final class PairsTest extends WP_UnitTestCase {
 
 	public function test_a_saved_page_in_the_trash_since_lists_nothing(): void {
 		$change = $this->rename( $this->ids['about'], 'about-us' );
+		$this->assertSame(
+			[
+				'/company/about/ -> /company/about-us/',
+				'/company/about/history/ -> /company/about-us/history/',
+				'/company/about/team/ -> /company/about-us/team/',
+				'/company/about/team/leadership/ -> /company/about-us/team/leadership/',
+			],
+			$this->lines( $this->pairs->collect_change( $change ) ),
+			'Before the trash, the old URLs are listed.'
+		);
 		$this->trash_raw( $this->ids['about'] );
 
 		$this->assertSame( [], $this->pairs->collect_change( $change )['pairs'], 'Its subpages now sit under a __trashed URL.' );
@@ -1058,6 +1869,8 @@ final class PairsTest extends WP_UnitTestCase {
 		$services = $this->page( 'services', $this->ids['company'] );
 		$gallery  = $this->page( 'gallery' );
 		$change   = $this->rename( $services, 'offers' );
+		$this->assertSame( [ '/company/services/ -> /company/offers/' ], $this->lines( $this->pairs->collect_change( $change ) ), 'Before the attachment, the old URL is listed.' );
+		$this->assertSame( '/company/offers/', $this->served_on_request( 'company/services' ), 'And served.' );
 		// WordPress serves /anything/services/ as this attachment, wherever it is attached.
 		self::factory()->attachment->create(
 			[
@@ -1073,6 +1886,127 @@ final class PairsTest extends WP_UnitTestCase {
 		$this->assertSame( '', $this->served_on_request( 'company/services' ) );
 	}
 
+	/**
+	 * What a logged-out request for a path shows, on a real main query: the
+	 * type and slug of the post shown there, or an empty string for a 404.
+	 *
+	 * @param string $path Normalized path.
+	 * @return string
+	 */
+	private function shown_on_request( string $path ): string {
+		$user = get_current_user_id();
+		wp_set_current_user( 0 );
+		$this->go_to( Paths::url( 'page', $path ) );
+		$shown = get_queried_object();
+		$out   = ! is_404() && $shown instanceof \WP_Post ? $shown->post_type . ' ' . $shown->post_name : '';
+		wp_set_current_user( $user );
+		return $out;
+	}
+
+	/**
+	 * A change's list, its unresolved rows, and what a request for one old path shows.
+	 *
+	 * @param array<string,mixed> $change A change.
+	 * @param string              $path   Normalized old path asked about.
+	 * @return array{lines:string[],unresolved:array<int,array{old:string,reason:string}>,shown:string}
+	 */
+	private function listed_and_shown( array $change, string $path ): array {
+		$collected = $this->pairs->collect_change( $change );
+		return [
+			'lines'      => $this->lines( $collected ),
+			'unresolved' => $this->pairs->page( $collected, 1, 100 )['unresolved'],
+			'shown'      => $this->shown_on_request( $path ),
+		];
+	}
+
+	public function test_a_blog_post_shown_at_the_old_url_of_a_saved_page_now_in_the_trash_reads_in_use(): void {
+		$studio = $this->page( 'studio' );
+		$change = $this->save( $this->ids['company'], [ 'post_parent' => $studio ] );
+		self::factory()->post->create(
+			[
+				'post_type'   => 'post',
+				'post_name'   => 'company',
+				'post_status' => 'publish',
+			]
+		);
+		Harness::new_request();
+		wp_trash_post( $this->ids['company'] );
+
+		$this->assertSame(
+			[
+				'lines'      => [],
+				'unresolved' => [
+					[
+						'old'    => '/company/',
+						'reason' => 'in_use',
+					],
+				],
+				'shown'      => 'post company',
+			],
+			$this->listed_and_shown( $change, 'company' ),
+			'WordPress shows the blog post at the old URL, so the row says it is in use, not that the page is not published.'
+		);
+	}
+
+	public function test_an_attachment_shown_at_the_old_url_of_a_saved_page_now_in_the_trash_reads_in_use(): void {
+		$studio   = $this->page( 'studio' );
+		$services = $this->page( 'services', $this->ids['company'] );
+		$change   = $this->save(
+			$services,
+			[
+				'post_parent' => $this->ids['team'],
+				'post_name'   => 'offers',
+			]
+		);
+		// WordPress serves /anything/services/ as this attachment, wherever it is attached.
+		self::factory()->attachment->create(
+			[
+				'post_name'      => 'services',
+				'post_title'     => 'services',
+				'post_parent'    => $studio,
+				'post_mime_type' => 'image/jpeg',
+				'file'           => 'services.jpg',
+			]
+		);
+		Harness::new_request();
+		wp_trash_post( $services );
+
+		$this->assertSame(
+			[
+				'lines'      => [],
+				'unresolved' => [
+					[
+						'old'    => '/company/services/',
+						'reason' => 'in_use',
+					],
+				],
+				'shown'      => 'attachment services',
+			],
+			$this->listed_and_shown( $change, 'company/services' )
+		);
+	}
+
+	public function test_a_page_now_at_an_old_url_deeper_than_the_server_s_segment_cap_reads_in_use(): void {
+		add_filter( 'hierarchy_guard_max_segments', static fn(): int => 3 );
+		$change = $this->rename( $this->ids['leadership'], 'leaders' );
+		$this->page( 'leadership', $this->ids['team'] );
+
+		$this->assertSame(
+			[
+				'lines'      => [],
+				'unresolved' => [
+					[
+						'old'    => '/company/about/team/leadership/',
+						'reason' => 'in_use',
+					],
+				],
+				'shown'      => 'page leadership',
+			],
+			$this->listed_and_shown( $change, 'company/about/team/leadership' ),
+			'The server redirects nothing that deep, but WordPress shows the new page there.'
+		);
+	}
+
 	public function test_an_old_url_deeper_than_the_server_s_segment_cap_is_not_listed(): void {
 		add_filter( 'hierarchy_guard_max_segments', static fn(): int => 3 );
 
@@ -1081,6 +2015,71 @@ final class PairsTest extends WP_UnitTestCase {
 		$this->assertContains( '/company/about/team/ -> /company-new/about/team/', $lines );
 		$this->assertNotContains( '/company/about/team/leadership/ -> /company-new/about/team/leadership/', $lines, 'The server refuses a request of four segments.' );
 		$this->assertSame( '', $this->served_on_request( 'company/about/team/leadership' ) );
+	}
+
+	public function test_a_saved_page_s_own_old_url_deeper_than_the_server_s_segment_cap_is_not_listed(): void {
+		add_filter( 'hierarchy_guard_max_segments', static fn(): int => 3 );
+
+		$collected = $this->pairs->collect_change( $this->rename( $this->ids['leadership'], 'leaders' ) );
+
+		$this->assertSame( [], $this->lines( $collected ), 'The server refuses /company/about/team/leadership/, four segments, before it looks anything up.' );
+		$this->assertSame(
+			[
+				[
+					'old'    => '/company/about/team/leadership/',
+					'reason' => 'none',
+				],
+			],
+			$this->pairs->page( $collected, 1, 20 )['unresolved']
+		);
+		$this->assertSame( '', $this->served_on_request( 'company/about/team/leadership' ) );
+	}
+
+	public function test_a_custom_type_s_old_url_deeper_than_the_server_s_segment_cap_with_its_prefix_is_not_listed(): void {
+		global $wp_rewrite;
+		register_post_type(
+			'hg_docs',
+			[
+				'public'       => true,
+				'hierarchical' => true,
+				'rewrite'      => [ 'slug' => 'docs' ],
+			]
+		);
+		Post_Types::reset();
+		$wp_rewrite->flush_rules();
+		$guide   = self::factory()->post->create(
+			[
+				'post_type' => 'hg_docs',
+				'post_name' => 'guide',
+			]
+		);
+		$install = self::factory()->post->create(
+			[
+				'post_type'   => 'hg_docs',
+				'post_name'   => 'install',
+				'post_parent' => $guide,
+			]
+		);
+		self::factory()->post->create(
+			[
+				'post_type'   => 'hg_docs',
+				'post_name'   => 'step',
+				'post_parent' => $install,
+			]
+		);
+		$change = $this->rename( $guide, 'handbook' );
+		add_filter( 'hierarchy_guard_max_segments', static fn(): int => 3 );
+
+		$this->assertSame(
+			[
+				'/docs/guide/ -> /docs/handbook/',
+				'/docs/guide/install/ -> /docs/handbook/install/',
+			],
+			$this->lines( $this->pairs->collect_change( $change ) ),
+			'The prefix counts toward the cap: /docs/guide/install/step/ is four segments.'
+		);
+		$this->assertSame( '/docs/handbook/install/', $this->served_on_request( 'docs/guide/install' ) );
+		$this->assertSame( '', $this->served_on_request( 'docs/guide/install/step' ), 'The server refuses a request of four segments.' );
 	}
 
 	public function test_an_old_url_whose_newer_holder_nobody_can_view_leads_nowhere(): void {
@@ -1253,11 +2252,209 @@ final class PairsTest extends WP_UnitTestCase {
 		$this->assertSame( '/docs/handbook/', $this->served_on_request( 'docs/guide' ), 'With no rule for the type yet the request is a 404, and the server tries the type whose prefix starts the path first.' );
 	}
 
+	public function test_an_old_url_the_author_rule_takes_is_not_listed_though_the_server_redirects_it(): void {
+		$this->use_permalinks( '/%postname%/' );
+		$author = $this->page( 'author' );
+		$this->page( 'jane', $author );
+
+		$lines = $this->lines( $this->pairs->collect_change( $this->rename( $author, 'people' ) ) );
+
+		$this->assertSame( [ '/author/ -> /people/' ], $lines, 'WordPress hands /author/jane/ to the author rule, which the 404 model does not look into.' );
+		$this->assertSame( '/people/jane/', $this->served_on_request( 'author/jane' ), 'With no user jane it is a 404, and the server redirects it.' );
+	}
+
 	public function test_an_old_url_a_type_s_rewrite_rule_takes_is_not_listed(): void {
 		$lines = $this->lines( $this->pairs->collect_change( $this->docs_beside_pages( true ) ) );
 
 		$this->assertSame( [ '/docs/ -> /documentation/' ], $lines, 'WordPress hands /docs/guide/ to the type\'s rule, which the 404 model does not look into.' );
 		$this->assertSame( '/docs/handbook/', $this->served_on_request( 'docs/guide' ) );
+	}
+
+	/**
+	 * A change's lines, unresolved rows, and each pair's CSV status beside the one a request gets.
+	 *
+	 * @param array<string,mixed> $change A change.
+	 * @return array{lines:string[],unresolved:array<int,array{old:string,reason:string}>,statuses:array<string,array{0:int,1:int}>}
+	 */
+	private function listed_with_statuses( array $change ): array {
+		$collected = $this->pairs->collect_change( $change );
+		return [
+			'lines'      => $this->lines( $collected ),
+			'unresolved' => $this->pairs->page( $collected, 1, 100 )['unresolved'],
+			'statuses'   => $this->statuses( $collected ),
+		];
+	}
+
+	public function test_a_change_s_own_old_url_another_type_redirects_is_listed_as_that_type_s_record_sends_it(): void {
+		// No rule for the type yet: /docs/… is a 404, and the server tries the type whose prefix starts it first.
+		register_post_type(
+			'hg_docs',
+			[
+				'public'       => true,
+				'hierarchical' => true,
+				'rewrite'      => [ 'slug' => 'docs' ],
+			]
+		);
+		Post_Types::reset();
+		$records = new Records( new Ledger() );
+		$docs    = $this->page( 'docs' );
+
+		// A chosen 302 on the other type's record.
+		$doc = self::factory()->post->create(
+			[
+				'post_type' => 'hg_docs',
+				'post_name' => 'guide',
+			]
+		);
+		wp_update_post(
+			[
+				'ID'        => $doc,
+				'post_name' => 'handbook',
+			]
+		);
+		$this->assertTrue( $records->save( Records::id( $doc, 'hg_docs', 'guide' ), '', 302 ) );
+		$chosen = $this->rename( $this->page( 'guide', $docs ), 'guide2' );
+
+		// The other type's automatic 302: its page moved up by a trash a restore could undo.
+		$set = self::factory()->post->create(
+			[
+				'post_type' => 'hg_docs',
+				'post_name' => 'set',
+			]
+		);
+		self::factory()->post->create(
+			[
+				'post_type'   => 'hg_docs',
+				'post_name'   => 'part',
+				'post_parent' => $set,
+			]
+		);
+		Harness::new_request();
+		wp_trash_post( $set );
+		$automatic = $this->rename( $this->page( 'part', $this->page( 'set', $docs ) ), 'part2' );
+
+		// A URL target on the other type's record.
+		$manual = self::factory()->post->create(
+			[
+				'post_type' => 'hg_docs',
+				'post_name' => 'manual',
+			]
+		);
+		wp_update_post(
+			[
+				'ID'        => $manual,
+				'post_name' => 'manual2',
+			]
+		);
+		$this->assertTrue( $records->save( Records::id( $manual, 'hg_docs', 'manual' ), 'https://elsewhere.test/d/', null ) );
+		$url = $this->rename( $this->page( 'manual', $docs ), 'manual-page' );
+
+		// The page's own record sends its old URL to a URL, but the other type's record answers first.
+		$tip = self::factory()->post->create(
+			[
+				'post_type' => 'hg_docs',
+				'post_name' => 'tip',
+			]
+		);
+		wp_update_post(
+			[
+				'ID'        => $tip,
+				'post_name' => 'tip-new',
+			]
+		);
+		$this->assertTrue( $records->save( Records::id( $tip, 'hg_docs', 'tip' ), '', 302 ) );
+		$page = $this->page( 'tip', $docs );
+		$own  = $this->rename( $page, 'tip-page' );
+		$this->assertTrue( $records->save( Records::id( $page, 'page', 'docs/tip' ), 'https://own.test/', null ) );
+
+		$this->assertSame(
+			[
+				'chosen'    => [
+					'lines'      => [ '/docs/guide/ -> /docs/handbook/' ],
+					'unresolved' => [],
+					'statuses'   => [ '/docs/guide/ -> /docs/handbook/' => [ 302, 302 ] ],
+				],
+				'automatic' => [
+					'lines'      => [ '/docs/set/part/ -> /docs/part/' ],
+					'unresolved' => [],
+					'statuses'   => [ '/docs/set/part/ -> /docs/part/' => [ 302, 302 ] ],
+				],
+				'url'       => [
+					'lines'      => [ '/docs/manual/ -> https://elsewhere.test/d/' ],
+					'unresolved' => [],
+					'statuses'   => [ '/docs/manual/ -> https://elsewhere.test/d/' => [ 301, 301 ] ],
+				],
+				'own'       => [
+					'lines'      => [ '/docs/tip/ -> /docs/tip-new/' ],
+					'unresolved' => [],
+					'statuses'   => [ '/docs/tip/ -> /docs/tip-new/' => [ 302, 302 ] ],
+				],
+			],
+			[
+				'chosen'    => $this->listed_with_statuses( $chosen ),
+				'automatic' => $this->listed_with_statuses( $automatic ),
+				'url'       => $this->listed_with_statuses( $url ),
+				'own'       => $this->listed_with_statuses( $own ),
+			],
+			'The other type\'s record decides where and how the server sends each old URL, and the list says the same.'
+		);
+	}
+
+	public function test_a_custom_type_s_own_old_url_a_type_tried_after_it_redirects_is_listed_as_that_type_s_record_sends_it(): void {
+		global $wp_rewrite;
+		// The type's rule takes /docs/guide/, which shows no doc: a 404, and the server tries the type, then pages.
+		register_post_type(
+			'hg_docs',
+			[
+				'public'       => true,
+				'hierarchical' => true,
+				'rewrite'      => [ 'slug' => 'docs' ],
+			]
+		);
+		Post_Types::reset();
+		$wp_rewrite->flush_rules();
+		$manual = $this->page( 'guide', $this->page( 'docs' ) );
+		$this->rename( $manual, 'manual' );
+		$doc     = self::factory()->post->create(
+			[
+				'post_type' => 'hg_docs',
+				'post_name' => 'guide',
+			]
+		);
+		$renamed = $this->rename( $doc, 'handbook' );
+		wp_update_post(
+			[
+				'ID'          => $doc,
+				'post_status' => 'draft',
+			]
+		);
+
+		$this->assertSame( '/docs/manual/', $this->served_on_request( 'docs/guide' ), 'Precondition: the doc leads nowhere, so the page record answers.' );
+		$this->assertSame(
+			[
+				'lines'      => [ '/docs/guide/ -> /docs/manual/' ],
+				'unresolved' => [],
+				'statuses'   => [ '/docs/guide/ -> /docs/manual/' => [ 301, 301 ] ],
+			],
+			$this->listed_with_statuses( $renamed ),
+			'The type tried after it decides where the server sends it, and the list says the same.'
+		);
+
+		// The deciding record's override is the one the server sends with: a chosen 302, then a URL target.
+		$records = new Records( new Ledger() );
+		$page    = Records::id( $manual, 'page', 'docs/guide' );
+		$this->assertTrue( $records->save( $page, '', 302 ) );
+		$this->assertSame( [ '/docs/guide/ -> /docs/manual/' => [ 302, 302 ] ], $this->listed_with_statuses( $renamed )['statuses'], 'Its chosen code, not the doc record\'s Automatic.' );
+		$this->assertTrue( $records->save( $page, 'https://elsewhere.test/m/', null ) );
+		$this->assertSame(
+			[
+				'lines'      => [ '/docs/guide/ -> https://elsewhere.test/m/' ],
+				'unresolved' => [],
+				'statuses'   => [ '/docs/guide/ -> https://elsewhere.test/m/' => [ 302, 302 ] ],
+			],
+			$this->listed_with_statuses( $renamed ),
+			'Its URL target, with its code.'
+		);
 	}
 
 	public function test_past_the_fallbacks_a_path_two_pages_share_leads_to_no_pair(): void {
@@ -1343,6 +2540,43 @@ final class PairsTest extends WP_UnitTestCase {
 		$this->assertSame( home_url( '/careers/?from=about#jobs' ), $this->target_on_request( 'company/about' )['url'], 'As the server sends it.' );
 	}
 
+	public function test_every_csv_layout_lists_a_same_site_url_target_with_the_home_url_s_scheme_and_path(): void {
+		$https = $_SERVER['HTTPS'] ?? null; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Saved as it was, to put back.
+		$home  = static fn(): string => 'http://example.org/blog';
+		add_filter( 'pre_option_home', $home );
+		try {
+			$change = $this->rename( $this->ids['about'], 'about-us' );
+			( new Ledger() )->set_target( 'page', 'company/about', $this->ids['about'], 'http://example.org/blog/careers/', 302 );
+			$_SERVER['HTTPS'] = 'on';
+			$pairs            = $this->pairs->all( $this->pairs->collect_change( $change ) );
+			$files            = [];
+			foreach ( array_keys( Csv::LAYOUTS ) as $layout ) {
+				$files[ $layout ] = Csv::build( $layout, $pairs );
+			}
+		} finally {
+			remove_filter( 'pre_option_home', $home );
+			if ( null === $https ) {
+				unset( $_SERVER['HTTPS'] );
+			} else {
+				$_SERVER['HTTPS'] = $https;
+			}
+		}
+
+		$this->assertSame( '/careers/', get_post_meta( $this->ids['about'], Ledger::target_key( 'page', 'company/about' ), true )['url'], 'Precondition: stored as its path.' );
+		$this->assertSame(
+			[
+				'redirection' => "source,target,regex,code\r\n/blog/company/about/,http://example.org/blog/careers/,0,302\r\n",
+				'srm'         => "source,target,regex,code\r\n/company/about/,http://example.org/blog/careers/,0,302\r\n",
+				'yoast'       => "Origin,Target,Type,Format\n/company/about/,http://example.org/blog/careers/,302,plain\n",
+				'rank-math'   => "source,destination,type\r\n/company/about/,http://example.org/blog/careers/,302\r\n",
+				'simple-301'  => "request,destination\r\n/company/about/,http://example.org/blog/careers/\r\n",
+				'generic'     => "source,target,code\r\n/company/about/,http://example.org/blog/careers/,302\r\n",
+			],
+			$files,
+			'A full URL with the home URL’s scheme and path in every layout, in an admin forced to SSL too.'
+		);
+	}
+
 	public function test_a_url_target_with_a_chosen_302_is_listed_and_served_as_a_302(): void {
 		$change = $this->rename( $this->ids['about'], 'about-us' );
 		( new Ledger() )->set_target( 'page', 'company/about', $this->ids['about'], 'https://example.org/about/', 302 );
@@ -1359,7 +2593,7 @@ final class PairsTest extends WP_UnitTestCase {
 
 		( new Ledger() )->set_target( 'page', 'services', 0, 'https://example.org/services/', 0 );
 
-		$this->assertSame( [], $this->lines( $this->pairs->collect_change( $change ) ), 'A URL target answers its exact old URL only, so the subpage’s old URL no longer redirects.' );
+		$this->assertSame( [ '/services/ -> https://example.org/services/' ], $this->lines( $this->pairs->collect_change( $change ) ), 'A URL target answers its exact old URL only, so the subpage’s old URL no longer redirects; the trashed page’s own old URL is listed as the server sends it.' );
 		$this->assertNull( $this->target_on_request( 'services/web' ), 'The server agrees.' );
 		$this->assertSame( 'https://example.org/services/', $this->target_on_request( 'services' )['url'] ?? null );
 	}
@@ -1368,9 +2602,11 @@ final class PairsTest extends WP_UnitTestCase {
 		$change = $this->rename( $this->ids['about'], 'about-us' );
 		( new Ledger() )->set_target( 'page', 'company/about', $this->ids['about'], home_url( '/careers/' ), 302 );
 
-		$csv = Csv::build( 'redirection', $this->pairs->all( $this->pairs->collect_change( $change ) ) );
+		$pairs = $this->pairs->all( $this->pairs->collect_change( $change ) );
 
-		$this->assertSame( "source,target,regex,code\r\n/company/about/," . home_url( '/careers/' ) . ",0,302\r\n", $csv );
+		$this->assertSame( '/careers/', get_post_meta( $this->ids['about'], Ledger::target_key( 'page', 'company/about' ), true )['url'], 'Precondition: a URL on this site is stored as its path.' );
+		$this->assertSame( "source,target,regex,code\r\n/company/about/," . home_url( '/careers/' ) . ",0,302\r\n", Csv::build( 'redirection', $pairs ) );
+		$this->assertSame( "source,target,regex,code\r\n/company/about/," . home_url( '/careers/' ) . ",0,302\r\n", Csv::build( 'srm', $pairs ), 'Safe Redirect Manager gets a full URL.' );
 		$this->assertSame( home_url( '/careers/' ), $this->target_on_request( 'company/about' )['url'] );
 	}
 
@@ -1386,6 +2622,77 @@ final class PairsTest extends WP_UnitTestCase {
 				'/company/about/team/leadership/ -> /company/about-us/team/leadership/' => [ 302, 302 ],
 			],
 			$this->statuses( $this->pairs->collect_change( $change ) )
+		);
+	}
+
+	public function test_the_status_filter_decides_whether_a_pair_is_listed_as_temporary_as_it_decides_what_is_served(): void {
+		$change = $this->rename( $this->ids['about'], 'about-us' );
+		$filter = static fn( int $status, ?\WP_Post $post, string $path ): int => ( null !== $post && 'team' === $post->post_name ) || 'company/about/history' === $path ? 302 : $status;
+		add_filter( 'hierarchy_guard_redirect_status', $filter, 10, 3 );
+
+		$this->assertSame(
+			[
+				'/company/about/ -> /company/about-us/' => [ 301, 301 ],
+				'/company/about/history/ -> /company/about-us/history/' => [ 302, 302 ],
+				'/company/about/team/ -> /company/about-us/team/' => [ 302, 302 ],
+				'/company/about/team/leadership/ -> /company/about-us/team/leadership/' => [ 301, 301 ],
+			],
+			$this->statuses( $this->pairs->collect_change( $change ) ),
+			'The filter gets the page redirected to and the requested path, as the server passes them.'
+		);
+	}
+
+	public function test_the_status_filter_gets_a_custom_type_s_requested_path_with_its_rewrite_prefix(): void {
+		global $wp_rewrite;
+		register_post_type(
+			'hg_docs',
+			[
+				'public'       => true,
+				'hierarchical' => true,
+				'rewrite'      => [ 'slug' => 'docs' ],
+			]
+		);
+		Post_Types::reset();
+		$wp_rewrite->flush_rules();
+		$guide = self::factory()->post->create(
+			[
+				'post_type' => 'hg_docs',
+				'post_name' => 'guide',
+			]
+		);
+		self::factory()->post->create(
+			[
+				'post_type'   => 'hg_docs',
+				'post_name'   => 'install',
+				'post_parent' => $guide,
+			]
+		);
+		$change = $this->rename( $guide, 'handbook' );
+		add_filter( 'hierarchy_guard_redirect_status', static fn( int $status, ?\WP_Post $post, string $path ): int => 'docs/guide/install' === $path ? 302 : $status, 10, 3 );
+
+		$this->assertSame(
+			[
+				'/docs/guide/'         => false,
+				'/docs/guide/install/' => true,
+			],
+			array_column( $this->pairs->all( $this->pairs->collect_change( $change ) ), 'temporary', 'old' )
+		);
+	}
+
+	public function test_a_filtered_307_is_listed_as_temporary_and_a_308_as_permanent(): void {
+		$change = $this->rename( $this->ids['about'], 'about-us' );
+		add_filter( 'hierarchy_guard_redirect_status', static fn( int $status, ?\WP_Post $post ): int => null !== $post && 'team' === $post->post_name ? 307 : 308, 10, 2 );
+
+		$listed = array_column( $this->pairs->all( $this->pairs->collect_change( $change ) ), 'temporary', 'old' );
+
+		$this->assertSame(
+			[
+				'/company/about/'                 => false,
+				'/company/about/history/'         => false,
+				'/company/about/team/'            => true,
+				'/company/about/team/leadership/' => false,
+			],
+			$listed
 		);
 	}
 

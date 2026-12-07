@@ -9,6 +9,10 @@ declare( strict_types=1 );
 
 namespace HierarchyGuard\Trash;
 
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
 /**
  * Feeds the outcome notice and Undo. One change per request, so a bulk trash
  * of three parents is one change with three roots, and a later change
@@ -39,12 +43,60 @@ final class Change_Log {
 	public const COUNT_KEYS = [ 'moved', 'trashed', 'restored', 'kept', 'denied', 'left', 'renamed' ];
 
 	/**
+	 * The counts that count some subpages a second time: denied ones are
+	 * among the kept, renamed ones among the moved. Every other count takes
+	 * each subpage a job handled once.
+	 */
+	public const RECOUNT_KEYS = [ 'denied', 'renamed' ];
+
+	/**
+	 * What a change did. Each place that reads one matches every action,
+	 * with no default, so a new one fails until each place handles it. A
+	 * stored change of an action not on ACTIONS is read as no change.
+	 */
+	public const ACTION_TRASH   = 'trash';
+	public const ACTION_RESTORE = 'restore';
+	public const ACTION_SAVE    = 'save';
+
+	public const ACTIONS = [
+		self::ACTION_TRASH,
+		self::ACTION_RESTORE,
+		self::ACTION_SAVE,
+	];
+
+	/**
+	 * Where a save was made: the classic editor's form, the Pages list's
+	 * Quick Edit or Bulk Edit, the block editor, or anywhere else.
+	 */
+	public const ORIGIN_CLASSIC = 'classic';
+	public const ORIGIN_LIST    = 'list';
+	public const ORIGIN_EDITOR  = 'editor';
+	public const ORIGIN_OTHER   = 'other';
+
+	/**
 	 * The fields of a root's entry a job's record holds.
 	 */
 	private const JOB_FIELDS = [
 		'counts'   => true,
 		'kept_ids' => true,
 		'job'      => true,
+		'failed'   => true,
+	];
+
+	/**
+	 * A root's entry with nothing set: every key and its type.
+	 */
+	private const ENTRY = [
+		'root'     => 0,
+		'to'       => 0,
+		'policy'   => '',
+		'fallback' => false,
+		'path'     => '',
+		'counts'   => [],
+		'kept_ids' => [],
+		'urls'     => [],
+		'job'      => false,
+		'failed'   => false,
 	];
 
 	/**
@@ -92,16 +144,6 @@ final class Change_Log {
 	}
 
 	/**
-	 * Starts a new request: what this one recorded is written, and the next
-	 * record() begins a new change. The plugin never calls this; long-running
-	 * processes and tests do.
-	 */
-	public static function reset_request(): void {
-		self::flush();
-		self::$current = [];
-	}
-
-	/**
 	 * Writes the changes this request recorded, each on its own site. Runs
 	 * first at shutdown.
 	 */
@@ -117,14 +159,14 @@ final class Change_Log {
 	 * Adds or replaces one root's entry in the user's change for this request.
 	 *
 	 * @param int                 $user_id   User whose change it is. Nothing is stored for 0.
-	 * @param string              $action    What happened: trash, restore or save.
+	 * @param string              $action    What happened: one of the ACTION_ constants.
 	 * @param string              $post_type Post type of the root.
-	 * @param array<string,mixed> $entry     Keys: root, to, policy, fallback, path, counts, kept_ids, urls, job.
-	 * @param string              $origin    Where a save was made: classic, list, editor, or '' elsewhere. Kept from the change's first root.
+	 * @param array<string,mixed> $entry     Keys: root, to, policy, fallback, path, counts, kept_ids, urls, job, failed.
+	 * @param string              $origin    Where a save was made: one of the ORIGIN_ constants. Kept from the change's first root.
 	 * @param bool                $shown     Whether the screen it was made on already shows it. Kept from the change's first root.
 	 * @return string The change ID, or an empty string when nothing was stored.
 	 */
-	public function record( int $user_id, string $action, string $post_type, array $entry, string $origin = '', bool $shown = false ): string {
+	public function record( int $user_id, string $action, string $post_type, array $entry, string $origin = self::ORIGIN_OTHER, bool $shown = false ): string {
 		if ( $user_id <= 0 ) {
 			return '';
 		}
@@ -174,41 +216,77 @@ final class Change_Log {
 	 * site. It is kept for thirty-five minutes from its last write, five more
 	 * than the change's TTL.
 	 *
-	 * @param int               $user_id   User whose change it is.
-	 * @param string            $change_id Change ID the job was started with.
-	 * @param int               $root_id   Root page.
-	 * @param array<string,int> $counts    The job's counts so far.
-	 * @param int[]             $kept_ids  The job's kept IDs.
-	 * @param bool              $running   Whether the job still has work left.
+	 * A step that failed is recorded too, so the notice says the work
+	 * stopped; the job's next step that goes through clears it.
+	 *
+	 * @param array<string,mixed> $job     The job: its user, change, root, counts so far and kept IDs.
+	 * @param bool                $running Whether the job still has work left.
+	 * @param bool                $failed  Whether its step failed.
 	 */
-	public function update( int $user_id, string $change_id, int $root_id, array $counts, array $kept_ids, bool $running ): void {
+	public function update( array $job, bool $running, bool $failed = false ): void {
+		$user_id   = (int) ( $job['user'] ?? 0 );
+		$change_id = (string) ( $job['change'] ?? '' );
 		if ( $user_id <= 0 || '' === $change_id ) {
 			return;
 		}
 		$entry = self::entry(
 			[
-				'counts'   => $counts,
-				'kept_ids' => $kept_ids,
+				'counts'   => $job['counts'] ?? [],
+				'kept_ids' => $job['kept_ids'] ?? [],
 				'job'      => $running,
+				'failed'   => $failed,
 			]
 		);
 
 		set_transient(
-			self::job_key( $user_id, $root_id ),
-			[
-				'change'   => $change_id,
-				'counts'   => $entry['counts'],
-				'kept_ids' => $entry['kept_ids'],
-				'job'      => $entry['job'],
-				'updated'  => time(),
-			],
+			self::job_key( $user_id, (int) ( $job['root'] ?? 0 ) ),
+			array_merge(
+				[ 'change' => $change_id ],
+				array_intersect_key( $entry, self::JOB_FIELDS ),
+				[ 'updated' => time() ]
+			),
 			self::TTL + 5 * MINUTE_IN_SECONDS
 		);
 	}
 
 	/**
+	 * Runs a job's step, and when it throws, records on the job's record
+	 * that the step failed, so the notice says the work stopped, then lets
+	 * the failure go on. The one place a thrown step is recorded, for an
+	 * inline step and a background run alike; a run that takes over a dead
+	 * run's lock records that run's job too (Processor::note_dead_run()).
+	 * Its caller holds the root's lock, as update() requires.
+	 *
+	 * @param array<string,mixed>                                $job  Job, with its change.
+	 * @param callable(array<string,mixed>):array<string,mixed> $step Runs one step of the job.
+	 * @return array<string,mixed> The stepped job.
+	 * @throws \Throwable What the step threw.
+	 */
+	public function run_step( array $job, callable $step ): array {
+		try {
+			return $step( $job );
+		} catch ( \Throwable $e ) {
+			$this->failed( $job );
+			throw $e;
+		}
+	}
+
+	/**
+	 * Records on a job's record that its step failed, while it still waits:
+	 * the notice then says the work stopped, until a step goes through. Its
+	 * caller holds the root's lock, as update() requires.
+	 *
+	 * @param array<string,mixed> $job Job, with its change.
+	 */
+	public function failed( array $job ): void {
+		$this->update( $job, true, true );
+	}
+
+	/**
 	 * The latest change for a user: the one this request has waiting, or the
-	 * stored one, with each of its jobs' records laid over its root.
+	 * stored one, with each of its jobs' records laid over its root. A
+	 * stored change of an action the code doesn't know, as a renamed action
+	 * would leave for up to its TTL, is none.
 	 *
 	 * @param int $user_id User ID.
 	 * @return array<string,mixed>|null
@@ -216,7 +294,7 @@ final class Change_Log {
 	public function latest( int $user_id ): ?array {
 		$site   = get_current_blog_id();
 		$change = self::$pending[ $site ][ $user_id ] ?? get_transient( self::key( $user_id ) );
-		if ( ! is_array( $change ) || ! isset( $change['id'] ) ) {
+		if ( ! is_array( $change ) || ! isset( $change['id'] ) || ! in_array( $change['action'] ?? null, self::ACTIONS, true ) ) {
 			return null;
 		}
 		self::lay_jobs_over( $user_id, $change );
@@ -236,16 +314,6 @@ final class Change_Log {
 		}
 		$change['shown'] = true;
 		self::save( $user_id, $change );
-	}
-
-	/**
-	 * Clears a user's summary.
-	 *
-	 * @param int $user_id User ID.
-	 */
-	public function forget( int $user_id ): void {
-		unset( self::$pending[ get_current_blog_id() ][ $user_id ] );
-		delete_transient( self::key( $user_id ) );
 	}
 
 	/**
@@ -394,25 +462,29 @@ final class Change_Log {
 	 * @return array<string,mixed>
 	 */
 	private static function entry( array $entry ): array {
-		$counts = self::empty_counts();
-		foreach ( self::COUNT_KEYS as $key ) {
-			$counts[ $key ] = (int) ( $entry['counts'][ $key ] ?? 0 );
-		}
-		$urls = (array) ( $entry['urls'] ?? [] );
+		$entry = array_merge( self::ENTRY, $entry );
+		$urls  = array_merge(
+			[
+				'count'  => 0,
+				'capped' => false,
+			],
+			(array) $entry['urls']
+		);
 
 		return [
-			'root'     => (int) ( $entry['root'] ?? 0 ),
-			'to'       => (int) ( $entry['to'] ?? 0 ),
-			'policy'   => (string) ( $entry['policy'] ?? '' ),
-			'fallback' => (bool) ( $entry['fallback'] ?? false ),
-			'path'     => (string) ( $entry['path'] ?? '' ),
-			'counts'   => $counts,
-			'kept_ids' => array_slice( array_map( 'intval', (array) ( $entry['kept_ids'] ?? [] ) ), 0, self::MAX_KEPT ),
+			'root'     => (int) $entry['root'],
+			'to'       => (int) $entry['to'],
+			'policy'   => (string) $entry['policy'],
+			'fallback' => (bool) $entry['fallback'],
+			'path'     => (string) $entry['path'],
+			'counts'   => array_map( 'intval', array_merge( self::empty_counts(), array_intersect_key( (array) $entry['counts'], self::empty_counts() ) ) ),
+			'kept_ids' => array_slice( array_map( 'intval', (array) $entry['kept_ids'] ), 0, self::MAX_KEPT ),
 			'urls'     => [
-				'count'  => (int) ( $urls['count'] ?? 0 ),
-				'capped' => (bool) ( $urls['capped'] ?? false ),
+				'count'  => (int) $urls['count'],
+				'capped' => (bool) $urls['capped'],
 			],
-			'job'      => (bool) ( $entry['job'] ?? false ),
+			'job'      => (bool) $entry['job'],
+			'failed'   => (bool) $entry['failed'],
 		];
 	}
 }

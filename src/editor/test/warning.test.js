@@ -1,0 +1,49 @@
+/**
+ * The block editor's warning before a save that changes subpage URLs.
+ */
+import { beforeAll, describe, expect, it } from 'vitest';
+import config from '../../common/config';
+import { warningOf } from '../warning';
+
+const page = ( fields = {} ) => ( {
+	urls_change: true,
+	descendants: { count: 3, capped: false },
+	redirects: { served: false, provider: null },
+	...fields,
+} );
+
+beforeAll( () => {
+	// Numbers print the same under any machine locale.
+	config.locale = 'en-US';
+} );
+
+describe( 'the warning before a save', () => {
+	it( 'says the URLs change and what happens to the old ones, by whether the type is served', () => {
+		expect( warningOf( page(), true ) ).toBe(
+			'Saving will change the URLs of this page and of its 3 subpages. After you save, you’ll see the redirects to add.'
+		);
+		expect(
+			warningOf(
+				page( { redirects: { served: true, provider: null } } ),
+				true
+			)
+		).toBe(
+			'Saving will change the URLs of this page and of its 3 subpages. The old URLs will redirect to the new ones.'
+		);
+	} );
+
+	it( 'says nothing where the server says no URL changes, as under plain permalinks', () => {
+		expect( warningOf( page( { urls_change: false } ), true ) ).toBe( '' );
+	} );
+
+	it( 'says nothing before the slug or parent is edited, before the page loads, or without subpages', () => {
+		expect( warningOf( page(), false ) ).toBe( '' );
+		expect( warningOf( null, true ) ).toBe( '' );
+		expect(
+			warningOf(
+				page( { descendants: { count: 0, capped: false } } ),
+				true
+			)
+		).toBe( '' );
+	} );
+} );

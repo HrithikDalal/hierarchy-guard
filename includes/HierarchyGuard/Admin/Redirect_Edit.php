@@ -9,23 +9,50 @@ declare( strict_types=1 );
 
 namespace HierarchyGuard\Admin;
 
+use HierarchyGuard\Redirects\Overrides;
 use HierarchyGuard\Redirects\Records;
+use HierarchyGuard\Settings;
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
 
 /**
  * The Edit view of a recorded redirect, and the Redirects tab's actions:
  * save an edit, delete one record from its row or the Edit view, or delete
- * in bulk. The view and every action check manage_options and a nonce. An
- * action ends on the Redirects tab, with the list's search, filter and page
- * it came from, and a core notice that core's options header prints; a
- * save the records refuse prints the form again, with what was entered and
- * why it was not saved.
+ * in bulk. The view and every action check Settings_Page::CAPABILITY and a
+ * nonce. An action ends on the Redirects tab, with the list's search,
+ * filter and page it came from, and a core notice that core's options
+ * header prints; a save the records refuse prints the form again, with
+ * what was entered and why it was not saved.
  */
 final class Redirect_Edit {
+
+	public const ACTION_EDIT   = 'edit';
+	public const ACTION_SAVE   = 'save';
+	public const ACTION_DELETE = 'delete';
+
+	/**
+	 * Every action the tab runs, from a link, the Edit form or the bulk selector.
+	 */
+	public const ACTIONS = [
+		self::ACTION_EDIT,
+		self::ACTION_SAVE,
+		self::ACTION_DELETE,
+	];
 
 	public const NONCE_EDIT   = 'hierarchy_guard_edit_';
 	public const NONCE_SAVE   = 'hierarchy_guard_save_';
 	public const NONCE_DELETE = 'hierarchy_guard_delete_';
-	public const NONCE_BULK   = 'bulk-redirects';
+	public const NONCE_BULK   = 'bulk-hierarchy_guard_redirects';
+
+	/**
+	 * The codes of the notices an action keeps for the next load: core
+	 * prints each as the element setting-error-{code}, so a bulk Delete's
+	 * two notices have one each.
+	 */
+	private const NOTICE_DONE        = 'hierarchy_guard_redirects';
+	private const NOTICE_NOT_DELETED = 'hierarchy_guard_not_deleted';
 
 	/**
 	 * Records.
@@ -35,9 +62,11 @@ final class Redirect_Edit {
 	private Records $records;
 
 	/**
-	 * A save the records refused: the record and what was entered.
+	 * A save the records refused: the record's ID, what was entered, the
+	 * code posted or null for none it could read, why, and whether what was
+	 * entered is at fault.
 	 *
-	 * @var array{record:array<string,mixed>,url:string,code:int}|null
+	 * @var array{id:string,url:string,code:int|null,message:string,invalid:bool}|null
 	 */
 	private ?array $refused = null;
 
@@ -59,7 +88,7 @@ final class Redirect_Edit {
 	 * @return string
 	 */
 	public static function edit_url( string $id, ?array $listing = null ): string {
-		return self::action_url( 'edit', $id, $listing, self::NONCE_EDIT );
+		return self::action_url( self::ACTION_EDIT, $id, $listing, self::NONCE_EDIT );
 	}
 
 	/**
@@ -71,13 +100,13 @@ final class Redirect_Edit {
 	 * @return string
 	 */
 	public static function delete_url( string $id, ?array $listing = null ): string {
-		return self::action_url( 'delete', $id, $listing, self::NONCE_DELETE );
+		return self::action_url( self::ACTION_DELETE, $id, $listing, self::NONCE_DELETE );
 	}
 
 	/**
 	 * A link that runs an action on one record, behind the action's nonce.
 	 *
-	 * @param string                    $action  edit or delete.
+	 * @param string                    $action  ACTION_EDIT or ACTION_DELETE.
 	 * @param string                    $id      Record ID.
 	 * @param array<string,string>|null $listing The list's arguments; null for the request's.
 	 * @param string                    $nonce   The action's nonce prefix.
@@ -85,10 +114,10 @@ final class Redirect_Edit {
 	 */
 	private static function action_url( string $action, string $id, ?array $listing, string $nonce ): string {
 		$args = [
-			'action'   => $action,
-			'redirect' => $id,
+			Contract::CORE_BULK_ACTION => $action,
+			Contract::PARAM_REDIRECT   => $id,
 		];
-		return wp_nonce_url( add_query_arg( $args + ( $listing ?? Redirects_Table::list_args() ), Settings_Page::url( 'redirects' ) ), $nonce . $id );
+		return wp_nonce_url( add_query_arg( $args + ( $listing ?? Redirects_Table::list_args() ), Settings_Page::url( Settings_Page::TAB_REDIRECTS ) ), $nonce . $id );
 	}
 
 	/**
@@ -114,25 +143,35 @@ final class Redirect_Edit {
 			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Only drops the table form's own nonce and referer from the address.
 			return empty( $_REQUEST['_wp_http_referer'] ) ? null : $this->tab_url( false );
 		}
-		if ( ! current_user_can( 'manage_options' ) ) {
+		if ( ! current_user_can( Settings_Page::CAPABILITY ) ) {
 			wp_die( esc_html__( 'Sorry, you are not allowed to change redirects.', 'hierarchy-guard' ), 403 );
 		}
-		if ( 'edit' === $action ) {
-			$id = self::requested_id();
-			check_admin_referer( self::NONCE_EDIT . $id );
-			return null === $this->records->find( $id ) ? $this->gone() : null;
-		}
-		if ( 'save' === $action ) {
-			$id = self::requested_id();
-			check_admin_referer( self::NONCE_SAVE . $id );
-			return $this->save( $id );
-		}
-		if ( 'delete' !== $action ) {
-			return null;
-		}
+		return match ( $action ) {
+			self::ACTION_EDIT   => $this->open( self::requested_id() ),
+			self::ACTION_SAVE   => $this->save( self::requested_id() ),
+			self::ACTION_DELETE => $this->delete(),
+		};
+	}
 
+	/**
+	 * Opens the Edit view of a record, behind its nonce.
+	 *
+	 * @param string $id Record ID.
+	 * @return string|null The Redirects tab when the record is gone, or null to print the view.
+	 */
+	private function open( string $id ): ?string {
+		check_admin_referer( self::NONCE_EDIT . $id );
+		return null === $this->records->find( $id ) ? $this->gone() : null;
+	}
+
+	/**
+	 * Deletes what a Delete link or the bulk selector names, behind its nonce.
+	 *
+	 * @return string The Redirects tab.
+	 */
+	private function delete(): string {
 		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- Each branch checks its nonce before it changes anything.
-		$ids   = isset( $_REQUEST['redirect'] ) ? map_deep( wp_unslash( $_REQUEST['redirect'] ), 'sanitize_text_field' ) : '';
+		$ids   = isset( $_REQUEST[ Contract::PARAM_REDIRECT ] ) ? map_deep( wp_unslash( $_REQUEST[ Contract::PARAM_REDIRECT ] ), 'sanitize_text_field' ) : '';
 		$nonce = isset( $_REQUEST['_wpnonce'] ) && is_string( $_REQUEST['_wpnonce'] ) ? sanitize_key( wp_unslash( $_REQUEST['_wpnonce'] ) ) : '';
 		// phpcs:enable WordPress.Security.NonceVerification.Recommended
 		// The table's form, with or without rows ticked, carries the bulk nonce; a row's link its own.
@@ -148,44 +187,32 @@ final class Redirect_Edit {
 
 	/**
 	 * Prints the Edit view when the request asks for it, or when a save was
-	 * refused: the old URL, read only; one field for a URL or a path; the
-	 * code; Save, Cancel and Delete. A top-level root-list entry says where
-	 * it leads and starts with the field empty. It works without JavaScript;
-	 * with it, Delete asks first.
+	 * refused: the old URL, read only; where the redirect points now, as
+	 * text; one field for a URL or a path, empty to keep where it points,
+	 * or after a refused save holding what was entered; the code; Save,
+	 * Cancel and Delete. It works without JavaScript; with it, Delete asks
+	 * first.
 	 *
 	 * @return bool Whether it printed.
 	 */
 	public function render(): bool {
-		if ( null !== $this->refused ) {
-			$record = $this->refused['record'];
-			$url    = $this->refused['url'];
-			$code   = $this->refused['code'];
-		} else {
-			$record = 'edit' === self::action() ? $this->records->find( self::requested_id() ) : null;
-			if ( null === $record ) {
-				return false;
-			}
-			$url  = Records::target_url( $record );
-			$code = null !== $record['target'] ? (int) $record['target']['code'] : 0;
+		$shown = $this->shown();
+		if ( null === $shown ) {
+			return false;
 		}
-		$old     = (string) $record['old'];
-		$in_code = '<code>' . esc_html( $old ) . '</code>';
-		$help    = [];
-		if ( Records::is_top_level( $record ) ) {
-			$help[] = esc_html__( 'Leave empty to keep this.', 'hierarchy-guard' );
-			$help[] = esc_html__( 'Enter a URL to send these URLs somewhere else.', 'hierarchy-guard' );
-		}
-		/* translators: %s: the old URL, such as /about/team/. */
-		$help[] = sprintf( esc_html__( 'A page on this site: the redirect follows it when it moves, and the URLs under %s go to the matching URLs under it.', 'hierarchy-guard' ), $in_code );
-		/* translators: %s: the old URL, such as /about/team/. */
-		$help[] = sprintf( esc_html__( 'Any other URL: only %s redirects, and this redirect no longer covers the URLs under it.', 'hierarchy-guard' ), $in_code );
-		/* translators: %s: an example path, /about/team/. */
-		$help[] = sprintf( esc_html__( 'A path on this site, such as %s, works as well as a full URL.', 'hierarchy-guard' ), '<code>/about/team/</code>' );
+		[ $record, $url, $code ] = $shown;
+		$old                     = (string) $record['old'];
+		$in_code                 = '<code>' . esc_html( $old ) . '</code>';
+		// A refused save: the field is described by why and focused, and marked invalid when what was
+		// entered is at fault. Core's notice says it too, but describing the field by the notice would
+		// read its Dismiss button as well.
+		$invalid = null !== $this->refused ? ( $this->refused['invalid'] ? ' aria-invalid="true"' : '' ) . ' autofocus' : '';
+		$why     = null !== $this->refused ? '<span class="screen-reader-text" id="hierarchy-guard-target-error">' . esc_html( $this->refused['message'] ) . '</span>' : '';
 
 		echo '<h2>' . esc_html__( 'Edit redirect', 'hierarchy-guard' ) . '</h2>';
-		printf( '<form method="post" action="%s">', esc_url( Settings_Page::url( 'redirects' ) ) );
-		echo '<input type="hidden" name="action" value="save">';
-		printf( '<input type="hidden" name="redirect" value="%s">', esc_attr( (string) $record['id'] ) );
+		printf( '<form method="post" action="%s">', esc_url( Settings_Page::url( Settings_Page::TAB_REDIRECTS ) ) );
+		printf( '<input type="hidden" name="%1$s" value="%2$s">', esc_attr( Contract::CORE_BULK_ACTION ), esc_attr( self::ACTION_SAVE ) );
+		printf( '<input type="hidden" name="%1$s" value="%2$s">', esc_attr( Contract::PARAM_REDIRECT ), esc_attr( (string) $record['id'] ) );
 		// The list's search, filter and page, for Save to return to.
 		foreach ( Redirects_Table::list_args() as $key => $value ) {
 			printf( '<input type="hidden" name="%1$s" value="%2$s">', esc_attr( $key ), esc_attr( rawurldecode( $value ) ) );
@@ -193,29 +220,121 @@ final class Redirect_Edit {
 		wp_nonce_field( self::NONCE_SAVE . $record['id'] );
 		echo '<table class="form-table" role="presentation"><tbody>';
 		printf( '<tr><th scope="row">%1$s</th><td>%2$s</td></tr>', esc_html__( 'Old URL', 'hierarchy-guard' ), Redirects_Table::old_label( $record ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- old_label() escapes its parts.
-		/* translators: 1: an example old URL, /about/team/; 2: where it leads, /team/. */
-		$now = Records::is_top_level( $record ) ? '<p id="hierarchy-guard-target-now">' . sprintf( esc_html__( 'Now redirects to the same page at the top level, for example %1$s to %2$s.', 'hierarchy-guard' ), '<code>/about/team/</code>', '<code>/team/</code>' ) . '</p>' : '';
 		printf(
-			'<tr><th scope="row"><label for="hierarchy-guard-target">%1$s</label></th><td>%2$s<input type="text" class="regular-text code" id="hierarchy-guard-target" name="target" value="%3$s" dir="ltr" aria-describedby="%5$shierarchy-guard-target-description"><p class="description" id="hierarchy-guard-target-description">%4$s</p></td></tr>',
+			'<tr><th scope="row"><label for="hierarchy-guard-target">%1$s</label></th><td><p id="hierarchy-guard-target-now">%2$s</p>%3$s<input type="text" class="regular-text code" id="hierarchy-guard-target" name="target" value="%4$s" dir="ltr" aria-describedby="%5$shierarchy-guard-target-now hierarchy-guard-target-description"%6$s><div id="hierarchy-guard-target-description"><p class="description">%7$s</p></div></td></tr>',
 			esc_html__( 'Redirect to', 'hierarchy-guard' ),
-			$now, // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped above.
+			self::now( $record, $in_code ), // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- now() escapes its parts.
+			$why, // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped above.
 			esc_attr( $url ),
-			implode( ' ', $help ), // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Each sentence is escaped above; the old URL is escaped inside its <code>.
-			'' !== $now ? 'hierarchy-guard-target-now ' : ''
+			'' !== $why ? 'hierarchy-guard-target-error ' : '',
+			$invalid, // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped above.
+			implode( '</p><p class="description">', self::help( $record, $in_code ) ) // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- help() escapes each sentence; the old URL is escaped inside its <code>.
 		);
-		echo '<tr><th scope="row">' . esc_html__( 'Code', 'hierarchy-guard' ) . '</th><td><fieldset><legend class="screen-reader-text"><span>' . esc_html__( 'Code', 'hierarchy-guard' ) . '</span></legend>';
-		printf( '<label><input type="radio" name="code" value="0" aria-describedby="hierarchy-guard-code-automatic-description" %1$s> %2$s</label><p class="description" id="hierarchy-guard-code-automatic-description">%3$s</p>', checked( 0, $code, false ), esc_html__( 'Automatic', 'hierarchy-guard' ), esc_html__( '301, or 302 while restoring a page from the Trash could undo the move.', 'hierarchy-guard' ) );
-		printf( '<label><input type="radio" name="code" value="301" %1$s> %2$s</label><br>', checked( 301, $code, false ), esc_html__( '301 (permanent)', 'hierarchy-guard' ) );
-		printf( '<label><input type="radio" name="code" value="302" %1$s> %2$s</label>', checked( 302, $code, false ), esc_html__( '302 (temporary)', 'hierarchy-guard' ) );
+		echo '<tr><th scope="row">' . esc_html_x( 'Code', 'redirect code', 'hierarchy-guard' ) . '</th><td><fieldset><legend class="screen-reader-text"><span>' . esc_html_x( 'Code', 'redirect code', 'hierarchy-guard' ) . '</span></legend>';
+		foreach ( Overrides::CODES as $choice ) {
+			echo self::code_choice( $choice, $code ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- code_choice() escapes its parts.
+		}
 		echo '</fieldset></td></tr>';
 		echo '</tbody></table>';
 		echo '<p class="submit">';
 		submit_button( __( 'Save', 'hierarchy-guard' ), 'primary', 'submit', false );
-		printf( ' <a class="button" href="%1$s">%2$s</a>', esc_url( add_query_arg( Redirects_Table::list_args(), Settings_Page::url( 'redirects' ) ) ), esc_html__( 'Cancel', 'hierarchy-guard' ) );
-		printf( ' <span id="delete-link"><a class="delete" href="%1$s" data-hierarchy-guard-confirm="%2$s">%3$s</a></span>', esc_url( self::delete_url( (string) $record['id'] ) ), esc_attr( self::confirm_one( $old ) ), esc_html__( 'Delete', 'hierarchy-guard' ) );
+		printf( ' <a class="button" href="%1$s">%2$s</a>', esc_url( add_query_arg( Redirects_Table::list_args(), Settings_Page::url( Settings_Page::TAB_REDIRECTS ) ) ), esc_html__( 'Cancel', 'hierarchy-guard' ) );
+		printf( ' <span id="delete-link"><a class="delete" href="%1$s"%2$s>%3$s</a></span>', esc_url( self::delete_url( (string) $record['id'] ) ), Contract::attributes( [ Contract::DATA_CONFIRM => self::confirm_one( $old ) ] ), esc_html__( 'Delete', 'hierarchy-guard' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped by Contract::attributes().
 		echo '</p>';
 		echo '</form>';
 		return true;
+	}
+
+	/**
+	 * What the Edit view shows: the record as stored now, what the field
+	 * holds and the code. After a refused save, what was entered and the
+	 * code posted; otherwise an empty field, which keeps where the redirect
+	 * points, and the code it has.
+	 *
+	 * @return array{0:array<string,mixed>,1:string,2:int}|null Null when there is no view to print.
+	 */
+	private function shown(): ?array {
+		$id     = null !== $this->refused ? $this->refused['id'] : ( self::ACTION_EDIT === self::action() ? self::requested_id() : null );
+		$record = null !== $id ? $this->records->find( $id ) : null;
+		if ( null === $record ) {
+			return null;
+		}
+		$code = null !== $record['target'] ? $record['target']['code'] : Overrides::CODE_AUTOMATIC;
+		return null !== $this->refused ? [ $record, $this->refused['url'], $this->refused['code'] ?? $code ] : [ $record, '', $code ];
+	}
+
+	/**
+	 * Where the redirect points now, as one sentence: for a top-level
+	 * root-list entry, where the URLs under it go, with an example built
+	 * from its own old URL; for a page target the server can't serve, the
+	 * page by its title and why; otherwise the URL it points to.
+	 *
+	 * @param array<string,mixed> $record  Record.
+	 * @param string              $in_code The old URL, escaped, in <code>.
+	 * @return string HTML.
+	 */
+	private static function now( array $record, string $in_code ): string {
+		$page = Records::unpublished_page( $record );
+		if ( null !== $page ) {
+			/* translators: %s: the title of the page the redirect points to. */
+			return sprintf( esc_html__( 'This redirect points to %s, which isn’t published, so it isn’t served.', 'hierarchy-guard' ), esc_html( Redirects_Table::title( $page ) ) );
+		}
+		if ( ! Records::is_top_level( $record ) ) {
+			/* translators: %s: where the redirect points now, a URL such as https://example.org/about/team/. */
+			return sprintf( esc_html__( 'This redirect now points to %s.', 'hierarchy-guard' ), '<code>' . esc_html( Records::target_url( $record ) ) . '</code>' );
+		}
+		$example = trailingslashit( (string) $record['old'] ) . 'example/';
+		// The same page at the top level, under the type's own prefix, if it has one.
+		$top = Records::old_url( (string) $record['post_type'], 'example' );
+		/* translators: 1: the old URL, such as /about/; 2: a URL under it, such as /about/example/; 3: where that one leads, such as /example/. */
+		return sprintf( esc_html__( 'URLs under %1$s now go to the same page at the top level, for example %2$s to %3$s.', 'hierarchy-guard' ), $in_code, '<code>' . esc_html( $example ) . '</code>', '<code>' . esc_html( $top ) . '</code>' );
+	}
+
+	/**
+	 * The field's help, one sentence a line: what an empty field keeps, then
+	 * what a page on this site does, what any other URL does, and that a
+	 * path works instead of a full URL.
+	 *
+	 * @param array<string,mixed> $record  Record.
+	 * @param string              $in_code The old URL, escaped, in <code>.
+	 * @return string[] Escaped HTML.
+	 */
+	private static function help( array $record, string $in_code ): array {
+		if ( Records::is_top_level( $record ) ) {
+			$help = [
+				/* translators: "them" are the URLs under the old URL, which go to the same pages at the top level. */
+				esc_html__( 'Leave this empty to keep sending them to the same page at the top level.', 'hierarchy-guard' ),
+				/* translators: "them" are the URLs under the old URL. */
+				esc_html__( 'Or enter a URL to send them somewhere else.', 'hierarchy-guard' ),
+			];
+		} else {
+			/* translators: "it" is the redirect being edited. */
+			$help = [ esc_html__( 'Leave this empty to keep where it points now.', 'hierarchy-guard' ) ];
+		}
+		/* translators: %s: the old URL, such as /about/team/. */
+		$help[] = sprintf( esc_html__( 'If you enter a page on this site, the redirect follows that page when it moves, and URLs under %s go to the matching URLs under that page.', 'hierarchy-guard' ), $in_code );
+		/* translators: %s: the old URL, such as /about/team/. */
+		$help[] = sprintf( esc_html__( 'If you enter any other URL, only %s itself redirects there, and this redirect no longer covers the URLs under it.', 'hierarchy-guard' ), $in_code );
+		/* translators: %s: an example path, /about/team/. */
+		$help[] = sprintf( esc_html__( 'You can enter a path on this site, such as %s, instead of a full URL.', 'hierarchy-guard' ), '<code>/about/team/</code>' );
+		return $help;
+	}
+
+	/**
+	 * One code's radio button, with its words.
+	 *
+	 * @param int $choice The code it chooses, one of Overrides::CODES.
+	 * @param int $code   The code chosen now.
+	 * @return string HTML.
+	 */
+	private static function code_choice( int $choice, int $code ): string {
+		$described = Overrides::CODE_AUTOMATIC === $choice ? ' aria-describedby="hierarchy-guard-code-automatic-description"' : '';
+		$input     = sprintf( '<input type="radio" name="code" value="%1$d"%2$s %3$s>', $choice, $described, checked( $choice, $code, false ) );
+		return match ( $choice ) {
+			Overrides::CODE_AUTOMATIC => sprintf( '<label>%1$s %2$s</label><p class="description" id="hierarchy-guard-code-automatic-description">%3$s</p>', $input, esc_html_x( 'Automatic', 'redirect code', 'hierarchy-guard' ), esc_html__( 'Uses 301 (permanent), or 302 (temporary) while a restore from the Trash can still undo the move.', 'hierarchy-guard' ) ),
+			Overrides::CODE_301       => sprintf( '<label>%1$s %2$s</label><br>', $input, esc_html__( '301 (permanent)', 'hierarchy-guard' ) ),
+			Overrides::CODE_302       => sprintf( '<label>%1$s %2$s</label>', $input, esc_html__( '302 (temporary)', 'hierarchy-guard' ) ),
+		};
 	}
 
 	/**
@@ -224,7 +343,7 @@ final class Redirect_Edit {
 	 * @return bool
 	 */
 	public function is_editing(): bool {
-		return null !== $this->refused || 'edit' === self::action();
+		return null !== $this->refused || self::ACTION_EDIT === self::action();
 	}
 
 	/**
@@ -234,33 +353,37 @@ final class Redirect_Edit {
 	 */
 	private static function requested_id(): string {
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- The caller checks the nonce for this ID before anything changes.
-		return isset( $_REQUEST['redirect'] ) && is_string( $_REQUEST['redirect'] ) ? sanitize_text_field( wp_unslash( $_REQUEST['redirect'] ) ) : '';
+		return isset( $_REQUEST[ Contract::PARAM_REDIRECT ] ) && is_string( $_REQUEST[ Contract::PARAM_REDIRECT ] ) ? sanitize_text_field( wp_unslash( $_REQUEST[ Contract::PARAM_REDIRECT ] ) ) : '';
 	}
 
 	/**
-	 * Saves an edit; a refused one is kept for the form to print again.
+	 * Saves an edit, behind its nonce; a refused one is kept for the form to
+	 * print again.
 	 *
 	 * @param string $id Record ID.
 	 * @return string|null The Redirects tab, or null to print the form again.
 	 */
 	private function save( string $id ): ?string {
-		$record = $this->records->find( $id );
-		if ( null === $record ) {
-			return $this->gone();
-		}
-		// phpcs:disable WordPress.Security.NonceVerification.Missing -- handle() checked the save's nonce.
-		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- A URL or a path; Records::save() passes it through esc_url_raw(), and sanitize_text_field() would strip its percent-encoding.
-		$url  = isset( $_POST['target'] ) && is_string( $_POST['target'] ) ? trim( wp_unslash( $_POST['target'] ) ) : '';
-		$code = isset( $_POST['code'] ) && is_string( $_POST['code'] ) ? absint( wp_unslash( $_POST['code'] ) ) : 0;
+		check_admin_referer( self::NONCE_SAVE . $id );
+		// phpcs:disable WordPress.Security.NonceVerification.Missing -- The save's nonce is checked above.
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- A URL or a path, as typed; Records::save() reads it through Overrides::entered() and Overrides::url(), and sanitize_text_field() would strip its percent-encoding.
+		$url = isset( $_POST['target'] ) && is_string( $_POST['target'] ) ? wp_unslash( $_POST['target'] ) : '';
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Overrides::code() keeps one of its codes, or null for none, which keeps the record's code.
+		$code = Overrides::code( isset( $_POST['code'] ) ? wp_unslash( $_POST['code'] ) : null );
 		// phpcs:enable WordPress.Security.NonceVerification.Missing
 
-		$result = $this->records->save( $record, $url, $code );
+		$result = $this->records->save( $id, $url, $code );
+		if ( null === $result ) {
+			return $this->gone();
+		}
 		if ( is_wp_error( $result ) ) {
-			add_settings_error( 'hierarchy_guard', $result->get_error_code(), esc_html( $result->get_error_message() ), 'error' );
+			add_settings_error( Settings::GROUP, $result->get_error_code(), esc_html( $result->get_error_message() ), 'error' );
 			$this->refused = [
-				'record' => $record,
-				'url'    => $url,
-				'code'   => in_array( $code, [ 301, 302 ], true ) ? $code : 0,
+				'id'      => $id,
+				'url'     => $url,
+				'code'    => $code,
+				'message' => (string) $result->get_error_message(),
+				'invalid' => [ 'invalid' => true ] === $result->get_error_data(),
 			];
 			return null;
 		}
@@ -269,20 +392,21 @@ final class Redirect_Edit {
 
 	/**
 	 * The action asked for: the top bulk selector's, or the bottom one's, or
-	 * a link's. Pressing Filter runs none, as in core's list tables.
+	 * a link's, read in any case. Pressing Filter runs none, as in core's
+	 * list tables, and nor does an action the tab doesn't have.
 	 *
-	 * @return string
+	 * @return string One of ACTIONS, or ''.
 	 */
 	private static function action(): string {
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read only, to run nothing.
-		if ( ! empty( $_REQUEST['filter_action'] ) ) {
+		if ( ! empty( $_REQUEST[ Contract::CORE_FILTER ] ) ) {
 			return '';
 		}
-		foreach ( [ 'action', 'action2' ] as $key ) {
+		foreach ( [ Contract::CORE_BULK_ACTION, Contract::CORE_BULK_ACTION_BOTTOM ] as $key ) {
 			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- The action's nonce is checked before it runs.
 			$value = isset( $_REQUEST[ $key ] ) ? sanitize_key( wp_unslash( $_REQUEST[ $key ] ) ) : '';
 			if ( '' !== $value && '-1' !== $value ) {
-				return $value;
+				return in_array( $value, self::ACTIONS, true ) ? $value : '';
 			}
 		}
 		return '';
@@ -295,41 +419,49 @@ final class Redirect_Edit {
 	 * @return string The Redirects tab.
 	 */
 	private function delete_one( string $id ): string {
-		$record = $this->records->find( $id );
-		if ( null === $record ) {
-			return $this->gone();
-		}
-		// Deleted since it was found, by another tab or another administrator.
-		if ( ! $this->records->delete( $record ) ) {
-			return $this->gone();
-		}
-		$deleted = esc_html__( 'Redirect deleted.', 'hierarchy-guard' );
-		/* translators: %s: the old URL, such as /about/team/. */
-		$through = sprintf( esc_html__( '%s no longer redirects through it.', 'hierarchy-guard' ), '<code>' . esc_html( $record['old'] ) . '</code>' );
-		return $this->notice( $deleted . ' ' . $through, 'success' );
+		$record  = $this->records->find( $id );
+		$outcome = null !== $record ? $this->records->delete( $record ) : Records::GONE;
+		$in_code = null !== $record ? '<code>' . esc_html( $record['old'] ) . '</code>' : '';
+		return match ( $outcome ) {
+			Records::GONE    => $this->gone(),
+			/* translators: %s: the redirect's old URL, such as /about/team/. */
+			Records::REFUSED => $this->notice( sprintf( esc_html__( 'The redirect from %s could not be deleted.', 'hierarchy-guard' ), $in_code ), 'error', self::NOTICE_NOT_DELETED ),
+			// Says what was deleted, not what is no longer served: another record may still serve the same old URL.
+			/* translators: %s: the deleted redirect's old URL, such as /about/team/. */
+			Records::DELETED => $this->notice( sprintf( esc_html__( 'The redirect from %s was deleted.', 'hierarchy-guard' ), $in_code ), 'success' ),
+		};
 	}
 
 	/**
-	 * Deletes the records a bulk action names, at most a page of them.
+	 * Deletes the records a bulk action names, at most a page of them, and
+	 * says how many were deleted and how many could not be. Those gone
+	 * since are named only when none of the others is there.
 	 *
 	 * @param string[] $ids Record IDs.
 	 * @return string The Redirects tab.
 	 */
 	private function delete_many( array $ids ): string {
-		$count = 0;
+		$counts = [
+			Records::DELETED => 0,
+			Records::REFUSED => 0,
+			Records::GONE    => 0,
+		];
 		foreach ( $ids as $id ) {
 			$record = $this->records->find( $id );
-			if ( null !== $record && $this->records->delete( $record ) ) {
-				++$count;
-			}
+			++$counts[ null !== $record ? $this->records->delete( $record ) : Records::GONE ];
 		}
-		if ( 0 === $count ) {
+		if ( 0 === $counts[ Records::DELETED ] + $counts[ Records::REFUSED ] ) {
 			return $this->gone( count( $ids ) );
 		}
-		/* translators: %s: number of redirects. */
-		$deleted = sprintf( _n( '%s redirect deleted.', '%s redirects deleted.', $count, 'hierarchy-guard' ), number_format_i18n( $count ) );
-		$through = _n( 'Its old URL no longer redirects through it.', 'Their old URLs no longer redirect through them.', $count, 'hierarchy-guard' );
-		return $this->notice( esc_html( $deleted . ' ' . $through ), 'success' );
+		if ( $counts[ Records::DELETED ] > 0 ) {
+			/* translators: %s: number of redirects. */
+			$this->notice( esc_html( sprintf( _n( '%s redirect deleted.', '%s redirects deleted.', $counts[ Records::DELETED ], 'hierarchy-guard' ), number_format_i18n( $counts[ Records::DELETED ] ) ) ), 'success' );
+		}
+		if ( $counts[ Records::REFUSED ] > 0 ) {
+			/* translators: %s: number of redirects. */
+			$this->notice( esc_html( sprintf( _n( '%s redirect could not be deleted.', '%s redirects could not be deleted.', $counts[ Records::REFUSED ], 'hierarchy-guard' ), number_format_i18n( $counts[ Records::REFUSED ] ) ) ), 'error', self::NOTICE_NOT_DELETED );
+		}
+		return $this->tab_url( true );
 	}
 
 	/**
@@ -348,10 +480,11 @@ final class Redirect_Edit {
 	 *
 	 * @param string $message Message, escaped HTML.
 	 * @param string $type    success or error.
+	 * @param string $code    The notice's code, which names its element: NOTICE_DONE, or NOTICE_NOT_DELETED beside it.
 	 * @return string
 	 */
-	private function notice( string $message, string $type ): string {
-		add_settings_error( 'hierarchy_guard', 'hierarchy_guard_redirects', $message, $type );
+	private function notice( string $message, string $type, string $code = self::NOTICE_DONE ): string {
+		add_settings_error( Settings::GROUP, $code, $message, $type );
 		set_transient( 'settings_errors', get_settings_errors(), 30 );
 		return $this->tab_url( true );
 	}
@@ -364,6 +497,6 @@ final class Redirect_Edit {
 	 */
 	private function tab_url( bool $notice ): string {
 		$args = Redirects_Table::list_args() + ( $notice ? [ 'settings-updated' => 'true' ] : [] );
-		return add_query_arg( $args, Settings_Page::url( 'redirects' ) );
+		return add_query_arg( $args, Settings_Page::url( Settings_Page::TAB_REDIRECTS ) );
 	}
 }

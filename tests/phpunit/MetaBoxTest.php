@@ -78,15 +78,29 @@ final class MetaBoxTest extends WP_UnitTestCase {
 	public function test_the_box_shows_parents_children_and_the_trash_policy(): void {
 		$html = $this->html( $this->ids['about'] );
 
-		$this->assertStringContainsString( 'data-serving="0"', $html, 'The classic confirmation reads whether this page is redirected to.' );
+		$this->assertStringContainsString( 'data-served="0"', $html, 'The classic confirmation reads whether the type is served.' );
 
 		$this->assertStringContainsString( 'data-descendants="3"', $html );
-		$this->assertStringContainsString( 'data-status="publish"', $html );
+		$this->assertStringContainsString( 'data-urls-change="1"', $html );
+		$this->assertStringNotContainsString( 'data-status', $html );
 		$this->assertStringContainsString( '>Company</a>', $html );
-		$this->assertStringContainsString( '<strong>Subpages</strong>', $html );
+		$this->assertStringContainsString( '<p class="post-attributes-label-wrapper" role="heading" aria-level="3"><span class="post-attributes-label">Parent pages</span></p>', $html, 'Headings under the box’s own title, styled as core’s Page Attributes labels.' );
+		$this->assertStringContainsString( '<p class="post-attributes-label-wrapper" role="heading" aria-level="3"><span class="post-attributes-label">Subpages</span></p>', $html );
+		$this->assertStringNotContainsString( '<h3>', $html, 'A bare h3 would print larger than the box’s title.' );
+		$this->assertStringNotContainsString( '<strong>', $html );
 		$this->assertStringContainsString( '2 direct · 3 in total', $html );
 		$this->assertStringContainsString( '>Team</a><span aria-hidden="true"> · </span>1 subpage</li>', $html );
 		$this->assertStringContainsString( 'Trashing this page moves its 2 subpages under “Company”.', $html );
+	}
+
+	public function test_the_box_holds_the_saved_slug_and_parent_as_core_s_fields_first_show_them(): void {
+		$this->assertStringContainsString( 'data-slug="about" data-parent="' . $this->ids['company'] . '"', $this->html( $this->ids['about'] ) );
+		$this->assertStringContainsString( 'data-slug="company" data-parent="0"', $this->html( $this->ids['company'] ), 'A top-level page: its Parent field shows "(no parent)".' );
+
+		// Stored percent-encoded, shown decoded in core's Slug field (editable_slug).
+		$cafe = $this->page( 'caf%c3%a9', $this->ids['company'] );
+		$this->assertSame( 'caf%c3%a9', get_post( $cafe )->post_name );
+		$this->assertStringContainsString( 'data-slug="café"', $this->html( $cafe ) );
 	}
 
 	public function test_separators_are_not_read_aloud(): void {
@@ -104,6 +118,18 @@ final class MetaBoxTest extends WP_UnitTestCase {
 		$this->assertStringContainsString( '>History</a><span aria-hidden="true"> — </span>Draft</li>', $this->html( $this->ids['about'] ) );
 	}
 
+	public function test_a_title_whose_text_spells_an_entity_reads_as_spelled(): void {
+		global $wpdb;
+		// Written as it is, past the save's filters: core's list shows "Price &times; 2".
+		$wpdb->update( $wpdb->posts, [ 'post_title' => 'Price &amp;times; 2' ], [ 'ID' => $this->ids['company'] ] );
+		clean_post_cache( $this->ids['company'] );
+
+		$html = $this->html( $this->ids['about'] );
+
+		$this->assertStringContainsString( '>Price &amp;times; 2</a>', $html, 'Its parent.' );
+		$this->assertStringContainsString( 'Trashing this page moves its 2 subpages under “Price &amp;times; 2”.', $html, 'The trash note.' );
+	}
+
 	public function test_a_parent_in_the_trash_is_not_linked(): void {
 		add_filter( 'hierarchy_guard_trash_policy', static fn(): string => Settings::POLICY_KEEP );
 		wp_trash_post( $this->ids['team'] );
@@ -117,7 +143,17 @@ final class MetaBoxTest extends WP_UnitTestCase {
 	public function test_the_box_says_whether_the_page_is_redirected_to(): void {
 		update_option( Settings::OPTION, [ 'serve_redirects' => true ] );
 
-		$this->assertStringContainsString( 'data-serving="1"', $this->html( $this->ids['about'] ) );
+		$this->assertStringContainsString( 'data-served="1"', $this->html( $this->ids['about'] ) );
+	}
+
+	public function test_under_plain_permalinks_the_box_says_no_url_changes_and_nothing_is_served(): void {
+		update_option( Settings::OPTION, [ 'serve_redirects' => true ] );
+		$this->set_permalink_structure( '' );
+
+		$html = $this->html( $this->ids['about'] );
+
+		$this->assertStringContainsString( 'data-urls-change="0"', $html );
+		$this->assertStringContainsString( 'data-served="0"', $html );
 	}
 
 	public function test_a_capped_count_links_to_the_list(): void {
@@ -137,19 +173,27 @@ final class MetaBoxTest extends WP_UnitTestCase {
 		$this->assertStringNotContainsString( 'Trashing this page', $html );
 	}
 
-	public function test_the_trash_sentence_follows_the_policy(): void {
-		$data = [
-			'children_total' => 2,
-			'descendants'    => [
-				'count'  => 5,
-				'capped' => false,
-			],
-			'trash_to'       => null,
-		];
+	public function test_the_trash_note_is_the_server_s_by_the_policy_that_applies(): void {
+		foreach (
+			[
+				Settings::POLICY_TRASH_CHILDREN => 'Trashing this page moves its 3 subpages to the Trash too.',
+				Settings::POLICY_KEEP           => 'Trashing this page leaves its 2 subpages where they are.',
+				Settings::POLICY_REPARENT       => 'Trashing this page moves its 2 subpages under “Company”.',
+			] as $policy => $note
+		) {
+			update_option( Settings::OPTION, [ Settings::KEY_TRASH_POLICY => $policy ] );
 
-		$this->assertSame( 'Trashing this page moves its 5 subpages to the Trash too.', Meta_Box::trash_sentence( $data + [ 'trash_policy' => Settings::POLICY_TRASH_CHILDREN ] ) );
-		$this->assertSame( 'Trashing this page leaves its 2 subpages where they are.', Meta_Box::trash_sentence( $data + [ 'trash_policy' => Settings::POLICY_KEEP ] ) );
-		$this->assertSame( 'Trashing this page makes its 2 subpages top-level pages.', Meta_Box::trash_sentence( $data + [ 'trash_policy' => Settings::POLICY_REPARENT ] ) );
+			$this->assertStringContainsString( '<p class="description">' . $note . '</p></div>', $this->html( $this->ids['about'] ), $policy );
+		}
+
+		add_filter( 'hierarchy_guard_count_cap', static fn(): int => 2 );
+		update_option( Settings::OPTION, [ Settings::KEY_TRASH_POLICY => Settings::POLICY_TRASH_CHILDREN ] );
+		$this->assertStringContainsString( '<p class="description">Trashing this page moves its 2 subpages under “Company”.</p>', $this->html( $this->ids['about'] ), 'Past the cap they move up.' );
+	}
+
+	public function test_view_all_follows_the_server(): void {
+		$this->assertStringNotContainsString( 'View all', $this->html( $this->ids['team'] ), 'Its one subpage is listed.' );
+		$this->assertStringContainsString( 'View all 3 subpages in the list', $this->html( $this->ids['about'] ) );
 	}
 
 	public function test_a_long_list_of_children_links_to_the_list(): void {

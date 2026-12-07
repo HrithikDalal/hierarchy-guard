@@ -4,6 +4,7 @@
 import apiFetch from '@wordpress/api-fetch';
 import { addQueryArgs } from '@wordpress/url';
 import config from './config';
+import contract from './contract.json';
 
 const base = () => '/' + config.namespace;
 
@@ -86,14 +87,17 @@ export function csvUrl( source, format ) {
 }
 
 /**
- * What trashing the given pages would do to their subpages.
+ * What trashing the given pages would do to their subpages. The IDs go in
+ * the body of a POST: a whole screen of them is too long for a URL.
  *
- * @param {number[]} ids Page IDs.
+ * @param {number[]} ids Page IDs, every selected page with subpages.
  * @return {Promise<Object>} Preview.
  */
 export function trashPreview( ids ) {
 	return apiFetch( {
-		path: addQueryArgs( `${ base() }/trash-preview`, { ids } ),
+		path: `${ base() }/trash-preview`,
+		method: 'POST',
+		data: { ids },
 	} );
 }
 
@@ -108,7 +112,7 @@ export function dismissNudge() {
 		credentials: 'same-origin',
 		body: new window.URLSearchParams( {
 			action: 'dismiss-wp-pointer',
-			pointer: 'hierarchy_guard_nudge',
+			pointer: contract.POINTER_NUDGE,
 		} ),
 	} );
 }

@@ -1,27 +1,16 @@
 /**
- * What the editors say after a save that changed URLs.
+ * Which change a save made, and which load answers it.
  */
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import config from '../config';
 import {
 	afterSave,
-	changeNotice,
+	failureNotice,
 	loadSequence,
 	newChange,
+	noticeActions,
 	requestCounter,
 } from '../change-notice';
-import config from '../config';
-
-const pairs = ( total, capped = false ) => ( { total, capped } );
-
-beforeAll( () => {
-	// Numbers print the same under any machine locale.
-	config.locale = 'en-US';
-} );
-
-afterEach( () => {
-	config.serving = false;
-	config.settingsUrl = '';
-} );
 
 describe( 'the change a save made', () => {
 	it( 'is the latest change when it is new to the editor', () => {
@@ -129,65 +118,36 @@ describe( 'the loads of a page’s hierarchy', () => {
 	} );
 } );
 
-describe( 'the notice after a save', () => {
-	it( 'is not raised when no URL needs a redirect', () => {
-		const redirects = { serving: false, provider: null };
-		expect( changeNotice( pairs( 0 ), redirects ) ).toBe( null );
-		expect( changeNotice( null, redirects ) ).toBe( null );
+describe( 'the notice when a save’s redirects can’t be loaded', () => {
+	const setup =
+		'http://localhost/wp-admin/options-general.php?page=hierarchy-guard';
+
+	afterEach( () => {
+		config.setupUrl = '';
 	} );
 
-	it( 'says the old URLs redirect when the server serves them, with nothing to do', () => {
-		config.serving = true;
-		config.settingsUrl =
-			'/wp-admin/options-general.php?page=hierarchy-guard#hierarchy-guard-redirects';
-		expect(
-			changeNotice( pairs( 12 ), { serving: true, provider: null } )
-		).toEqual( {
-			status: 'success',
-			sentence: '12 old URLs now redirect to their new pages.',
-			view: '',
-			setup: false,
-		} );
-	} );
-
-	it( 'follows the pairs, not the page, when the page itself is not redirected to', () => {
-		config.serving = true;
-		expect(
-			changeNotice( pairs( 3 ), {
-				serving: false,
-				pairs_served: true,
-				provider: null,
-			} ).status
-		).toBe( 'success' );
-	} );
-
-	it( 'names the redirect plugin and offers the redirects', () => {
-		config.settingsUrl =
-			'/wp-admin/options-general.php?page=hierarchy-guard#hierarchy-guard-redirects';
-		expect(
-			changeNotice( pairs( 1000, true ), {
-				serving: false,
-				provider: { name: 'Redirection', csv: 'redirection' },
-			} )
-		).toEqual( {
-			status: 'info',
-			sentence:
-				'1,000+ URLs changed. Add their redirects in Redirection.',
-			view: 'View redirects (1,000+)',
-			setup: false,
-		} );
-	} );
-
-	it( 'warns when nothing handles redirects, and offers to set them up to those who can', () => {
-		const redirects = { serving: false, provider: null };
-		expect( changeNotice( pairs( 1 ), redirects ) ).toEqual( {
+	it( 'says so, offers the change, and links set-up where the server does', () => {
+		config.setupUrl = setup;
+		expect( failureNotice() ).toEqual( {
 			status: 'warning',
-			sentence: '1 old URL now shows “Page not found”.',
-			view: 'View redirects (1)',
-			setup: false,
+			sentence:
+				'This save changed URLs, but their redirects couldn’t be loaded.',
+			view: 'View redirects',
+			setup,
 		} );
-		config.settingsUrl =
-			'/wp-admin/options-general.php?page=hierarchy-guard#hierarchy-guard-redirects';
-		expect( changeNotice( pairs( 1 ), redirects ).setup ).toBe( true );
+	} );
+
+	it( 'gives the block editor the same actions as the list: set-up even when the change isn’t known', () => {
+		config.setupUrl = setup;
+		const view = vi.fn();
+		expect( noticeActions( failureNotice(), view ) ).toEqual( [
+			{ label: 'View redirects', onClick: view },
+			{ label: 'Set up redirects', url: setup },
+		] );
+		expect( noticeActions( failureNotice(), null ) ).toEqual( [
+			{ label: 'Set up redirects', url: setup },
+		] );
+		config.setupUrl = '';
+		expect( noticeActions( failureNotice(), null ) ).toEqual( [] );
 	} );
 } );

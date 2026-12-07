@@ -201,6 +201,26 @@ describe( 'a loaded subpage’s row', () => {
 		);
 	} );
 
+	it( 'names the page in its count link as the server names it, and in its row actions as core’s list does', () => {
+		const row = childRow(
+			template,
+			child( 5, '<em>About</em> & Co', {
+				plain_title: 'About & Co',
+				children_count: 2,
+			} ),
+			context()
+		);
+
+		expect(
+			row
+				.querySelector( '.hierarchy-guard-cell a' )
+				.getAttribute( 'aria-label' )
+		).toBe( 'View the 2 subpages of “About & Co”' );
+		expect(
+			row.querySelector( '.edit a' ).getAttribute( 'aria-label' )
+		).toBe( 'Edit “<em>About</em> & Co”' );
+	} );
+
 	it( 'copies WordPress 6.6’s title cell, a plain cell with no name', () => {
 		mountScreen(
 			coreRow( { id: 4, title: 'Company', children: 3, wp66: true } )
@@ -242,6 +262,7 @@ describe( 'a loaded subpage’s row', () => {
 			child( 5, 'About', {
 				children_count: 1000,
 				children_capped: true,
+				policy: 'keep',
 			} ),
 			context( { position: null, setsize: null } )
 		);
@@ -252,9 +273,11 @@ describe( 'a loaded subpage’s row', () => {
 			'View the 1,000+ subpages of “About”'
 		);
 		expect( { ...cell.dataset } ).toEqual( {
-			id: '5',
-			children: '1001',
-			status: 'publish',
+			children: '1000',
+			capped: '1',
+			urlsChange: '1',
+			policy: 'keep',
+			title: 'About',
 			level: '1',
 			parent: '4',
 			page: '1',
@@ -267,6 +290,7 @@ describe( 'a loaded subpage’s row', () => {
 			child( 7, 'Press', {
 				status: 'draft',
 				status_label: 'Draft',
+				states: [ 'Draft' ],
 				edit_link: null,
 				view_link: null,
 				trash_link: null,
@@ -362,6 +386,18 @@ describe( 'a loaded subpage’s row', () => {
 		).toEqual( [ 'Draft, ', 'Privacy Policy Page' ] );
 		expect( row.querySelector( 'strong' ).textContent ).toBe(
 			'Privacy — Draft, Privacy Policy Page'
+		);
+	} );
+
+	it( 'lists the route’s states for a published page too', () => {
+		const row = childRow(
+			template,
+			child( 3, 'Members', { states: [ 'Password protected' ] } ),
+			context()
+		);
+
+		expect( row.querySelector( 'strong' ).textContent ).toBe(
+			'Members — Password protected'
 		);
 	} );
 

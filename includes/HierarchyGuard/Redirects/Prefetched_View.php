@@ -9,12 +9,16 @@ declare( strict_types=1 );
 
 namespace HierarchyGuard\Redirects;
 
-use HierarchyGuard\Ledger;
 use HierarchyGuard\Paths;
+use HierarchyGuard\Root_List;
 use InvalidArgumentException;
 use OutOfBoundsException;
 use UnexpectedValueException;
 use WP_Post;
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
 
 /**
  * Answers the rules from facts a batch read for every path at once. A fact
@@ -41,18 +45,11 @@ final class Prefetched_View implements Ledger_View {
 	private array $facts;
 
 	/**
-	 * The root list as a set, read once when first needed.
+	 * The root list of the view's type, as a set, read once when first needed.
 	 *
-	 * @var array<string,true>|null
+	 * @var array<string|int,int>|null
 	 */
 	private ?array $roots = null;
-
-	/**
-	 * The root list's overrides for the view's type, by path, read once when first needed.
-	 *
-	 * @var array<string,mixed>|null
-	 */
-	private ?array $root_targets = null;
 
 	/**
 	 * The post at each path looked up as a request, 0 for none, Batch_Resolver::UNKNOWN when core could not be asked.
@@ -131,10 +128,7 @@ final class Prefetched_View implements Ledger_View {
 		if ( $fact['live'] > 0 ) {
 			return $fact['live'];
 		}
-		if ( null === $this->roots ) {
-			$list        = get_option( Ledger::ROOT_OPTION, [] );
-			$this->roots = array_fill_keys( array_map( 'strval', (array) ( is_array( $list ) ? ( $list[ $this->post_type ] ?? [] ) : [] ) ), true );
-		}
+		$this->roots ??= array_flip( Root_List::lookup_paths( $this->post_type ) );
 		return isset( $this->roots[ $prefix ] ) ? Rules::ROOT : null;
 	}
 
@@ -149,13 +143,9 @@ final class Prefetched_View implements Ledger_View {
 		$this->own( $post_type );
 		if ( $hit > 0 ) {
 			$fact = $this->fact( $prefix );
-			return $fact['live'] === $hit ? Ledger::clean_target( $fact['target'] ?? null ) : null;
+			return $fact['live'] === $hit ? Overrides::from_store( $fact['target'] ?? null ) : null;
 		}
-		if ( null === $this->root_targets ) {
-			$all                = get_option( Ledger::ROOT_TARGETS, [] );
-			$this->root_targets = is_array( $all ) && is_array( $all[ $this->post_type ] ?? null ) ? $all[ $this->post_type ] : [];
-		}
-		return Ledger::clean_target( $this->root_targets[ $prefix ] ?? null );
+		return Root_List::lookup_target( $this->post_type, $prefix );
 	}
 
 	/**
@@ -255,7 +245,7 @@ final class Prefetched_View implements Ledger_View {
 			return false;
 		}
 		// A path with no route read is taken as showing something.
-		return Rules::is_404( $this->routes[ $path ] ?? [ false, 'other', '' ], $there > 0 ? $this->post( $there ) : null, fn( string $kind, string $slug ): bool => $this->shown[ $kind ][ $slug ] ?? false );
+		return Rules::is_404( $this->routes[ $path ] ?? [ false, Rules::KIND_OTHER, '' ], $there > 0 ? $this->post( $there ) : null, fn( string $kind, string $slug ): bool => $this->shown[ $kind ][ $slug ] ?? false );
 	}
 
 	/**

@@ -11,10 +11,16 @@ namespace HierarchyGuard\Redirects;
 
 use WP_Post;
 
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
 /**
  * The facts Rules::resolve() asks for: the ledger, posts and core's path
- * lookups. The resolver the server runs reads them live (Live_View); a list
- * of pairs reads them ahead for every path at once (Prefetched_View).
+ * lookups. The resolver the server runs reads them live (Live_View), and
+ * passes on the ledger's HierarchyGuard\Read_Failed for a lookup that
+ * failed; a list of pairs reads them ahead for every path at once
+ * (Prefetched_View).
  */
 interface Ledger_View {
 
