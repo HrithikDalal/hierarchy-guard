@@ -24,8 +24,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 /**
- * The plugin's one admin page, under Settings, for users with manage_options:
- * core nav tabs, the Settings tab's three fields, saved through the Settings
+ * The plugin's one admin page, under Settings, for users with
+ * Settings_Page::CAPABILITY: core nav tabs, the Settings tab's three fields, saved through the Settings
  * API, the Redirects tab, whose actions run on the page's load hook, and a
  * "Settings" link on the plugin's row of the Plugins screen.
  */
