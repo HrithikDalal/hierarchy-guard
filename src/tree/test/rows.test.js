@@ -201,6 +201,26 @@ describe( 'a loaded subpage’s row', () => {
 		);
 	} );
 
+	it( 'names the page in its count link as the server names it, and in its row actions as core’s list does', () => {
+		const row = childRow(
+			template,
+			child( 5, '<em>About</em> & Co', {
+				plain_title: 'About & Co',
+				children_count: 2,
+			} ),
+			context()
+		);
+
+		expect(
+			row
+				.querySelector( '.hierarchy-guard-cell a' )
+				.getAttribute( 'aria-label' )
+		).toBe( 'View the 2 subpages of “About & Co”' );
+		expect(
+			row.querySelector( '.edit a' ).getAttribute( 'aria-label' )
+		).toBe( 'Edit “<em>About</em> & Co”' );
+	} );
+
 	it( 'copies WordPress 6.6’s title cell, a plain cell with no name', () => {
 		mountScreen(
 			coreRow( { id: 4, title: 'Company', children: 3, wp66: true } )
