@@ -408,7 +408,9 @@ final class Records {
 	 * page, out of the root list or off its old holder, and its code goes
 	 * with it, while the page is published and anyone can view it, not
 	 * under the Trash; a draft's preview or a page in the Trash is refused.
-	 * A move another plugin refuses on the way is taken back (take_back()).
+	 * A move another plugin refuses on the way says so and takes back what
+	 * it wrote (take_back()); when that plugin refuses the take-back too,
+	 * the page keeps the path beside the old record and answers for it.
 	 *
 	 * @param array{id:string,holder:int,post_type:string,path:string,old:string,target:array{url:string,code:int}|null} $record Record from find().
 	 * @param WP_Post $page The page.
@@ -434,7 +436,7 @@ final class Records {
 			return self::not_saved();
 		}
 		$before = $this->ledger->target( $record['post_type'], $path, (int) $page->ID );
-		// The new page's override first, the old record last: what a refused write leaves behind is taken back.
+		// The new page's override first, the old record last: a refused write is taken back, unless the take-back is refused too.
 		if ( ! $this->ledger->set_target( $record['post_type'], $path, (int) $page->ID, '', $code ) || ! $this->delete( $record ) ) {
 			$this->take_back( $record, (int) $page->ID, $added, $before );
 			return self::not_saved();

@@ -622,6 +622,31 @@ final class RecordsTest extends WP_UnitTestCase {
 		$this->assertSame( [ 'old-history' ], $this->ledger->paths_for( $this->ids['team'] ) );
 	}
 
+	public function test_a_move_whose_take_back_is_refused_too_leaves_the_new_page_holding_the_path_beside_the_old_record(): void {
+		$this->ledger->record( $this->ids['history'], 'old-history' );
+		$this->ledger->set_target( 'page', 'old-history', $this->ids['history'], 'https://archive.example.org/', 302 );
+		// A plugin that refuses every delete of the key refuses the old record's delete and the take-back alike: both pages' entries share it.
+		$refuse = static fn( $check, $object_id, $meta_key ) => str_starts_with( (string) $meta_key, Ledger::KEY_PREFIX ) ? false : $check;
+		add_filter( 'delete_post_metadata', $refuse, 20, 3 );
+
+		$result = $this->records->save( Records::id( $this->ids['history'], 'page', 'old-history' ), get_permalink( $this->ids['team'] ), 301 );
+		remove_filter( 'delete_post_metadata', $refuse, 20 );
+
+		$this->assertInstanceOf( \WP_Error::class, $result );
+		$this->assertSame( Records::ERROR_NOT_SAVED, $result->get_error_code() );
+		$this->assertSame( [ 'old-history' ], $this->ledger->paths_for( $this->ids['history'] ), 'The old record is kept.' );
+		$this->assertSame(
+			[
+				'url'  => 'https://archive.example.org/',
+				'code' => 302,
+			],
+			$this->ledger->target( 'page', 'old-history', $this->ids['history'] ),
+			'With where it pointed.'
+		);
+		$this->assertSame( [ 'old-history' ], $this->ledger->paths_for( $this->ids['team'] ), 'The new page holds the path beside it.' );
+		$this->assertSame( $this->ids['team'], $this->ledger->find( 'page', 'old-history' ), 'And answers for it, as the save asked.' );
+	}
+
 	public function test_where_a_record_points_now_is_read_in_the_home_url_s_scheme(): void {
 		$this->ledger->record( $this->ids['about'], 'old-about' );
 		$this->ledger->record_root( 'page', 'archive' );
