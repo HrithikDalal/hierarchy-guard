@@ -11,6 +11,7 @@ namespace HierarchyGuard\Redirects;
 
 use HierarchyGuard\Ledger;
 use HierarchyGuard\Paths;
+use HierarchyGuard\Read_Failed;
 use HierarchyGuard\Subtree;
 use WP_Post;
 
@@ -66,6 +67,7 @@ final class Pairs {
 	 *
 	 * @param array<string,mixed> $change A change from Change_Log.
 	 * @return array{post_type:string,pairs:array<int,array{old:string,id:int,temporary:bool,url:string}>,unresolved:array<int,array{old:string,reason:string}>,capped:bool,gone:bool}
+	 * @throws Read_Failed When a ledger read failed; nothing is cached.
 	 */
 	public function collect_change( array $change ): array {
 		return $this->cached(
@@ -455,11 +457,14 @@ final class Pairs {
 	}
 
 	/**
-	 * Reads the collected pairs from the cache, or builds and caches them.
+	 * Reads the collected pairs from the cache, or builds and caches them. A
+	 * build whose ledger read failed throws Read_Failed before anything is
+	 * cached, so the next request builds again.
 	 *
 	 * @param string   $key   Source key.
 	 * @param callable $build Builds the collected pairs.
 	 * @return array<string,mixed>
+	 * @throws Read_Failed When a read the build needs failed.
 	 */
 	private function cached( string $key, callable $build ): array {
 		// The pairs depend on the permalink structure, which a change of it does not bump, and on the ledger's overrides.

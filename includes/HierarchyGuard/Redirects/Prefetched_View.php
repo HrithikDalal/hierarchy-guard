@@ -128,7 +128,7 @@ final class Prefetched_View implements Ledger_View {
 		if ( $fact['live'] > 0 ) {
 			return $fact['live'];
 		}
-		$this->roots ??= array_flip( Root_List::paths( $this->post_type ) );
+		$this->roots ??= array_flip( Root_List::lookup_paths( $this->post_type ) );
 		return isset( $this->roots[ $prefix ] ) ? Rules::ROOT : null;
 	}
 
@@ -145,7 +145,7 @@ final class Prefetched_View implements Ledger_View {
 			$fact = $this->fact( $prefix );
 			return $fact['live'] === $hit ? Overrides::from_store( $fact['target'] ?? null ) : null;
 		}
-		return Root_List::target( $this->post_type, $prefix );
+		return Root_List::lookup_target( $this->post_type, $prefix );
 	}
 
 	/**

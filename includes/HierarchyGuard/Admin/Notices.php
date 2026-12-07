@@ -15,6 +15,7 @@ use HierarchyGuard\Export\Csv;
 use HierarchyGuard\Ledger;
 use HierarchyGuard\Overview;
 use HierarchyGuard\Post_Types;
+use HierarchyGuard\Read_Failed;
 use HierarchyGuard\REST\Hierarchy_Controller;
 use HierarchyGuard\Redirects\Pairs;
 use HierarchyGuard\Redirects\Pairs_Blocks;
@@ -222,14 +223,21 @@ final class Notices {
 	 * while the server serves them) and where to set redirects up (none
 	 * when that isn't offered).
 	 *
+	 * A list whose ledger read failed has nothing to say for this load, and
+	 * is built again on the next.
+	 *
 	 * @param array<string,mixed> $change A change from Change_Log.
-	 * @return array{status:string,sentence:string,view:string,setup:string}|null Null when no URL changed.
+	 * @return array{status:string,sentence:string,view:string,setup:string}|null Null when no URL changed, or the list couldn't be read.
 	 */
 	public function change_notice( array $change ): ?array {
 		if ( ! Pairs_Blocks::lists_pairs( (string) $change['action'] ) ) {
 			return null;
 		}
-		$count = $this->pairs->count( $this->pairs->collect_change( $change ) );
+		try {
+			$count = $this->pairs->count( $this->pairs->collect_change( $change ) );
+		} catch ( Read_Failed ) {
+			return null;
+		}
 		if ( 0 === $count['count'] ) {
 			return null;
 		}

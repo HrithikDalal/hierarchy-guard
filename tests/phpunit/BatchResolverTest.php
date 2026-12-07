@@ -10,6 +10,7 @@ declare( strict_types=1 );
 namespace HierarchyGuard\Tests;
 
 use HierarchyGuard\Ledger;
+use HierarchyGuard\Read_Failed;
 use HierarchyGuard\Redirects\Batch_Resolver;
 use HierarchyGuard\Redirects\Prefetched_View;
 use HierarchyGuard\Redirects\Rules;
@@ -30,6 +31,35 @@ final class BatchResolverTest extends WP_UnitTestCase {
 
 		$this->expectException( InvalidArgumentException::class );
 		$view->find( 'hg_docs', 'company' );
+	}
+
+	public function test_a_view_s_read_of_the_root_list_that_fails_is_thrown(): void {
+		( new Ledger() )->record_root( 'page', 'old' );
+		$facts = [
+			'old' => [
+				'live'    => 0,
+				'held'    => false,
+				'newest'  => false,
+				'trashed' => [],
+			],
+		];
+		foreach ( [
+			'the root list' => Root_List::OPTION,
+			'its overrides' => Root_List::TARGETS,
+		] as $what => $option ) {
+			wp_cache_delete( $option, 'options' );
+			$view   = new Prefetched_View( 'page', $facts );
+			$thrown = false;
+			try {
+				Harness::while_failing(
+					static fn( string $query ): bool => str_contains( $query, "option_name = '" . $option . "'" ),
+					static fn(): array => [ $view->find( 'page', 'old' ), $view->target( 'page', 'old', Rules::ROOT ) ]
+				);
+			} catch ( Read_Failed ) {
+				$thrown = true;
+			}
+			$this->assertTrue( $thrown, $what . ': not read as none, which the list would keep.' );
+		}
 	}
 
 	public function test_a_view_reads_the_root_list_once_for_all_its_prefixes(): void {

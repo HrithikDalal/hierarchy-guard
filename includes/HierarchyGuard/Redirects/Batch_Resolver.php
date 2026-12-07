@@ -11,6 +11,7 @@ namespace HierarchyGuard\Redirects;
 
 use HierarchyGuard\Ledger;
 use HierarchyGuard\Paths;
+use HierarchyGuard\Read_Failed;
 use HierarchyGuard\Subtree;
 use HierarchyGuard\Trash\Markers;
 use OutOfBoundsException;
@@ -476,11 +477,13 @@ final class Batch_Resolver {
 	 * Ledger::target() read it: the newest post of the type not in the trash
 	 * that holds it, whether a post in the trash holds it, whether the newest
 	 * entry is one, which posts in the trash hold it, and the override beside
-	 * the live holder's record. One query.
+	 * the live holder's record. One query, through Ledger::looked_up(): one
+	 * that failed is thrown, so no list is built, or cached, on it.
 	 *
 	 * @param string[] $paths     Normalized paths, at most a few per pair listed.
 	 * @param string   $post_type Post type name.
 	 * @return array<string,array{live:int,held:bool,newest:bool,trashed:int[],target:array{url:string,code:int}|null}> Facts by path, for every path asked about.
+	 * @throws Read_Failed When the query failed.
 	 */
 	public static function ledger_facts( array $paths, string $post_type ): array {
 		global $wpdb;
@@ -504,10 +507,10 @@ final class Batch_Resolver {
 		}
 		$placeholders = implode( ',', array_fill( 0, count( $keys ) + count( $targets ), '%s' ) );
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- $placeholders holds only %s, two per path listed or prefix of one (its entry and its override), bounded by the count cap and one own old path per block; a range on the meta_key index.
-		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT pm.meta_key, pm.post_id, pm.meta_value, p.post_status FROM {$wpdb->postmeta} pm INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id WHERE pm.meta_key IN ( {$placeholders} ) AND p.post_type = %s ORDER BY pm.meta_id DESC", ...array_merge( array_keys( $keys ), array_keys( $targets ), [ $post_type ] ) ), ARRAY_A );
+		$rows = Ledger::looked_up( static fn(): array => (array) $wpdb->get_results( $wpdb->prepare( "SELECT pm.meta_key, pm.post_id, pm.meta_value, p.post_status FROM {$wpdb->postmeta} pm INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id WHERE pm.meta_key IN ( {$placeholders} ) AND p.post_type = %s ORDER BY pm.meta_id DESC", ...array_merge( array_keys( $keys ), array_keys( $targets ), [ $post_type ] ) ), ARRAY_A ) );
 
 		$overrides = [];
-		$out       = self::fold_rows( $out, (array) $rows, $keys, $targets, $overrides );
+		$out       = self::fold_rows( $out, $rows, $keys, $targets, $overrides );
 		foreach ( $overrides as $path => $by_holder ) {
 			$live = $out[ $path ]['live'];
 			if ( $live > 0 && isset( $by_holder[ $live ] ) ) {

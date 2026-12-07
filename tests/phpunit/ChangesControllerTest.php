@@ -89,6 +89,19 @@ final class ChangesControllerTest extends WP_UnitTestCase {
 		);
 	}
 
+	public function test_pairs_whose_ledger_read_fails_answer_an_error_the_scripts_word_and_are_not_kept(): void {
+		// Nothing built yet, as on a cold cache.
+		wp_cache_flush();
+		$facts = static fn( string $query ): bool => str_starts_with( $query, 'SELECT pm.meta_key, pm.post_id, pm.meta_value, p.post_status FROM' );
+
+		$failed = Harness::while_failing( $facts, fn(): WP_REST_Response => $this->get( '/changes/' . $this->change_id . '/pairs' ) );
+
+		$this->assertSame( 503, $failed->get_status(), 'Not a list of none.' );
+		$this->assertSame( 'hierarchy_guard_unreadable', $failed->get_data()['code'] );
+		$this->assertSame( '', $failed->get_data()['message'], 'The scripts say the redirects couldn’t be loaded, in their own words.' );
+		$this->assertSame( 3, $this->get( '/changes/' . $this->change_id . '/pairs' )->get_data()['total'], 'The next request builds the list again: the failure was not kept.' );
+	}
+
 	public function test_the_pairs_route_s_notice_is_the_one_the_list_prints_whatever_the_page_asked(): void {
 		update_option( Settings::OPTION, [ 'serve_redirects' => true ] );
 

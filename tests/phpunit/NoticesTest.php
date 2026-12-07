@@ -727,6 +727,17 @@ final class NoticesTest extends WP_UnitTestCase {
 		];
 	}
 
+	public function test_a_urls_notice_whose_pairs_could_not_be_read_is_left_out_and_not_kept(): void {
+		$this->set_permalink_structure( '/%postname%/' );
+		wp_trash_post( $this->ids['about'] );
+		wp_cache_flush();
+		$facts = static fn( string $query ): bool => str_starts_with( $query, 'SELECT pm.meta_key, pm.post_id, pm.meta_value, p.post_status FROM' );
+
+		$this->assertNull( Harness::while_failing( $facts, fn(): ?array => $this->urls_notice() ), 'Nothing to say for this load.' );
+
+		$this->assertSame( 'warning', $this->urls_notice()['type'] ?? null, 'The next load builds the list again: the failure was not kept.' );
+	}
+
 	public function test_core_s_notice_keeps_what_happened_and_leaves_the_urls_to_their_own_notice(): void {
 		$text = $this->trash_about();
 
