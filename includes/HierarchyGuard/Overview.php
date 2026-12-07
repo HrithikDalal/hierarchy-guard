@@ -212,6 +212,29 @@ final class Overview {
 	}
 
 	/**
+	 * A post's title as title() names it, as HTML (name_html()).
+	 *
+	 * @param int $post_id Post ID.
+	 * @return string HTML.
+	 */
+	public static function title_html( int $post_id ): string {
+		return self::name_html( self::title( $post_id ) );
+	}
+
+	/**
+	 * A page's name as HTML text or an attribute value, the one way a screen
+	 * turns one into HTML: encoded once, so even inside esc_attr() or
+	 * esc_html(), which leave an entity as it is, a name whose text spells
+	 * one, as "&times;", reads back as spelled, the same on every screen.
+	 *
+	 * @param string $name A name as plain text, as title() or ref() gives it.
+	 * @return string HTML.
+	 */
+	public static function name_html( string $name ): string {
+		return htmlspecialchars( $name, ENT_QUOTES, 'UTF-8' );
+	}
+
+	/**
 	 * A post's title through the_title, read once, with no "Private:" or
 	 * "Protected:" prefix outside wp-admin; the status travels on its own.
 	 *

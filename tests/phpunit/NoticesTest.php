@@ -1113,6 +1113,38 @@ final class NoticesTest extends WP_UnitTestCase {
 		$queue->delete( $this->ids['about'] );
 	}
 
+	public function test_a_title_whose_text_spells_an_entity_reads_as_spelled_in_every_sentence(): void {
+		global $wpdb;
+		// Written as it is, past the save's filters: core's list shows "Price &times; 2", as the trash dialog does.
+		foreach ( [ 'about', 'company' ] as $page ) {
+			$wpdb->update( $wpdb->posts, [ 'post_title' => 'Price &amp;times; 2' ], [ 'ID' => $this->ids[ $page ] ] );
+			clean_post_cache( $this->ids[ $page ] );
+		}
+		$spelled = '“Price &amp;times; 2”';
+
+		$this->assertSame( [ '1 subpage moved up under ' . $spelled . '.' ], Notices::sentences( $this->change( 'trash', [ $this->about( [ 'counts' => [ 'moved' => 1 ] ] ) ] ) ), 'Where a trash moved them.' );
+		Harness::new_request();
+		$this->assertSame( [ '2 subpages moved back under ' . $spelled . '.' ], Notices::sentences( $this->change( 'restore', [ $this->about( [ 'counts' => [ 'moved' => 2 ] ] ) ] ) ), 'Where a restore moved them.' );
+
+		Harness::new_request();
+		$queue = new Queue();
+		$job   = array_merge(
+			$this->waiting_job( $this->change( 'trash', [ $this->about( [ 'job' => true ] ) ] )['id'], 40, [ 'moved' => 25 ] ),
+			[
+				'user'     => $this->admin,
+				'kept_ids' => [],
+			]
+		);
+		$queue->save( $job );
+		$this->assertSame( [ 'Still moving the subpages of ' . $spelled . ' in the background: 25 of 40 done.' ], $this->notice->progress_sentences( 'page' ), 'While its job runs.' );
+		$this->log->update( $job, true, true );
+		$this->assertSame( [ 'Moving the subpages of ' . $spelled . ' stopped because of an error: run <code>wp hierarchy-guard process-jobs</code> to try again, or restore the page.' ], $this->notice->progress_sentences( 'page' ), 'Once it stopped.' );
+
+		$_REQUEST['ids'] = (string) $this->ids['about'];
+		$this->assertStringStartsWith( $spelled . ' moved to the Trash.', $this->notice->append( $this->core_messages(), [ 'trashed' => 1 ] )['page']['trashed'], 'Core\'s first sentence.' );
+		$queue->delete( $this->ids['about'] );
+	}
+
 	public function test_the_stopped_notice_shows_the_command_as_code(): void {
 		$queue = new Queue();
 		$id    = $this->change( 'trash', [ $this->about( [ 'job' => true ] ) ] )['id'];
