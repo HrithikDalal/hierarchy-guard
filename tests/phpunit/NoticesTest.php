@@ -1021,6 +1021,22 @@ final class NoticesTest extends WP_UnitTestCase {
 		$queue->delete( $this->ids['about'] );
 	}
 
+	public function test_a_restore_that_has_counted_nothing_yet_tells_no_progress_until_it_counts_one(): void {
+		$queue = new Queue();
+		$id    = $this->change( 'restore', [ $this->about( [ 'job' => true ] ) ] )['id'];
+		$queue->save( $this->waiting_job( $id, 0, [] ) );
+		$this->assertSame( [], $this->notice->progress_sentences( 'page' ), 'No total and nothing done: nothing is told.' );
+
+		$queue->save( $this->waiting_job( $id, 0, [ 'moved' => 1 ] ) );
+		$this->assertSame( [ 'Still restoring the subpages of “About” in the background: 1 done so far.' ], $this->notice->progress_sentences( 'page' ), 'Once it brought one back, it says so.' );
+
+		Harness::new_request();
+		$id = $this->change( 'trash', [ $this->about( [ 'job' => true ] ) ] )['id'];
+		$queue->save( $this->waiting_job( $id, 0, [] ) );
+		$this->assertSame( [ 'Still moving the subpages of “About” in the background: 0 done so far.' ], $this->notice->progress_sentences( 'page' ), 'A trash is told as before.' );
+		$queue->delete( $this->ids['about'] );
+	}
+
 	public function test_progress_of_a_trash_of_the_subpages_and_of_a_restore(): void {
 		$queue = new Queue();
 		$id    = $this->change(

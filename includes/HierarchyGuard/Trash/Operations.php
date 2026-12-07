@@ -209,6 +209,20 @@ final class Operations {
 	}
 
 	/**
+	 * Whether a restore's job has counted nothing yet: a total of 0 and
+	 * nothing done. Only a restore handed to the process holding its page's
+	 * lock starts so, with no marks counted, and it may find none to bring
+	 * back; until it counts one, nothing says that work is under way.
+	 *
+	 * @param string|null         $action One of the Change_Log::ACTION_ constants, or null.
+	 * @param array<string,mixed> $job    Job.
+	 * @return bool
+	 */
+	public static function nothing_counted( ?string $action, array $job ): bool {
+		return Change_Log::ACTION_RESTORE === $action && 0 === (int) ( $job['total'] ?? 0 ) && 0 === self::progress( $job )['done'];
+	}
+
+	/**
 	 * A fresh job.
 	 *
 	 * @param string              $type      One of the TYPE_ constants.

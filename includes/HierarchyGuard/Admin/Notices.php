@@ -575,7 +575,8 @@ final class Notices {
 	/**
 	 * One root's progress sentence: how far its job got, or, when its step
 	 * keeps failing, that the work stopped and what to do; '' when the
-	 * change's job for it no longer runs.
+	 * change's job for it no longer runs, or is a restore that has counted
+	 * nothing yet (Operations::nothing_counted()).
 	 *
 	 * @param array<string,mixed> $change The user's change.
 	 * @param array<string,mixed> $root   One of its roots.
@@ -589,6 +590,9 @@ final class Notices {
 		$title = Overview::title( (int) $root['root'] );
 		if ( ! empty( $root['failed'] ) ) {
 			return self::stopped_sentence( (string) $change['action'], $title );
+		}
+		if ( Operations::nothing_counted( (string) $change['action'], $job ) ) {
+			return '';
 		}
 		$progress = Operations::progress( $job );
 		return esc_html( self::progress_sentence( (string) $change['action'], (string) $root['policy'], $title, $progress['done'], $progress['total'] ?? 0 ) );
@@ -714,8 +718,9 @@ final class Notices {
 	 */
 	private function rest_sentences( array $change ): array {
 		foreach ( (array) $change['roots'] as $root ) {
-			// A root whose step keeps failing isn't on its way; the progress notice says it stopped.
-			if ( empty( $root['job'] ) || ! empty( $root['failed'] ) || null === $this->queue->job_for( (int) $root['root'], (string) $change['id'] ) ) {
+			// A root whose step keeps failing isn't on its way; the progress notice says it stopped. Nor is a restore that has counted nothing yet.
+			$job = empty( $root['job'] ) || ! empty( $root['failed'] ) ? null : $this->queue->job_for( (int) $root['root'], (string) $change['id'] );
+			if ( null === $job || Operations::nothing_counted( (string) $change['action'], $job ) ) {
 				continue;
 			}
 			return [
