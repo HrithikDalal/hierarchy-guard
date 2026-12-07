@@ -115,7 +115,7 @@ describe( 'a URLs notice built from the server’s model', () => {
 			vi.fn()
 		);
 		expect( served.innerHTML ).toBe(
-			'<p>3 old URLs now redirect to their new pages. </p>'
+			'<p>3 old URLs now redirect to their new pages.</p>'
 		);
 
 		const plugin = urlsNotice(
@@ -134,7 +134,7 @@ describe( 'a URLs notice built from the server’s model', () => {
 		);
 	} );
 
-	it( 'has no button when the change isn’t known', () => {
+	it( 'has no button when the change isn’t known, and still links set-up, as the server does', () => {
 		const box = urlsNotice(
 			window.document,
 			{
@@ -146,7 +146,10 @@ describe( 'a URLs notice built from the server’s model', () => {
 			},
 			null
 		);
-		expect( box.querySelector( 'button' ) ).toBe( null );
-		expect( box.querySelector( 'a' ) ).toBe( null );
+		expect( box.innerHTML ).toBe(
+			'<p>This save changed URLs, but their redirects couldn’t be loaded.<span aria-hidden="true"> ·</span> <a href="' +
+				setup +
+				'">Set up redirects</a></p>'
+		);
 	} );
 } );

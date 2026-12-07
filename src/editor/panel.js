@@ -14,7 +14,12 @@ import { useCallback, useEffect, useRef, useState } from '@wordpress/element';
 import { __ } from '@wordpress/i18n';
 import { store as noticesStore } from '@wordpress/notices';
 import { fetchHierarchy, fetchPairs } from '../common/api';
-import { afterSave, loadSequence } from '../common/change-notice';
+import {
+	afterSave,
+	failureNotice,
+	loadSequence,
+	noticeActions,
+} from '../common/change-notice';
 import config from '../common/config';
 import { countsLine, subpagesLabel, viewAllLabel } from '../common/copy';
 import { loadingText, speakLoading, waiting } from '../common/loading';
@@ -243,56 +248,19 @@ function useHierarchy( postId, needed, status ) {
 }
 
 /**
- * The warning when a save that changed URLs could not load its redirects.
- *
- * @param {(status: string, content: string, options: Object) => void} createNotice The notices store's action.
- * @param {(() => void)|null}                                          view         Opens the change's redirects, or null when the change isn't known.
- */
-function failedNotice( createNotice, view ) {
-	createNotice(
-		'warning',
-		__(
-			'This save changed URLs, but their redirects couldn’t be loaded.',
-			'hierarchy-guard'
-		),
-		{
-			id: NOTICE,
-			isDismissible: true,
-			actions: view
-				? [
-						{
-							label: __( 'View redirects', 'hierarchy-guard' ),
-							onClick: view,
-						},
-					]
-				: [],
-		}
-	);
-}
-
-/**
- * Raises the server's notice of a change's redirects (Notices::change_notice()),
- * which comes with the first page of its pairs.
+ * Raises a notice of a change's redirects: the server's
+ * (Notices::change_notice()), which comes with the first page of its pairs,
+ * or failureNotice() when they couldn't be loaded.
  *
  * @param {Object}                                                     notice       The notice: status, sentence, view label, setup.
  * @param {(status: string, content: string, options: Object) => void} createNotice The notices store's action.
- * @param {() => void}                                                 view         Opens the change's redirects.
+ * @param {(() => void)|null}                                          view         Opens the change's redirects, or null when the change isn't known.
  */
 function changeNoticeOf( notice, createNotice, view ) {
-	const actions = [];
-	if ( notice.view ) {
-		actions.push( { label: notice.view, onClick: view } );
-	}
-	if ( notice.setup ) {
-		actions.push( {
-			label: __( 'Set up redirects', 'hierarchy-guard' ),
-			url: notice.setup,
-		} );
-	}
 	createNotice( notice.status, notice.sentence, {
 		id: NOTICE,
 		isDismissible: true,
-		actions,
+		actions: noticeActions( notice, view ),
 	} );
 }
 
@@ -338,7 +306,7 @@ function useSaveNotice( {
 			const next = afterSave( before, result );
 			if ( 'failed' === next.action ) {
 				// Which change the save made is not known, so there is nothing to view.
-				failedNotice( createNotice, null );
+				changeNoticeOf( failureNotice(), createNotice, null );
 				return;
 			}
 			// A later load answers instead, or the notice on screen still holds.
@@ -359,7 +327,11 @@ function useSaveNotice( {
 						changeNoticeOf( pairs.notice, createNotice, view );
 					}
 				} )
-				.catch( () => current() && failedNotice( createNotice, view ) );
+				.catch(
+					() =>
+						current() &&
+						changeNoticeOf( failureNotice(), createNotice, view )
+				);
 		} );
 	}, [
 		saving,

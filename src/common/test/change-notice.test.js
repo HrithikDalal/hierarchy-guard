@@ -1,11 +1,14 @@
 /**
  * Which change a save made, and which load answers it.
  */
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import config from '../config';
 import {
 	afterSave,
+	failureNotice,
 	loadSequence,
 	newChange,
+	noticeActions,
 	requestCounter,
 } from '../change-notice';
 
@@ -112,5 +115,39 @@ describe( 'the loads of a page’s hierarchy', () => {
 		loads.start( true );
 		expect( plain.shows() ).toBe( false );
 		expect( plain.answers() ).toBe( false );
+	} );
+} );
+
+describe( 'the notice when a save’s redirects can’t be loaded', () => {
+	const setup =
+		'http://localhost/wp-admin/options-general.php?page=hierarchy-guard';
+
+	afterEach( () => {
+		config.setupUrl = '';
+	} );
+
+	it( 'says so, offers the change, and links set-up where the server does', () => {
+		config.setupUrl = setup;
+		expect( failureNotice() ).toEqual( {
+			status: 'warning',
+			sentence:
+				'This save changed URLs, but their redirects couldn’t be loaded.',
+			view: 'View redirects',
+			setup,
+		} );
+	} );
+
+	it( 'gives the block editor the same actions as the list: set-up even when the change isn’t known', () => {
+		config.setupUrl = setup;
+		const view = vi.fn();
+		expect( noticeActions( failureNotice(), view ) ).toEqual( [
+			{ label: 'View redirects', onClick: view },
+			{ label: 'Set up redirects', url: setup },
+		] );
+		expect( noticeActions( failureNotice(), null ) ).toEqual( [
+			{ label: 'Set up redirects', url: setup },
+		] );
+		config.setupUrl = '';
+		expect( noticeActions( failureNotice(), null ) ).toEqual( [] );
 	} );
 } );
