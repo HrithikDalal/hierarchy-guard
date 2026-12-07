@@ -76,6 +76,15 @@ final class Records {
 	public const ERROR_NOT_SAVED   = 'hierarchy_guard_not_saved';
 
 	/**
+	 * How a delete went, as delete() says: the record was deleted; another
+	 * plugin refused the delete, so it is still there; or it was gone
+	 * already, deleted since it was found.
+	 */
+	public const DELETED = 'deleted';
+	public const REFUSED = 'refused';
+	public const GONE    = 'gone';
+
+	/**
 	 * Ledger.
 	 *
 	 * @var Ledger
@@ -476,7 +485,7 @@ final class Records {
 			return self::not_saved();
 		}
 		// The new page's override first, the old record last: a refused write is taken back, unless the take-back is refused too.
-		if ( ! $this->ledger->set_target( $record['post_type'], $path, (int) $page->ID, '', $code ) || ! $this->delete( $record ) ) {
+		if ( ! $this->ledger->set_target( $record['post_type'], $path, (int) $page->ID, '', $code ) || self::DELETED !== $this->delete( $record ) ) {
 			$this->take_back( $record, (int) $page->ID, $added, $before );
 			return self::not_saved();
 		}
@@ -525,16 +534,22 @@ final class Records {
 	}
 
 	/**
-	 * Deletes a record and its override.
+	 * Deletes a record and its override, and says how that went. A
+	 * root-list entry's delete is never refused: Option_Writer throws when
+	 * it can't write, so a list that no longer holds the path means gone.
 	 *
 	 * @param array{holder:int,post_type:string,path:string} $record Record from find().
-	 * @return bool Whether it was deleted: false when it was gone already, or another plugin refused the delete.
+	 * @return string DELETED, REFUSED or GONE.
 	 */
-	public function delete( array $record ): bool {
-		if ( $record['holder'] > 0 ) {
-			return $this->ledger->forget( $record['holder'], $record['path'] );
+	public function delete( array $record ): string {
+		if ( $record['holder'] <= 0 ) {
+			return $this->ledger->forget_root( $record['post_type'], $record['path'] ) ? self::DELETED : self::GONE;
 		}
-		return $this->ledger->forget_root( $record['post_type'], $record['path'] );
+		return match ( $this->ledger->forgotten( $record['holder'], $record['path'] ) ) {
+			true  => self::DELETED,
+			false => self::REFUSED,
+			null  => self::GONE,
+		};
 	}
 
 	/**
