@@ -67,10 +67,11 @@ final class Root_List {
 	/**
 	 * Whether the root list holds any path, of any post type.
 	 *
-	 * @return bool
+	 * @return bool|null Null when the read failed.
 	 */
-	public static function any(): bool {
-		return [] !== array_filter( Option_Writer::stored( self::OPTION ) ?? [] );
+	public static function any(): ?bool {
+		$all = Option_Writer::stored( self::OPTION );
+		return null !== $all ? [] !== array_filter( $all ) : null;
 	}
 
 	/**
