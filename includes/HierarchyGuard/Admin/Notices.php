@@ -583,19 +583,44 @@ final class Notices {
 	 * @return string Escaped for HTML.
 	 */
 	private function root_progress( array $change, array $root ): string {
-		$job = $this->queue->job_for( (int) $root['root'], (string) $change['id'] );
+		if ( ! empty( $root['failed'] ) ) {
+			return null !== $this->waiting_job( $change, $root ) ? self::stopped_sentence( (string) $change['action'], Overview::title_html( (int) $root['root'] ) ) : '';
+		}
+		$job = $this->telling_job( $change, $root );
 		if ( null === $job ) {
 			return '';
 		}
-		$title = Overview::title_html( (int) $root['root'] );
-		if ( ! empty( $root['failed'] ) ) {
-			return self::stopped_sentence( (string) $change['action'], $title );
-		}
-		if ( Operations::nothing_counted( (string) $change['action'], $job ) ) {
-			return '';
-		}
 		$progress = Operations::progress( $job );
-		return self::progress_sentence( (string) $change['action'], (string) $root['policy'], $title, $progress['done'], $progress['total'] ?? 0 );
+		return self::progress_sentence( (string) $change['action'], (string) $root['policy'], Overview::title_html( (int) $root['root'] ), $progress['done'], $progress['total'] ?? 0 );
+	}
+
+	/**
+	 * The change's own job for one of its roots while it waits, in the
+	 * root's slot or as an offer; null once it finished or a newer job of
+	 * the page replaced it.
+	 *
+	 * @param array<string,mixed> $change The change.
+	 * @param array<string,mixed> $root   One of its roots.
+	 * @return array<string,mixed>|null
+	 */
+	private function waiting_job( array $change, array $root ): ?array {
+		return empty( $root['job'] ) ? null : $this->queue->job_for( (int) $root['root'], (string) $change['id'] );
+	}
+
+	/**
+	 * The job whose progress a root of the change still tells, the one
+	 * answer the progress notice and core's message share: its waiting job,
+	 * unless it is a restore that has counted nothing yet
+	 * (Operations::nothing_counted()). Whether the job's step keeps
+	 * failing, which tells something else, is asked first by each caller.
+	 *
+	 * @param array<string,mixed> $change The change.
+	 * @param array<string,mixed> $root   One of its roots.
+	 * @return array<string,mixed>|null
+	 */
+	private function telling_job( array $change, array $root ): ?array {
+		$job = $this->waiting_job( $change, $root );
+		return null === $job || Operations::nothing_counted( (string) $change['action'], $job ) ? null : $job;
 	}
 
 	/**
@@ -719,9 +744,8 @@ final class Notices {
 	 */
 	private function rest_sentences( array $change ): array {
 		foreach ( (array) $change['roots'] as $root ) {
-			// A root whose step keeps failing isn't on its way; the progress notice says it stopped. Nor is a restore that has counted nothing yet.
-			$job = empty( $root['job'] ) || ! empty( $root['failed'] ) ? null : $this->queue->job_for( (int) $root['root'], (string) $change['id'] );
-			if ( null === $job || Operations::nothing_counted( (string) $change['action'], $job ) ) {
+			// A root whose step keeps failing isn't on its way; the progress notice says it stopped.
+			if ( ! empty( $root['failed'] ) || null === $this->telling_job( $change, $root ) ) {
 				continue;
 			}
 			return [
