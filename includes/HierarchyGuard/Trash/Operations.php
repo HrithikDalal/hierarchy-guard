@@ -753,7 +753,10 @@ final class Operations {
 
 	/**
 	 * Moves a live subpage back under the root, with its original slug
-	 * unless an editor renamed it since, and keeps the URLs it had.
+	 * unless an editor renamed it since, and keeps the URLs it had. One the
+	 * database refuses to move stays where it is, with its row for a later
+	 * restore, and keeps its URL from before the trash, as one an editor
+	 * moved since does (moved_since()).
 	 *
 	 * @param array<string,mixed>                                         $job   Job.
 	 * @param WP_Post                                                     $post  Subpage.
@@ -768,6 +771,7 @@ final class Operations {
 		$result    = $this->mover->move( $id, $root, $preferred );
 		if ( ! $result['moved'] ) {
 			++$job['counts']['left'];
+			$this->keep_original_url( $id, $root, $moved['original'] );
 			return self::row( $job, false, true );
 		}
 
