@@ -1014,6 +1014,9 @@ final class TrashHandlerTest extends WP_UnitTestCase {
 
 		$this->assertTrue( $this->ledger->holds( $this->ids['about'], 'company/about' ), 'Nothing is decided without the lock.' );
 		$this->assertSame( Operations::TYPE_RESTORE, $this->queue->offered( $this->ids['about'] )['type'] ?? null, 'The restore waits for the process that holds the lock.' );
+		Harness::new_request();
+		$this->assertSame( [], $this->notices()->progress_sentences( 'page' ), 'It has counted nothing to bring back, so no progress is told.' );
+		$this->assertSame( [], $this->notices()->told( $this->log->latest( $this->admin ) ), 'Nor that the rest are on their way.' );
 
 		$this->queue->unlock( $this->ids['about'], $token );
 		$this->processor()->run( $this->ids['about'] );
