@@ -197,7 +197,7 @@ final class Settings {
 		if ( ! is_array( $input ) ) {
 			return $stored;
 		}
-		$types  = array_key_exists( self::KEY_POST_TYPES, $input ) ? self::read_post_types( $input[ self::KEY_POST_TYPES ], $stored[ self::KEY_POST_TYPES ] ) : false;
+		$types  = array_key_exists( self::KEY_POST_TYPES, $input ) ? self::read_post_types( $input[ self::KEY_POST_TYPES ] ) : false;
 		$policy = self::read_policy( $input[ self::KEY_TRASH_POLICY ] ?? null );
 		$serve  = $input[ self::KEY_SERVE_REDIRECTS ] ?? null;
 
@@ -213,18 +213,17 @@ final class Settings {
 	 * those not on offer are dropped. The form always sends the key through
 	 * a hidden input, so "none ticked" arrives as [ '' ].
 	 *
-	 * @param mixed         $types  What arrives.
-	 * @param string[]|null $stored The choice stored now.
+	 * @param mixed $types What arrives.
 	 * @return string[]|null|false False when it isn't null or a list of names.
 	 */
-	private static function read_post_types( $types, ?array $stored ) {
+	private static function read_post_types( $types ) {
 		if ( null === $types ) {
 			return null;
 		}
 		if ( ! is_array( $types ) || [] !== array_filter( $types, static fn( $type ): bool => ! is_string( $type ) ) ) {
 			return false;
 		}
-		return self::chosen_types( array_unique( array_map( 'sanitize_key', $types ) ), $stored );
+		return self::chosen_types( array_unique( array_map( 'sanitize_key', $types ) ) );
 	}
 
 	/**
@@ -235,18 +234,29 @@ final class Settings {
 	 * no stored type is missing: otherwise a type left out would come in
 	 * once its plugin is back.
 	 *
-	 * @param string[]      $ticked Names sent.
-	 * @param string[]|null $stored The choice stored now.
+	 * @param string[] $ticked Names sent.
 	 * @return string[]|null
 	 */
-	private static function chosen_types( array $ticked, ?array $stored ): ?array {
+	private static function chosen_types( array $ticked ): ?array {
 		$candidates = Post_Types::candidates();
 		$ticked     = array_values( array_intersect( $ticked, $candidates ) );
-		$missing    = array_values( array_diff( $stored ?? [], $candidates ) );
+		$missing    = self::missing_types();
 		if ( [] === $missing && [] !== $candidates && [] === array_diff( $candidates, $ticked ) ) {
 			return null;
 		}
 		return array_merge( $ticked, $missing );
+	}
+
+	/**
+	 * The stored post types that aren't on offer now, as while their plugin
+	 * is inactive: a save keeps them, and while any is missing, every type
+	 * on offer ticked still stores a list (chosen_types()), so the Settings
+	 * tab says later types are included only while none is.
+	 *
+	 * @return string[]
+	 */
+	public static function missing_types(): array {
+		return array_values( array_diff( self::post_types() ?? [], Post_Types::candidates() ) );
 	}
 
 	/**
