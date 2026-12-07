@@ -63,8 +63,9 @@ async function screen(
 			val: () => window.document.querySelector( selector )?.value || '',
 		};
 	};
-	// Core's post.js queues its ready callback before any plugin script runs;
-	// it binds the cancel of a save with an invalid date.
+	// Core's post.js queues its ready callback when it runs, before DOM ready;
+	// it binds the cancel of a save with an invalid date. The script queues its
+	// own only at DOM ready, so after core's, whichever script loads first.
 	window.jQuery( () =>
 		window.jQuery( '#post' ).on( 'submit', ( event ) => {
 			if ( invalidDate ) {
@@ -172,7 +173,7 @@ describe( 'the classic confirmation', () => {
 		expect( confirm ).not.toHaveBeenCalled();
 	} );
 
-	it( 'asks nothing for a save core cancels for an invalid date, whichever script loads first', async () => {
+	it( 'asks nothing for a save core cancels for an invalid date', async () => {
 		const confirm = ( window.confirm = vi.fn( () => true ) );
 		const submit = await screen(
 			{
