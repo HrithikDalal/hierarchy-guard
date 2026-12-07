@@ -160,9 +160,11 @@ final class Operations {
 	 * The job with the last mark of its kind already on the root's
 	 * subpages, as a restore of an earlier trash leaves them: the job counts
 	 * only the marks written after it, its own, so one that replaces an
-	 * older mark still counts and the older ones never do. Read under the
-	 * root's lock, just before the job is first stored, so no step of
-	 * another job on the root lands in between.
+	 * older mark still counts and the older ones never do. A restore's total
+	 * is counted here too: an offer's was counted without the lock, while
+	 * the process holding it still marked. Read under the root's lock, just
+	 * before the job is first stored, so no step of another job on the root
+	 * lands in between.
 	 *
 	 * @param array<string,mixed> $job A new job, or an offer being adopted.
 	 * @return array<string,mixed>
@@ -170,6 +172,9 @@ final class Operations {
 	public static function with_baseline( array $job ): array {
 		$key                = self::marker_key( (string) $job['type'], (int) $job['root'] );
 		$job['marks_after'] = null === $key ? 0 : Markers::last_id( $key );
+		if ( self::TYPE_RESTORE === $job['type'] ) {
+			$job['total'] = Markers::count( (int) $job['root'], Subtree::count_cap() );
+		}
 		return $job;
 	}
 
@@ -210,9 +215,10 @@ final class Operations {
 
 	/**
 	 * Whether a restore's job has counted nothing yet: a total of 0 and
-	 * nothing done. Only a restore handed to the process holding its page's
-	 * lock starts so, with no marks counted, and it may find none to bring
-	 * back; until it counts one, nothing says that work is under way.
+	 * nothing done. Only a restore whose marks no one has counted under its
+	 * page's lock yet starts so, as one offered to the process holding that
+	 * lock, and it may find none to bring back; until it counts one,
+	 * nothing says that work is under way.
 	 *
 	 * @param string|null         $action One of the Change_Log::ACTION_ constants, or null.
 	 * @param array<string,mixed> $job    Job.
