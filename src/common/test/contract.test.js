@@ -109,10 +109,7 @@ describe( 'the contract', () => {
 							)
 					)
 			)
-		).toEqual( {
-			// The Tree view's own toggle button keeps its row's title.
-			'tree/tree.js title': 2,
-		} );
+		).toEqual( {} );
 	} );
 
 	it( 'reads each data attribute by its name: no script takes a whole dataset', () => {

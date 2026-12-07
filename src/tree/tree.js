@@ -97,22 +97,15 @@ export function parentOf( row ) {
 }
 
 /**
- * A row's title, as its title link reads, without the excerpt WordPress 7.1
- * adds to an untitled page's: "(no title)", as the server names it.
+ * A row's title, as the server names the page (Overview::title()): its
+ * Hierarchy cell carries it, a loaded row's from the route.
  *
  * @param {HTMLTableRowElement} row Row.
  * @return {string} Title.
  */
 function titleOf( row ) {
-	const title = row.querySelector( `.${ contract.CORE_ROW_TITLE }` );
-	if ( ! title ) {
-		return '';
-	}
-	const text = title.cloneNode( true );
-	text.querySelectorAll( `.${ contract.CORE_EXCERPT }` ).forEach(
-		( excerpt ) => excerpt.remove()
-	);
-	return text.textContent.trim();
+	const cell = row.querySelector( `.${ contract.CLASS_CELL }` );
+	return cell ? cell.dataset.title : '';
 }
 
 /**
@@ -237,7 +230,7 @@ export function createTree( { body, data, cap, fetchChildren } ) {
 		if ( button ) {
 			button.setAttribute(
 				'aria-label',
-				treeToggleLabel( open, button.dataset.title )
+				treeToggleLabel( open, titleOf( row ) )
 			);
 			const icon = button.querySelector( '.dashicons' );
 			icon.classList.remove( OPEN, RIGHT, LEFT );
@@ -248,11 +241,10 @@ export function createTree( { body, data, cap, fetchChildren } ) {
 	/**
 	 * Puts a toggle button before a row's title.
 	 *
-	 * @param {HTMLTableRowElement} row   Row.
-	 * @param {string}              title Page title.
-	 * @param {boolean}             open  Whether the row is open.
+	 * @param {HTMLTableRowElement} row  Row.
+	 * @param {boolean}             open Whether the row is open.
 	 */
-	const addToggle = ( row, title, open ) => {
+	const addToggle = ( row, open ) => {
 		const cell = row.querySelector( `.${ contract.CORE_TITLE_COLUMN }` );
 		if ( ! cell ) {
 			return;
@@ -260,7 +252,6 @@ export function createTree( { body, data, cap, fetchChildren } ) {
 		const button = doc.createElement( 'button' );
 		button.type = 'button';
 		button.className = `button-link ${ contract.CLASS_TOGGLE }`;
-		button.dataset.title = title;
 		const icon = doc.createElement( 'span' );
 		icon.className = 'dashicons';
 		icon.setAttribute( 'aria-hidden', 'true' );
@@ -687,7 +678,7 @@ export function createTree( { body, data, cap, fetchChildren } ) {
 			} );
 			place( node );
 			if ( child.children_count > 0 && child.edit_link ) {
-				addToggle( node, child.title, false );
+				addToggle( node, false );
 			}
 			anchor.after( node );
 			anchor = node;
@@ -875,7 +866,7 @@ export function createTree( { body, data, cap, fetchChildren } ) {
 				separator.remove();
 			}
 			toggleLink.remove();
-			addToggle( row, titleOf( row ), !! cell.dataset.open );
+			addToggle( row, !! cell.dataset.open );
 		}
 	} );
 	/**

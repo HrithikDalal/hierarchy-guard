@@ -57,7 +57,9 @@ function hierarchyCell( row ) {
 		? `<a href="edit.php?post_type=page&hierarchy_guard_under=${ row.id }">${ row.children } subpages</a>`
 		: '<span aria-hidden="true">—</span>';
 	const open = row.open ? ` data-open="${ row.open }"` : '';
-	return `<td class="hierarchy_guard column-hierarchy_guard" data-colname="Hierarchy"><span class="hierarchy-guard-cell" data-children="${ row.children }" data-capped="${ row.capped ? 1 : 0 }" data-urls-change="1" data-level="${ row.level }" data-parent="${ row.parent }" data-page="1" data-position="${ row.position }" data-setsize="${ row.setsize }"${ open }>${ toggle ? toggleLink( row ) : '' }${ count }${ row.extra }</span></td>`;
+	// The title the server names the page by, Overview::title(), escaped for the attribute: the link's own unless a test gives it.
+	const name = undefined === row.name ? row.title : row.name;
+	return `<td class="hierarchy_guard column-hierarchy_guard" data-colname="Hierarchy"><span class="hierarchy-guard-cell" data-children="${ row.children }" data-capped="${ row.capped ? 1 : 0 }" data-urls-change="1" data-title="${ name }" data-level="${ row.level }" data-parent="${ row.parent }" data-page="1" data-position="${ row.position }" data-setsize="${ row.setsize }"${ open }>${ toggle ? toggleLink( row ) : '' }${ count }${ row.extra }</span></td>`;
 }
 
 /**
@@ -66,6 +68,7 @@ function hierarchyCell( row ) {
  * @param {Object}  fields          Row.
  * @param {number}  fields.id       Post ID.
  * @param {string}  fields.title    Title.
+ * @param {string}  fields.name     The cell's data-title, when it isn't the title.
  * @param {number}  fields.level    Level, from 0.
  * @param {number}  fields.parent   Parent ID.
  * @param {number}  fields.children Live subpages, at most the cap.

@@ -131,9 +131,6 @@ final class ContractTest extends WP_UnitTestCase {
 			'CORE_SLUG_FIELD'       => '//*[@id="inline-edit"]//input[@name="' . Contract::CORE_SLUG_FIELD . '"]',
 			'CORE_PARENT_FIELD'     => '//*[@id="inline-edit"]//select[@name="' . Contract::CORE_PARENT_FIELD . '"]',
 			'CORE_SAVE_BAR'         => '//*[@id="inline-edit"]//*[' . $class( Contract::CORE_SAVE_BAR ) . '] | //*[@id="' . Contract::CORE_BULK_EDIT . '"]//*[' . $class( Contract::CORE_SAVE_BAR ) . ']',
-			// The row's hidden data, and the raw title in it.
-			'CORE_INLINE_DATA'      => '//*[@id="' . Contract::CORE_INLINE_DATA . $about . '"]',
-			'CORE_TITLE_DATA'       => '//*[@id="' . Contract::CORE_INLINE_DATA . $about . '"]/*[' . $class( Contract::CORE_TITLE_DATA ) . '][.="About"]',
 			// The row actions, the Trash link in them, and the separator after each action but the last.
 			'CORE_ROW_ACTIONS'      => $actions . '/span',
 			'CORE_TRASH_ACTION'     => $actions . '/span[' . $class( Contract::CORE_TRASH_ACTION ) . ']/a',
@@ -191,21 +188,11 @@ final class ContractTest extends WP_UnitTestCase {
 			// Each cell but the checkbox's names its column after the prefix; a hidden column's cell is marked so.
 			'CORE_COLUMN'        => '//tr/*[self::td or self::th][starts-with(@class, "' . Contract::CORE_COLUMN . '") or contains(@class, " ' . Contract::CORE_COLUMN . '")]',
 			'CORE_HIDDEN_COLUMN' => '//tr/td[' . $class( Contract::CORE_COLUMN . 'author' ) . '][' . $class( Contract::CORE_HIDDEN_COLUMN ) . ']',
-			// The excerpt WordPress 7.1 and later add to an untitled page's title link; older cores print none, so the Tree view has none to take out.
-			'CORE_EXCERPT'       => '//a[' . $class( Contract::CORE_ROW_TITLE ) . ']/span[' . $class( Contract::CORE_EXCERPT ) . ']',
 		];
 		foreach ( $cells as $name => $query ) {
 			$found[ $name ] = ( new DOMXPath( $untitled_row ) )->query( $query )->length;
 		}
 		$queries += $cells;
-		$excerpts = version_compare( get_bloginfo( 'version' ), '7.1', '>=' ) ? 1 : 0;
-
-		// What the Tree view reads as the untitled page's title, on every core: the link's text without the excerpt.
-		$link = ( new DOMXPath( $untitled_row ) )->query( '//a[' . $class( Contract::CORE_ROW_TITLE ) . ']' )->item( 0 );
-		foreach ( ( new DOMXPath( $untitled_row ) )->query( './span[' . $class( Contract::CORE_EXCERPT ) . ']', $link ) as $excerpt ) {
-			$link->removeChild( $excerpt );
-		}
-		$this->assertSame( '(no title)', trim( $link->textContent ) ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOMNode's own property.
 
 		// Names only core's Quick Edit script makes: found in its source, as each is written there.
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Core's own script file.
@@ -268,8 +255,6 @@ final class ContractTest extends WP_UnitTestCase {
 				'CORE_SLUG_FIELD'         => 1,
 				'CORE_PARENT_FIELD'       => 1,
 				'CORE_SAVE_BAR'           => 2,
-				'CORE_INLINE_DATA'        => 1,
-				'CORE_TITLE_DATA'         => 1,
 				'CORE_ROW_ACTIONS'        => 5,
 				'CORE_TRASH_ACTION'       => 1,
 				'CORE_ACTION_SEPARATOR'   => 4,
@@ -284,7 +269,6 @@ final class ContractTest extends WP_UnitTestCase {
 				'CORE_PARENT_ID'          => 1,
 				'CORE_COLUMN'             => 4,
 				'CORE_HIDDEN_COLUMN'      => 1,
-				'CORE_EXCERPT'            => $excerpts,
 				'CORE_BULK_REMOVE'        => 1,
 				'CORE_SET_BULK'           => 2,
 				'CORE_OPEN_EDITOR'        => 2,

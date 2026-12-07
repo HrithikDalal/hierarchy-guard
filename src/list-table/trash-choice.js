@@ -2,10 +2,8 @@
  * What the trash dialog sends and shows, kept out of the component so it can
  * be tested.
  */
-import { __ } from '@wordpress/i18n';
 import config from '../common/config';
 import contract from '../common/contract.json';
-import { decodeReferences } from '../common/entities';
 import {
 	bulkSentence,
 	initialSentence,
@@ -209,50 +207,16 @@ export function showsDenied( preview, policy ) {
 }
 
 /**
- * A row title without the dashes WordPress 6.6 prints inside the title link
- * to show a subpage's level: each an em dash and a space. A title that is
- * only dashes stays as it is.
- *
- * @param {string} text The title link's text.
- * @return {string} Title.
- */
-export function plainTitle( text ) {
-	const raw = String( text ).trim();
-	const title = raw.replace( /^(?:— )+/, '' ).trim();
-	return '' !== title ? title : raw;
-}
-
-/**
- * A row's title. Core prints the raw title in the row's Quick Edit data for
- * anyone who may edit the page, escaped once more, so a stored entity reads
- * as text, and only one PHP decodes; an emoji wp-emoji turned into an image
- * reads as its alt, as in core's Quick Edit. An empty raw title means the
- * page has none. Without the Quick Edit data the title link's text is read.
+ * A row's title, as the server names the page (Overview::title(), the
+ * preview's own): its Hierarchy cell carries it.
  *
  * @param {Document} doc The document.
  * @param {number}   id  Post ID.
  * @return {string} Title, or '' when the row is not on the screen.
  */
 export function rowTitle( doc, id ) {
-	const raw = doc.querySelector(
-		`#${ contract.CORE_INLINE_DATA }${ id } .${ contract.CORE_TITLE_DATA }`
+	const cell = doc.querySelector(
+		`#${ contract.CORE_ROW_ID }${ id } .${ contract.CLASS_CELL }`
 	);
-	if ( raw ) {
-		const node = raw.cloneNode( true );
-		node.querySelectorAll( 'img' ).forEach( ( img ) =>
-			img.replaceWith( img.alt )
-		);
-		const stored = node.textContent.trim();
-		// As _draft_or_post_title()'s empty() on the stored title: "0" is no title either, "&#48;" is one.
-		if ( '' === stored || '0' === stored ) {
-			return __( '(no title)', 'hierarchy-guard' );
-		}
-		// As the preview's titles are, by PHP's html_entity_decode(): a browser
-		// would also decode a legacy name with no semicolon, and HTML5's names.
-		return decodeReferences( stored );
-	}
-	const link = doc.querySelector(
-		`#${ contract.CORE_ROW_ID }${ id } .${ contract.CORE_ROW_TITLE }`
-	);
-	return link ? plainTitle( link.textContent ) : '';
+	return cell ? cell.dataset.title : '';
 }

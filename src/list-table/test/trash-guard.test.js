@@ -56,7 +56,7 @@ function render( {
 							ticked.includes( row.id ) ? ' checked' : ''
 						}></th><td class="column-title"><strong><a class="row-title" href="#">${ row.title }</a></strong><div class="row-actions"><span class="edit"><a href="post.php?post=${ row.id }&amp;action=edit">Edit</a> | </span><span class="trash"><a href="http://localhost/wp-admin/post.php?post=${ row.id }&amp;action=trash&amp;_wpnonce=abc" class="submitdelete">Trash</a></span></div></td><td><span class="hierarchy-guard-cell" data-children="${ row.children }" data-capped="${
 							row.capped ? 1 : 0
-						}" data-policy="keep"></span></td></tr>`
+						}" data-policy="keep" data-title="${ row.title }"></span></td></tr>`
 				)
 				.join( '' ) }</tbody></table>
 			<div class="tablenav bottom">
