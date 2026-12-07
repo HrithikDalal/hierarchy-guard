@@ -1,0 +1,211 @@
+<?php
+/**
+ * Deleting the plugin removes what it stores.
+ *
+ * @package HierarchyGuard
+ */
+
+declare( strict_types=1 );
+
+namespace HierarchyGuard\Tests;
+
+use HierarchyGuard\Admin\Notices;
+use HierarchyGuard\Batch\Queue;
+use HierarchyGuard\Compat\Yoast;
+use HierarchyGuard\Ledger;
+use HierarchyGuard\Meta_Guard;
+use HierarchyGuard\Plugin;
+use HierarchyGuard\Recent_Records;
+use HierarchyGuard\Root_List;
+use HierarchyGuard\Settings;
+use HierarchyGuard\Trash\Change_Log;
+use HierarchyGuard\Trash\Markers;
+use HierarchyGuard\Trash\Operations;
+use WP_UnitTestCase;
+
+/**
+ * Each test runs in a process of its own, because uninstall.php needs
+ * WP_UNINSTALL_PLUGIN defined.
+ *
+ * @coversNothing
+ */
+final class UninstallTest extends WP_UnitTestCase {
+
+	private const NAMED_OPTIONS = [
+		Settings::OPTION,
+		Plugin::VERSION_OPTION,
+		Plugin::NETWORK_OPTION,
+		Recent_Records::OPTION,
+		Recent_Records::STATE,
+		Root_List::OPTION,
+		Root_List::TARGETS,
+		Queue::STEPPING,
+	];
+
+	private const HOOKS = [ Queue::HOOK, Queue::WATCHDOG, Recent_Records::REBUILD_HOOK, Yoast::HOOK ];
+
+	/**
+	 * @runInSeparateProcess
+	 * @preserveGlobalState disabled
+	 */
+	public function test_deleting_the_plugin_removes_what_it_stores(): void {
+		$seeded = $this->seed();
+		$other  = self::factory()->user->create();
+		update_user_meta( $seeded['user'], 'dismissed_wp_pointers', 'wp496_privacy,' . Notices::NUDGE_POINTER );
+		update_user_meta( $other, 'dismissed_wp_pointers', 'wp496_privacy' );
+		require_once __DIR__ . '/stubs/action-scheduler.php';
+		Action_Scheduler_Stub::reset();
+		Action_Scheduler_Stub::$on = true;
+		as_enqueue_async_action( Queue::HOOK );
+
+		$this->uninstall();
+
+		$this->assert_removed( $seeded );
+		$this->assertSame( [], Action_Scheduler_Stub::$queued, 'Action Scheduler actions are cancelled.' );
+		$this->assertSame( 'wp496_privacy', get_user_meta( $seeded['user'], 'dismissed_wp_pointers', true ), 'Only the nudge leaves the dismissed pointers.' );
+		$this->assertSame( 'wp496_privacy', get_user_meta( $other, 'dismissed_wp_pointers', true ) );
+		Action_Scheduler_Stub::reset();
+	}
+
+	/**
+	 * @runInSeparateProcess
+	 * @preserveGlobalState disabled
+	 */
+	public function test_deleting_the_plugin_cleans_every_site_of_a_network(): void {
+		if ( ! is_multisite() ) {
+			$this->markTestSkipped( 'Multisite only: run with npm run test:php:multisite.' );
+		}
+		$main = $this->seed();
+		$site = self::factory()->blog->create();
+		switch_to_blog( $site );
+		$sub = $this->seed();
+		restore_current_blog();
+
+		$this->uninstall();
+
+		$this->assert_removed( $main );
+		switch_to_blog( $site );
+		$this->assert_removed( $sub );
+		restore_current_blog();
+	}
+
+	/**
+	 * Stores, on the current site, each kind of data the plugin keeps, with
+	 * the plugin's own writers and key helpers, plus data that must stay.
+	 *
+	 * @return array{root:int,child:int,user:int}
+	 */
+	private function seed(): array {
+		$root  = self::factory()->post->create( [ 'post_type' => 'page' ] );
+		$child = self::factory()->post->create(
+			[
+				'post_type'   => 'page',
+				'post_parent' => $root,
+			]
+		);
+		$user  = self::factory()->user->create();
+
+		update_option( Settings::OPTION, [ Settings::KEY_TRASH_POLICY => Settings::POLICY_KEEP ] );
+		update_option( Plugin::VERSION_OPTION, HIERARCHY_GUARD_VERSION );
+		update_option( Plugin::NETWORK_OPTION, 1 );
+		update_option( Recent_Records::OPTION, [ 'page' => [ 1 ] ] );
+		update_option( Recent_Records::STATE, 'building' );
+		update_option( Root_List::OPTION, [ 'page' => [ 'old-root' ] ] );
+		update_option( Root_List::TARGETS, [ 'page' => [ 'old-root' => [ 'code' => 301 ] ] ] );
+		$this->seed_jobs( $root, $user );
+		$this->seed_meta( $root, $child );
+		update_option( 'blogdescription', 'Kept' );
+
+		wp_schedule_single_event( time() + HOUR_IN_SECONDS, Queue::HOOK );
+		wp_schedule_single_event( time() + DAY_IN_SECONDS, Recent_Records::REBUILD_HOOK );
+		wp_schedule_single_event( time(), Yoast::HOOK );
+		foreach ( self::HOOKS as $hook ) {
+			$this->assertNotFalse( wp_next_scheduled( $hook ), "Precondition: {$hook} is scheduled." );
+		}
+		return compact( 'root', 'child', 'user' );
+	}
+
+	/**
+	 * A job slot, an offer, a lock, the stepping note and the change records.
+	 *
+	 * @param int $root Root page.
+	 * @param int $user User.
+	 */
+	private function seed_jobs( int $root, int $user ): void {
+		$jobs = new Queue();
+		$job  = Operations::new_job( Operations::TYPE_REPARENT, $root, 'page', $user, [ 'to' => 0 ] );
+		$jobs->save( $job );
+		$jobs->offer( $job );
+		$this->assertGreaterThan( 0, $jobs->lock( $root ), 'Precondition: the lock is taken.' );
+		$jobs->mark_stepping( $root, [] );
+		set_transient( Change_Log::key( $user ), [ 'change' => 'seeded' ], Change_Log::TTL );
+		set_transient( Change_Log::job_key( $user, $root ), [ 'change' => 'seeded' ], Change_Log::TTL );
+	}
+
+	/**
+	 * A ledger entry and its override, the trash markers, the aliases and
+	 * Yoast's pending flag, plus a meta row that must stay. Reads the meta
+	 * back, so the post meta cache holds it.
+	 *
+	 * @param int $root  Root page.
+	 * @param int $child Subpage.
+	 */
+	private function seed_meta( int $root, int $child ): void {
+		Meta_Guard::writing(
+			static function () use ( $root, $child ): void {
+				add_post_meta( $child, Ledger::key( 'page', 'old-root/child' ), 'old-root/child', true );
+				add_post_meta( $child, Ledger::target_key( 'page', 'old-root/child' ), 'https://example.org/', true );
+				add_post_meta( $child, Markers::moved_key( $root ), '1', true );
+				add_post_meta( $child, Markers::trashed_key( $root ), 'publish', true );
+				add_post_meta( $root, Markers::ALIASES, [ 'old-root' ], true );
+				add_post_meta( $child, Yoast::PENDING, '1', true );
+			}
+		);
+		add_post_meta( $child, '_keep', 'kept', true );
+		$this->assertCount( 5, $this->own_keys( $child ), 'Precondition: the subpage holds five of the plugin\'s keys.' );
+		$this->assertCount( 1, $this->own_keys( $root ) );
+	}
+
+	/**
+	 * Runs uninstall.php as core does on delete.
+	 */
+	private function uninstall(): void {
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Core's constant, as uninstall_plugin() defines it.
+		define( 'WP_UNINSTALL_PLUGIN', plugin_basename( HIERARCHY_GUARD_FILE ) );
+		require dirname( __DIR__, 2 ) . '/uninstall.php';
+	}
+
+	/**
+	 * Asserts the current site holds nothing of the plugin's, and keeps what
+	 * isn't the plugin's.
+	 *
+	 * @param array{root:int,child:int,user:int} $seeded What seed() stored.
+	 */
+	private function assert_removed( array $seeded ): void {
+		global $wpdb;
+		foreach ( self::NAMED_OPTIONS as $name ) {
+			$this->assertSame( 'gone', get_option( $name, 'gone' ), "{$name} is deleted." );
+		}
+		$this->assertFalse( get_transient( Change_Log::key( $seeded['user'] ) ) );
+		$this->assertFalse( get_transient( Change_Log::job_key( $seeded['user'], $seeded['root'] ) ) );
+		$this->assertSame( [], $wpdb->get_col( $wpdb->prepare( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s", '%' . $wpdb->esc_like( 'hierarchy_guard' ) . '%' ) ), 'No option row of the plugin is left.' );
+		$this->assertSame( '0', $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->postmeta} WHERE meta_key LIKE %s", $wpdb->esc_like( Meta_Guard::PREFIX ) . '%' ) ), 'No post meta row of the plugin is left.' );
+		$this->assertSame( [], $this->own_keys( $seeded['child'] ), 'The post meta cache is cleared.' );
+		$this->assertSame( [], $this->own_keys( $seeded['root'] ) );
+		foreach ( self::HOOKS as $hook ) {
+			$this->assertFalse( wp_next_scheduled( $hook ), "{$hook} is unscheduled." );
+		}
+		$this->assertSame( 'kept', get_post_meta( $seeded['child'], '_keep', true ) );
+		$this->assertSame( 'Kept', get_option( 'blogdescription' ) );
+	}
+
+	/**
+	 * The plugin's meta keys on a post, read through the post meta cache.
+	 *
+	 * @param int $post_id Post ID.
+	 * @return string[]
+	 */
+	private function own_keys( int $post_id ): array {
+		return array_values( preg_grep( '/^' . preg_quote( Meta_Guard::PREFIX, '/' ) . '/', array_keys( (array) get_post_meta( $post_id ) ) ) );
+	}
+}
