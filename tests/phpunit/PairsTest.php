@@ -2209,6 +2209,17 @@ final class PairsTest extends WP_UnitTestCase {
 		$this->assertSame( '/docs/handbook/', $this->served_on_request( 'docs/guide' ), 'With no rule for the type yet the request is a 404, and the server tries the type whose prefix starts the path first.' );
 	}
 
+	public function test_an_old_url_the_author_rule_takes_is_not_listed_though_the_server_redirects_it(): void {
+		$this->use_permalinks( '/%postname%/' );
+		$author = $this->page( 'author' );
+		$this->page( 'jane', $author );
+
+		$lines = $this->lines( $this->pairs->collect_change( $this->rename( $author, 'people' ) ) );
+
+		$this->assertSame( [ '/author/ -> /people/' ], $lines, 'WordPress hands /author/jane/ to the author rule, which the 404 model does not look into.' );
+		$this->assertSame( '/people/jane/', $this->served_on_request( 'author/jane' ), 'With no user jane it is a 404, and the server redirects it.' );
+	}
+
 	public function test_an_old_url_a_type_s_rewrite_rule_takes_is_not_listed(): void {
 		$lines = $this->lines( $this->pairs->collect_change( $this->docs_beside_pages( true ) ) );
 
