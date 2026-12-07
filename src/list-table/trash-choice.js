@@ -207,6 +207,25 @@ export function showsDenied( preview, policy ) {
 }
 
 /**
+ * The Move to Trash button's state: it waits for the preview, or its
+ * failure; once pressed it reads as busy and unavailable but stays
+ * focusable, so the keyboard stays in the dialog while the trash runs, and
+ * the dialog ignores another press.
+ *
+ * @param {Object|null} preview The preview, once it came.
+ * @param {boolean}     failed  Whether the preview failed.
+ * @param {boolean}     busy    Whether the trash is on its way.
+ * @return {{disabled: boolean, 'aria-disabled': (true|undefined), isBusy: boolean}} The button's props.
+ */
+export function confirmButton( preview, failed, busy ) {
+	return {
+		disabled: ! preview && ! failed && ! busy,
+		'aria-disabled': busy || undefined,
+		isBusy: busy,
+	};
+}
+
+/**
  * A row's title, as the server names the page (Overview::title(), the
  * preview's own): its Hierarchy cell carries it.
  *
