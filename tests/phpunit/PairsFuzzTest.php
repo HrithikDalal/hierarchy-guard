@@ -1040,9 +1040,9 @@ final class PairsFuzzTest extends WP_UnitTestCase {
 		foreach ( $collected['unresolved'] as $row ) {
 			$old = (string) $row['old'];
 			++self::$requests;
-			$got = $this->request( $server, $old, $status, $type );
+			$got = $this->request( $server, $old, $status, $type, $is_404 );
 			$this->tally( 'rows checked ' . $row['reason'] );
-			$line = $this->row_contradiction( (string) $row['reason'], $got, Live_Model::is_404( $old, $type ) );
+			$line = $this->row_contradiction( (string) $row['reason'], $got, $is_404 );
 			if ( '' !== $line && ! ( Pairs::REASON_IN_USE === $row['reason'] && $this->another_rule_first( $old, $type ) ) ) {
 				$out[] = sprintf( 'R: %s shows /%s/ as %s, but %s', $name, Rules::request_path( $type, $old ), $row['reason'], $line );
 			}
@@ -1055,7 +1055,7 @@ final class PairsFuzzTest extends WP_UnitTestCase {
 	 *
 	 * @param string $reason One of Pairs::REASONS.
 	 * @param string $got    Where a request for its old URL is redirected, or an empty string.
-	 * @param bool   $is_404 Whether the 404 model says the request is a 404.
+	 * @param bool   $is_404 Whether WordPress answered the request with a 404.
 	 * @return string
 	 */
 	private function row_contradiction( string $reason, string $got, bool $is_404 ): string {
@@ -1309,13 +1309,16 @@ final class PairsFuzzTest extends WP_UnitTestCase {
 	/**
 	 * Where the Server redirects a logged-out request for a path, on a real main query.
 	 *
-	 * @param Server   $server Server.
-	 * @param string   $path   Normalized path.
-	 * @param int|null $status Set to the redirect's status, 0 for none.
+	 * @param Server    $server Server.
+	 * @param string    $path   Normalized path.
+	 * @param int|null  $status Set to the redirect's status, 0 for none.
+	 * @param string    $type   Post type the path is of.
+	 * @param bool|null $is_404 Set to whether WordPress answered the request with a 404, which alone reaches the Server.
 	 * @return string The target relative to the home URL, a URL on another site as it is, or an empty string for none.
 	 */
-	private function request( Server $server, string $path, ?int &$status = null, string $type = 'page' ): string {
+	private function request( Server $server, string $path, ?int &$status = null, string $type = 'page', ?bool &$is_404 = null ): string {
 		$this->go_to( Paths::url( $type, $path ) );
+		$is_404 = is_404();
 		$target = $server->target_for_current_request();
 		$status = null === $target ? 0 : (int) $target['status'];
 		if ( null === $target ) {
