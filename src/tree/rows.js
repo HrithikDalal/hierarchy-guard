@@ -197,16 +197,14 @@ function titleWithDescription( doc, child, context ) {
 
 /**
  * The post states after the title, as core prints them: " — " then each
- * state, comma-separated; a state that isn't Published by default.
+ * state, comma-separated, as the route reads them from get_post_states().
  *
  * @param {Document}    doc    The document.
  * @param {HTMLElement} strong The title's strong.
  * @param {Object}      child  The subpage from the route.
  */
 function appendStates( doc, strong, child ) {
-	const states =
-		child.states ||
-		( 'publish' !== child.status ? [ child.status_label ] : [] );
+	const states = child.states;
 	if ( ! states.length ) {
 		return;
 	}
@@ -422,7 +420,7 @@ export function childRow( template, child, context ) {
 		doc,
 		'tr',
 		[
-			...( child.classes || [ `status-${ child.status }` ] ),
+			...child.classes,
 			`level-${ context.level }`,
 			'hierarchy-guard-loaded',
 			...( child.locked_by ? [ 'wp-locked' ] : [] ),
