@@ -102,14 +102,25 @@ function Overview( { data } ) {
 							{ data.children.map( ( child ) => (
 								<li key={ child.id }>
 									<Title item={ child } />
-									{ 'publish' !== child.status &&
-										' — ' + child.status_label }
-									{ child.children_count > 0 &&
-										' · ' +
-											subpagesLabel(
+									{ 'publish' !== child.status && (
+										<>
+											<span aria-hidden="true">
+												{ ' — ' }
+											</span>
+											{ child.status_label }
+										</>
+									) }
+									{ child.children_count > 0 && (
+										<>
+											<span aria-hidden="true">
+												{ ' · ' }
+											</span>
+											{ subpagesLabel(
 												child.children_count,
 												child.children_capped
 											) }
+										</>
+									) }
 								</li>
 							) ) }
 						</ul>
