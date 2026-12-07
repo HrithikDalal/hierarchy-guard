@@ -517,22 +517,6 @@ final class TrashHandlerTest extends WP_UnitTestCase {
 		$this->assertSame( $this->ids['about'], (int) get_post( $this->ids['history'] )->post_parent );
 	}
 
-	public function test_an_inline_step_has_a_run_asked_for_before_it_starts_in_case_the_request_dies_mid_step(): void {
-		$during = [];
-		add_action(
-			'hierarchy_guard_children_reparented',
-			function () use ( &$during ): void {
-				$during[] = wp_next_scheduled( Queue::HOOK );
-			}
-		);
-
-		wp_trash_post( $this->ids['about'] );
-
-		$this->assertCount( 1, $during, 'Precondition: one step moved the subpages.' );
-		$this->assertNotFalse( $during[0], 'A request that dies here leaves its job a run, not only the watchdog an hour ahead.' );
-		$this->assertLessThanOrEqual( time() + Queue::LOCK_TTL, $during[0], 'Due by the time the lock expires.' );
-	}
-
 	public function test_large_subtrees_move_in_background_batches(): void {
 		add_filter( 'hierarchy_guard_batch_threshold', static fn(): int => 2 );
 		$this->more_subpages( [ 'a', 'b', 'c' ] );
@@ -570,10 +554,6 @@ final class TrashHandlerTest extends WP_UnitTestCase {
 	 */
 	private function assert_finished_inline( string $message ): void {
 		$this->assertNull( $this->queue->load( $this->ids['about'] ), $message );
-		// The run the inline step asked for, in case the request died, finds nothing left and clears itself.
-		$this->assertTrue( $this->queue->is_scheduled(), $message );
-		$this->processor()->handle();
-		$this->assertSame( [], $this->queue->roots(), $message );
 		$this->assertFalse( $this->queue->is_scheduled(), $message );
 		$this->assertFalse( $this->change()['roots'][ $this->ids['about'] ]['job'], $message );
 	}

@@ -584,12 +584,7 @@ final class Trash_Handler {
 	/**
 	 * The job's first step, within what is left of this request's budget;
 	 * none when the budget is spent or the work is not to be done inline. A
-	 * step that throws is recorded as failed (Change_Log::run_step()). A run
-	 * is asked for before the step, so a request that dies mid-step, past
-	 * what a finally can do, leaves its job more than the watchdog an hour
-	 * ahead: that run finds the root locked and is due again when the lock
-	 * expires (Processor). A step that ends asks for a run now, which this
-	 * one already is, so the run costs one cron write either way.
+	 * step that throws is recorded as failed (Change_Log::run_step()).
 	 *
 	 * @param array<string,mixed> $job    Job, with its change.
 	 * @param bool                $inline Whether to do any work in this request.
@@ -601,7 +596,6 @@ final class Trash_Handler {
 		if ( $moves < 1 && $calls < 1 ) {
 			return $job;
 		}
-		$this->queue->schedule();
 		$job                   = $this->log->run_step( $job, fn( array $job ): array => Ledger::deferred( fn() => $this->operations->step( $job, $moves, $calls ) ) );
 		$this->spent['moves'] += (int) $job['work']['moves'];
 		$this->spent['calls'] += (int) $job['work']['calls'];
