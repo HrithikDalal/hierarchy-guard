@@ -284,7 +284,8 @@ final class Pairs {
 	 * Each pair is checked by Batch_Resolver::served(), the one owner of
 	 * whether the server sends it, whoever holds its old path now: a 404 at
 	 * the old path by the 404 model, rewritten round by round to that page,
-	 * with no type the server tries first taking it. A published page at the
+	 * with no type the server tries first taking it, nor, when this type's
+	 * own answer leads nowhere, a type tried after it. A published page at the
 	 * old path, as under a hidden page there now, is reached before any
 	 * redirect. What the resolver does not serve is not listed. A block's own
 	 * old path that something is shown at is in use.
