@@ -33,10 +33,12 @@ use WP_UnitTestCase;
 
 /**
  * Each history starts from Company › { About › { Team › Leadership, History },
- * Services } and a top-level Studio › Guide, all published, beside the docs
- * Manual › Intro: posts of a hierarchical custom type whose rewrite prefix is
- * Studio's path, with its rules flushed, so its rule takes every URL under
- * /studio/ and Manual sits at /studio/guide/, Guide's URL. It runs a few
+ * Services } and a top-level Studio, all published. On even seeds Studio has
+ * a subpage Guide, beside the docs Manual › Intro: posts of a hierarchical
+ * custom type whose rewrite prefix is Studio's path, with its rules flushed,
+ * so its rule takes every URL under /studio/ and Manual sits at
+ * /studio/guide/, Guide's URL. On odd seeds there are no docs, so no URL
+ * under /studio/ is left out of the page checks. It runs a few
  * random renames, moves, moves with a rename in one save, new pages, trashes,
  * restores and deletes, each in a request of its own and small enough to run
  * inline. It also makes pages drafts or private, published subpages under
@@ -272,8 +274,8 @@ final class PairsFuzzTest extends WP_UnitTestCase {
 		Post_Types::reset();
 		Harness::new_request();
 		$this->set_permalink_structure( '/%postname%/' );
-		$this->docs_type();
-		$this->admin = self::factory()->user->create( [ 'role' => 'administrator' ] );
+		$this->rules_top = $GLOBALS['wp_rewrite']->extra_rules_top;
+		$this->admin     = self::factory()->user->create( [ 'role' => 'administrator' ] );
 		wp_set_current_user( $this->admin );
 		// A restored page comes back with the status it had, so every page stays published.
 		add_filter( 'wp_untrash_post_status', 'wp_untrash_post_set_previous_status', 10, 3 );
@@ -300,7 +302,6 @@ final class PairsFuzzTest extends WP_UnitTestCase {
 	 */
 	private function docs_type(): void {
 		global $wp_rewrite;
-		$this->rules_top = $wp_rewrite->extra_rules_top;
 		register_post_type(
 			self::DOCS,
 			[
@@ -353,8 +354,12 @@ final class PairsFuzzTest extends WP_UnitTestCase {
 		$this->make( 'Leadership', 'leadership', $team );
 		$this->make( 'History', 'history', $about );
 		$this->make( 'Services', 'services', $company );
-		$this->make( 'Guide', 'guide', $this->make( 'Studio', 'studio' ) );
-		$this->doc( 'Intro', 'intro', $this->doc( 'Manual', 'guide' ) );
+		$studio = $this->make( 'Studio', 'studio' );
+		if ( 0 === $seed % 2 ) {
+			$this->docs_type();
+			$this->make( 'Guide', 'guide', $studio );
+			$this->doc( 'Intro', 'intro', $this->doc( 'Manual', 'guide' ) );
+		}
 		$this->remember();
 
 		for ( $i = 0; $i < self::STEPS; $i++ ) {
@@ -529,9 +534,12 @@ final class PairsFuzzTest extends WP_UnitTestCase {
 	/**
 	 * Makes a published doc a draft, or publishes a draft doc again.
 	 *
-	 * @return string What it did.
+	 * @return string|null What it did, or null when there are no docs.
 	 */
-	private function toggle_doc(): string {
+	private function toggle_doc(): ?string {
+		if ( [] === $this->docs ) {
+			return null;
+		}
 		$id     = $this->pick( array_keys( $this->docs ) );
 		$status = 'publish' === get_post_status( $id ) ? 'draft' : 'publish';
 		wp_update_post(
