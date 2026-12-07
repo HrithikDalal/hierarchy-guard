@@ -551,13 +551,12 @@ final class Ledger {
 
 		return self::looked_up(
 			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Seek on the meta_key index that stops at the first page in the trash; only for a 404.
-			static fn(): bool => null !== $wpdb->get_var(
-				$wpdb->prepare(
-					"SELECT 1 FROM {$wpdb->postmeta} pm INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id WHERE pm.meta_key = %s AND p.post_type = %s AND p.post_status = 'trash' LIMIT 1",
-					self::key( $post_type, $path ),
-					$post_type
-				)
-			)
+			$wpdb->prepare(
+				"SELECT 1 FROM {$wpdb->postmeta} pm INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id WHERE pm.meta_key = %s AND p.post_type = %s AND p.post_status = 'trash' LIMIT 1",
+				self::key( $post_type, $path ),
+				$post_type
+			),
+			static fn( array $rows ): bool => [] !== $rows
 		);
 	}
 
@@ -579,13 +578,12 @@ final class Ledger {
 
 		$ids = self::looked_up(
 			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Seek on the meta_key index, bounded by the holders of one path; only for a 404.
-			static fn(): array => $wpdb->get_col(
-				$wpdb->prepare(
-					"SELECT pm.post_id FROM {$wpdb->postmeta} pm INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id WHERE pm.meta_key = %s AND p.post_type = %s AND p.post_status = 'trash'",
-					self::key( $post_type, $path ),
-					$post_type
-				)
-			)
+			$wpdb->prepare(
+				"SELECT pm.post_id FROM {$wpdb->postmeta} pm INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id WHERE pm.meta_key = %s AND p.post_type = %s AND p.post_status = 'trash'",
+				self::key( $post_type, $path ),
+				$post_type
+			),
+			static fn( array $rows ): array => array_column( $rows, 'post_id' )
 		);
 
 		return array_values( array_unique( array_map( 'intval', $ids ) ) );
@@ -611,13 +609,12 @@ final class Ledger {
 
 		return self::looked_up(
 			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Seek on the meta_key index that stops at the newest entry; only for a 404.
-			static fn(): bool => 'trash' === $wpdb->get_var(
-				$wpdb->prepare(
-					"SELECT p.post_status FROM {$wpdb->postmeta} pm INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id WHERE pm.meta_key = %s AND p.post_type = %s ORDER BY pm.meta_id DESC LIMIT 1",
-					self::key( $post_type, $path ),
-					$post_type
-				)
-			)
+			$wpdb->prepare(
+				"SELECT p.post_status FROM {$wpdb->postmeta} pm INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id WHERE pm.meta_key = %s AND p.post_type = %s ORDER BY pm.meta_id DESC LIMIT 1",
+				self::key( $post_type, $path ),
+				$post_type
+			),
+			static fn( array $rows ): bool => 'trash' === ( $rows[0]['post_status'] ?? null )
 		);
 	}
 
@@ -649,7 +646,7 @@ final class Ledger {
 		}
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Point lookup on the post_id index, one row; cached below.
-		$read   = self::looked_up( static fn(): array => [ $wpdb->get_var( $wpdb->prepare( "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s LIMIT 1", $holder, self::target_key( $post_type, $path ) ) ) ] );
+		$read   = self::looked_up( $wpdb->prepare( "SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s LIMIT 1", $holder, self::target_key( $post_type, $path ) ), static fn( array $rows ): array => [ $rows[0]['meta_value'] ?? null ] );
 		$target = null === $read[0] ? null : maybe_unserialize( (string) $read[0] );
 		// phpcs:ignore WordPressVIPMinimum.Performance.LowExpiryCacheTime.CacheTimeUndetermined -- CACHE_TTL is 12 hours, well above 300 seconds.
 		wp_cache_set( $cache_key, [ 'target' => $target ], self::CACHE_GROUP, self::CACHE_TTL );
@@ -735,38 +732,37 @@ final class Ledger {
 		global $wpdb;
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Range on the meta_key index, LIMIT 1; on activation, after an update, uncached once per daily rebuild from WP-Cron, and cached by has_any_record().
-		return self::checked( static fn(): bool => null !== $wpdb->get_var( $wpdb->prepare( "SELECT 1 FROM {$wpdb->postmeta} WHERE meta_key LIKE %s LIMIT 1", $wpdb->esc_like( self::KEY_PREFIX ) . '%' ) ) );
+		return self::checked( $wpdb->prepare( "SELECT 1 FROM {$wpdb->postmeta} WHERE meta_key LIKE %s LIMIT 1", $wpdb->esc_like( self::KEY_PREFIX ) . '%' ), static fn( array $rows ): bool => [] !== $rows );
 	}
 
 	/**
-	 * What a read of the database returned, or null when its query failed:
-	 * the ledger's one place that tells a read that failed from one that
-	 * found nothing, so its caller keeps what it holds rather than act on an
-	 * answer it never got. The ledger and the newest-records list read
-	 * through it; Option_Writer stops on the same check for the rows it
-	 * writes.
+	 * What a read of the database gave, or null when its query failed
+	 * (Database_Read::rows()): so its caller keeps what it holds rather than
+	 * act on an answer it never got. The ledger and the newest-records list
+	 * read through it.
 	 *
-	 * @param callable $read Runs one query through $wpdb and returns what the caller reads from it, never null.
-	 * @return mixed|null Null when the database reported an error.
+	 * @param string   $sql  A prepared SELECT.
+	 * @param callable $read Takes its rows, each an array by column, and returns what the caller reads from them, never null.
+	 * @return mixed|null Null when the query failed.
 	 */
-	public static function checked( callable $read ) {
-		global $wpdb;
-
-		$result = $read();
-		return '' === (string) $wpdb->last_error ? $result : null;
+	public static function checked( string $sql, callable $read ) {
+		$rows = Database_Read::rows( $sql );
+		return null !== $rows ? $read( $rows ) : null;
 	}
 
 	/**
 	 * What an old-URL lookup read, through checked(): one that failed is
 	 * thrown, not answered, so it is neither cached nor acted on. The
-	 * ledger's lookups and the moved markers the resolver reads use it.
+	 * ledger's lookups, the moved markers the resolver reads and the
+	 * redirect lists' reads use it.
 	 *
+	 * @param string   $sql  As for checked().
 	 * @param callable $read As for checked().
 	 * @return mixed
-	 * @throws Read_Failed When the database reported an error.
+	 * @throws Read_Failed When the query failed.
 	 */
-	public static function looked_up( callable $read ) {
-		$result = self::checked( $read );
+	public static function looked_up( string $sql, callable $read ) {
+		$result = self::checked( $sql, $read );
 		if ( null === $result ) {
 			throw new Read_Failed( 'A ledger lookup failed.' );
 		}
@@ -793,7 +789,7 @@ final class Ledger {
 		}
 		$placeholders = implode( ',', array_fill( 0, count( $index ), '%s' ) );
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare,WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- $placeholders holds only %s, one per path, and the values come as one array; seeks on the meta_key index, cached by the caller.
-		$rows = self::looked_up( static fn(): array => (array) $wpdb->get_results( $wpdb->prepare( "SELECT pm.meta_key, pm.post_id FROM {$wpdb->postmeta} pm INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id WHERE pm.meta_key IN ( {$placeholders} ) AND p.post_type = %s ORDER BY ( p.post_status = 'trash' ) ASC, pm.meta_id DESC", array_merge( array_keys( $index ), [ $post_type ] ) ), ARRAY_A ) );
+		$rows = self::looked_up( $wpdb->prepare( "SELECT pm.meta_key, pm.post_id FROM {$wpdb->postmeta} pm INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id WHERE pm.meta_key IN ( {$placeholders} ) AND p.post_type = %s ORDER BY ( p.post_status = 'trash' ) ASC, pm.meta_id DESC", array_merge( array_keys( $index ), [ $post_type ] ) ), static fn( array $rows ): array => $rows );
 
 		$found = array_fill( 0, count( $paths ), null );
 		foreach ( $rows as $row ) {

@@ -335,6 +335,29 @@ final class RootListTest extends WP_UnitTestCase {
 		);
 	}
 
+	public function test_a_read_of_the_root_list_whose_connection_is_lost_is_not_kept_as_no_row(): void {
+		// With no connection, core's escaping says so too, as it would in the request.
+		$this->setExpectedIncorrectUsage( 'wpdb' );
+		global $wpdb;
+		$this->ledger->record_root( 'page', 'one' );
+		wp_cache_delete( Root_List::OPTION, 'options' );
+
+		[ $read, $error ] = Harness::while_disconnected( static fn(): array => [ Root_List::paths( 'page' ), $wpdb->last_error ] );
+
+		$this->assertSame( [ [], '' ], [ $read, $error ], 'Precondition: none read, and no error message.' );
+		$this->assertArrayNotHasKey( Root_List::OPTION, (array) wp_cache_get( 'notoptions', 'options' ), 'Not listed as having no row.' );
+		$this->assertSame( [ 'one' ], Root_List::paths( 'page' ) );
+
+		$thrown = false;
+		wp_cache_delete( Root_List::OPTION, 'options' );
+		try {
+			Harness::while_disconnected( static fn(): array => Root_List::lookup_paths( 'page' ) );
+		} catch ( Read_Failed ) {
+			$thrown = true;
+		}
+		$this->assertTrue( $thrown, 'The old-URL lookup throws it.' );
+	}
+
 	public function test_the_old_url_lookup_s_read_of_the_root_list_that_fails_is_thrown(): void {
 		$this->ledger->record_root( 'page', 'one' );
 		wp_cache_delete( Root_List::OPTION, 'options' );

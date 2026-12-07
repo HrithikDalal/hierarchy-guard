@@ -71,25 +71,23 @@ final class Option_Writer {
 	 * @return array<mixed>|null [] when there is no row; null when the read failed.
 	 */
 	public static function stored( string $option ): ?array {
-		global $wpdb;
-
 		$missing = wp_cache_get( 'notoptions', 'options' );
 		if ( is_array( $missing ) && isset( $missing[ $option ] ) ) {
 			return [];
 		}
 		$cached = wp_cache_get( $option, 'options' );
 		if ( false === $cached ) {
-			$row = self::fetch( $option );
-			if ( '' !== (string) $wpdb->last_error ) {
+			$rows = self::fetch( $option );
+			if ( null === $rows ) {
 				return null;
 			}
-			if ( null === $row ) {
+			if ( [] === $rows ) {
 				$missing            = is_array( $missing ) ? $missing : [];
 				$missing[ $option ] = true;
 				wp_cache_set( 'notoptions', $missing, 'options' );
 				return [];
 			}
-			$cached = $row['option_value'];
+			$cached = (string) $rows[0]['option_value'];
 			wp_cache_add( $option, $cached, 'options' );
 		}
 		$value = maybe_unserialize( $cached );
@@ -104,24 +102,25 @@ final class Option_Writer {
 	 * @throws RuntimeException On a database error.
 	 */
 	private static function read( string $option ): ?array {
-		$row = self::fetch( $option );
-		self::stop_on_error( $option );
-		return $row;
+		$rows = self::fetch( $option );
+		if ( null === $rows ) {
+			self::stop_on_error( $option, true );
+		}
+		return [] !== $rows ? [ 'option_value' => (string) $rows[0]['option_value'] ] : null;
 	}
 
 	/**
-	 * One read of an option's row on its primary key; the caller checks for
-	 * a database error.
+	 * One read of an option's row on its primary key, through
+	 * Database_Read::rows(), the one rule for a read that failed: before a
+	 * write, or on a cache miss, cached by stored().
 	 *
 	 * @param string $option Option name.
-	 * @return array{option_value:string}|null Null when there is no row, or the read failed.
+	 * @return array<int,array<string,string|null>>|null Its row, none when there is none; null when the read failed.
 	 */
 	private static function fetch( string $option ): ?array {
 		global $wpdb;
 
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- One read of one option row on its primary key: before a write, or on a cache miss, cached by stored().
-		$row = $wpdb->get_row( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s LIMIT 1", $option ), ARRAY_A );
-		return is_array( $row ) ? array_map( 'strval', $row ) : null;
+		return Database_Read::rows( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s LIMIT 1", $option ) );
 	}
 
 	/**
