@@ -1447,7 +1447,7 @@ final class TrashHandlerTest extends WP_UnitTestCase {
 		$handed['counts']['moved'] = 1;
 		$this->assertSame( [ 'Moved 1 subpage back under page 12.', 'The rest are queued. Run `wp hierarchy-guard process-jobs` to finish now.' ], Trash_Handler::cli_lines( $handed, true ), 'Once it has brought one back, the rest are queued.' );
 		$trash = Operations::new_job( Operations::TYPE_REPARENT, 12, 'page', 0, [ 'total' => 0 ] );
-		$this->assertSame( [ 'The rest are queued. Run `wp hierarchy-guard process-jobs` to finish now.' ], Trash_Handler::cli_lines( $trash, true ), 'A trash is told as before.' );
+		$this->assertSame( [ 'The rest are queued. Run `wp hierarchy-guard process-jobs` to finish now.' ], Trash_Handler::cli_lines( $trash, true ), 'A trash says the rest are queued even with nothing counted.' );
 	}
 
 	public function test_a_subpage_with_its_parent_s_slug_leaves_the_parent_its_url(): void {
