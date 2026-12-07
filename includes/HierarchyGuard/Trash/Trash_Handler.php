@@ -482,8 +482,9 @@ final class Trash_Handler {
 			$lines[] = sprintf( 'Restored %s of page %d from the trash.', CLI_Command::subpages( (int) $counts['restored'] ), $root );
 		}
 		if ( (int) $counts['left'] > 0 ) {
+			// True of each subpage left: one the database refused to move, one an editor moved since, and one another plugin kept in the Trash.
 			$left    = (int) $counts['left'];
-			$lines[] = sprintf( 'Could not move %s back under page %d; %s where %s.', CLI_Command::subpages( $left ), $root, 1 === $left ? 'it is' : 'they are', 1 === $left ? 'it was' : 'they were' );
+			$lines[] = sprintf( 'Could not bring back %s of page %d; %s where %s.', CLI_Command::subpages( $left ), $root, 1 === $left ? 'it is' : 'they are', 1 === $left ? 'it was' : 'they were' );
 		}
 		return $lines;
 	}
