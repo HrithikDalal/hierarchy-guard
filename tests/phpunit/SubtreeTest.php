@@ -96,6 +96,43 @@ final class SubtreeTest extends WP_UnitTestCase {
 		$this->assertSame( 0, Subtree::nearest_live_ancestor( get_post( $this->ids['company'] ) ) );
 	}
 
+	public function test_an_ancestor_in_core_s_internal_statuses_is_not_live_either(): void {
+		global $wpdb;
+		$wpdb->update( $wpdb->posts, [ 'post_status' => 'auto-draft' ], [ 'ID' => $this->ids['team'] ] );
+		$wpdb->update( $wpdb->posts, [ 'post_status' => 'inherit' ], [ 'ID' => $this->ids['about'] ] );
+		clean_post_cache( $this->ids['team'] );
+		clean_post_cache( $this->ids['about'] );
+
+		$this->assertSame( $this->ids['company'], Subtree::nearest_live_ancestor( get_post( $this->ids['leadership'] ) ), 'As the counts read them: neither auto-draft nor inherit is live.' );
+	}
+
+	public function test_every_query_leaves_out_children_in_the_trash_and_core_s_internal_statuses(): void {
+		global $wpdb;
+		$about = $this->ids['about'];
+		$draft = $this->page( 'plans', $about, 'draft' );
+		$this->trash_raw( $this->ids['history'] );
+		foreach ( [ 'auto-draft', 'inherit' ] as $status ) {
+			$id = $this->page( 'internal-' . $status, $about );
+			$wpdb->update( $wpdb->posts, [ 'post_status' => $status ], [ 'ID' => $id ] );
+			clean_post_cache( $id );
+		}
+		$live = [ $this->ids['team'], $draft ];
+
+		$this->assertSame( $live, Subtree::live_children( $about, 'page', 10 ) );
+		$this->assertSame(
+			[
+				'live'   => $live,
+				'marked' => [],
+			],
+			Subtree::children_to_trash( $about, 'page', 10, 0, 'no_post_has_this_key' )
+		);
+		$this->assertSame( 2, Subtree::count_live_children( $about, 'page', 10 ) );
+		$this->assertSame( 3, Subtree::count_live_descendants( $about, 'page', 10 ), 'Team, its leadership page and the draft.' );
+		$this->assertSame( [ $about ], Subtree::with_live_children( [ $about, $this->ids['history'] ], 'page' ) );
+		$this->assertSame( [ $about => 2 ], Subtree::child_counts( [ $about ], 'page', 10 ) );
+		$this->assertEqualsCanonicalizing( [ $this->ids['leadership'], $this->ids['team'], $draft ], array_map( 'intval', array_column( Subtree::ordered_children( [ $about, $this->ids['team'] ], 'page', 10 ), 'ID' ) ) );
+	}
+
 	public function test_child_counts_counts_live_children_per_post_in_one_query(): void {
 		$this->page( 'draft-child', $this->ids['about'], 'draft' );
 		$this->trash_raw( $this->page( 'gone', $this->ids['about'] ) );
@@ -123,17 +160,30 @@ final class SubtreeTest extends WP_UnitTestCase {
 		$this->assertSame( [], Subtree::child_counts( [], 'page', 2 ) );
 	}
 
-	public function test_descendant_ids_walks_level_by_level_up_to_the_cap(): void {
+	public function test_descendant_ids_lists_a_subtree_in_tree_order_up_to_the_cap(): void {
+		$team_b = $this->page( 'team-b', $this->ids['history'] );
+
 		$all = Subtree::descendant_ids( $this->ids['company'], 'page', 10 );
-		$this->assertSame( [ $this->ids['about'], $this->ids['history'], $this->ids['team'], $this->ids['leadership'] ], $all['ids'], 'Level by level, each in menu order then title.' );
+		$this->assertSame( [ $this->ids['about'], $this->ids['history'], $team_b, $this->ids['team'], $this->ids['leadership'] ], $all['ids'], 'Each page followed by its subpages, siblings in menu order then title.' );
 		$this->assertFalse( $all['capped'] );
 
+		$this->assertSame( [ $this->ids['about'], $this->ids['history'], $this->ids['team'] ], Subtree::descendant_ids( $this->ids['company'], 'page', 3 )['ids'], 'Past the cap, the levels nearest the root stay.' );
 		$two = Subtree::descendant_ids( $this->ids['company'], 'page', 2 );
 		$this->assertSame( [ $this->ids['about'], $this->ids['history'] ], $two['ids'] );
 		$this->assertTrue( $two['capped'] );
 
-		$exact = Subtree::descendant_ids( $this->ids['company'], 'page', 4 );
+		$exact = Subtree::descendant_ids( $this->ids['company'], 'page', 5 );
 		$this->assertFalse( $exact['capped'], 'Exactly the cap is not capped.' );
+	}
+
+	public function test_descendant_ids_lists_each_page_once_when_the_parents_loop(): void {
+		global $wpdb;
+		// About under its own grandchild: core refuses this, direct SQL or an import does not.
+		$wpdb->update( $wpdb->posts, [ 'post_parent' => $this->ids['leadership'] ], [ 'ID' => $this->ids['about'] ] );
+		clean_post_cache( $this->ids['about'] );
+
+		$this->assertSame( [ $this->ids['history'], $this->ids['team'], $this->ids['leadership'] ], Subtree::descendant_ids( $this->ids['about'], 'page', 10 )['ids'] );
+		$this->assertSame( [ $this->ids['leadership'], $this->ids['about'], $this->ids['history'] ], Subtree::descendant_ids( $this->ids['team'], 'page', 10 )['ids'], 'From inside the loop, each page once, the root not again.' );
 	}
 
 	public function test_ordered_children_reads_up_to_the_limit_in_menu_order(): void {

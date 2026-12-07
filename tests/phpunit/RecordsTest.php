@@ -10,10 +10,15 @@ declare( strict_types=1 );
 namespace HierarchyGuard\Tests;
 
 use HierarchyGuard\Ledger;
+use HierarchyGuard\Meta_Guard;
+use HierarchyGuard\Paths;
 use HierarchyGuard\Post_Types;
+use HierarchyGuard\Recent_Records;
+use HierarchyGuard\Redirects\Overrides;
 use HierarchyGuard\Redirects\Records;
 use HierarchyGuard\Redirects\Resolver;
 use HierarchyGuard\Redirects\Server;
+use HierarchyGuard\Root_List;
 use HierarchyGuard\Settings;
 use HierarchyGuard\Trash\Markers;
 use WP_Error;
@@ -40,9 +45,9 @@ final class RecordsTest extends WP_UnitTestCase {
 	public function set_up(): void {
 		parent::set_up();
 		delete_option( Settings::OPTION );
-		delete_option( Ledger::ROOT_OPTION );
-		delete_option( Ledger::ROOT_TARGETS );
-		delete_option( Ledger::RECENT );
+		delete_option( Root_List::OPTION );
+		delete_option( Root_List::TARGETS );
+		delete_option( Recent_Records::OPTION );
 		Post_Types::reset();
 		$this->set_permalink_structure( '/%postname%/' );
 		// Trashing a holder in these tests leaves its subpages alone.
@@ -122,8 +127,8 @@ final class RecordsTest extends WP_UnitTestCase {
 		$this->ledger->record_root( 'page', 'archive' );
 		$this->ledger->set_target( 'page', 'crew', $this->ids['team'], 'https://example.org/crew/', 302 );
 		// What else the plugin stores on posts.
-		add_post_meta( $this->ids['team'], Markers::moved_key( $this->ids['about'] ), 'x' );
-		add_post_meta( $this->ids['team'], Markers::ALIASES, 'x' );
+		Markers::add( $this->ids['team'], Markers::moved_key( $this->ids['about'] ), 'x' );
+		Meta_Guard::writing( fn() => add_post_meta( $this->ids['team'], Markers::ALIASES, 'x' ) );
 
 		$page = $this->records->page( '', '', 1 );
 
@@ -153,7 +158,7 @@ final class RecordsTest extends WP_UnitTestCase {
 	public function test_an_entry_of_a_type_no_longer_supported_or_with_another_type_s_hash_is_not_a_row(): void {
 		$this->ledger->record( $this->ids['about'], 'old-about' );
 		// A key whose hash names another type than its post's.
-		add_post_meta( $this->ids['team'], Ledger::key( 'hg_docs', 'crew' ), 'crew' );
+		Meta_Guard::writing( fn() => add_post_meta( $this->ids['team'], Ledger::key( 'hg_docs', 'crew' ), 'crew' ) );
 
 		$this->assertSame( [ Records::id( $this->ids['about'], 'page', 'old-about' ) ], array_keys( self::olds( $this->records->page( '', '', 1 ) ) ) );
 
@@ -273,13 +278,13 @@ final class RecordsTest extends WP_UnitTestCase {
 	private function queries_to_list( int $entries ): int {
 		global $wpdb;
 		$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->postmeta} WHERE meta_key LIKE %s", $wpdb->esc_like( Ledger::KEY_PREFIX ) . '%' ) );
-		delete_option( Ledger::RECENT );
+		delete_option( Recent_Records::OPTION );
 		for ( $i = 1; $i <= $entries; $i++ ) {
 			$this->ledger->record( $this->ids['about'], 'many-' . $i );
 		}
 		wp_cache_flush();
-		get_option( Ledger::ROOT_OPTION );
-		get_option( Ledger::ROOT_TARGETS );
+		get_option( Root_List::OPTION );
+		get_option( Root_List::TARGETS );
 		get_option( Settings::OPTION );
 		Post_Types::supported();
 
@@ -319,8 +324,8 @@ final class RecordsTest extends WP_UnitTestCase {
 	}
 
 	public function test_search_ignores_case_in_any_script(): void {
-		$this->ledger->record( $this->ids['about'], 'café/équipe' );
-		$this->ledger->record( $this->ids['team'], 'Über' );
+		$this->ledger->record( $this->ids['about'], Paths::normalize( 'café/équipe' ) );
+		$this->ledger->record( $this->ids['team'], Paths::normalize( 'Über' ) );
 
 		$this->assertSame( [ '/café/équipe/' ], array_values( self::olds( $this->records->page( '', 'CAFÉ/ÉQUIPE', 1 ) ) ) );
 		$this->assertSame( [ '/Über/' ], array_values( self::olds( $this->records->page( '', 'über', 1 ) ) ) );
@@ -353,7 +358,7 @@ final class RecordsTest extends WP_UnitTestCase {
 		$never  = static fn(): bool => false;
 		add_filter( 'hierarchy_guard_should_record', $never );
 
-		$result = $this->records->save( $record, get_permalink( $this->ids['team'] ), 302 );
+		$result = $this->records->save( $record['id'], get_permalink( $this->ids['team'] ), 302 );
 		remove_filter( 'hierarchy_guard_should_record', $never );
 
 		$this->assertInstanceOf( WP_Error::class, $result );
@@ -363,12 +368,26 @@ final class RecordsTest extends WP_UnitTestCase {
 		$this->assertSame( [], $this->ledger->paths_for( $this->ids['team'] ) );
 	}
 
+	public function test_a_refusal_says_whether_what_was_entered_is_at_fault(): void {
+		$this->ledger->record( $this->ids['about'], 'old-about' );
+		$record = $this->records->find( Records::id( $this->ids['about'], 'page', 'old-about' ) );
+
+		$this->assertSame( [ 'invalid' => true ], $this->records->save( $record['id'], 'ftp://example.org/', 0 )->get_error_data() );
+		$this->assertSame( [ 'invalid' => true ], $this->records->save( $record['id'], '/old-about/', 0 )->get_error_data() );
+
+		add_filter( 'hierarchy_guard_should_record', '__return_false' );
+		$result = $this->records->save( $record['id'], get_permalink( $this->ids['team'] ), 0 );
+		remove_filter( 'hierarchy_guard_should_record', '__return_false' );
+		$this->assertSame( 'hierarchy_guard_not_saved', $result->get_error_code() );
+		$this->assertSame( [ 'invalid' => false ], $result->get_error_data(), 'A save that fails to store is no fault in what was typed.' );
+	}
+
 	public function test_saving_a_page_of_the_same_type_moves_the_record_onto_it(): void {
 		$this->ledger->record( $this->ids['about'], 'old-about' );
 		$this->ledger->set_target( 'page', 'old-about', $this->ids['about'], '', 302 );
 		$record = $this->records->find( Records::id( $this->ids['about'], 'page', 'old-about' ) );
 
-		$this->assertTrue( $this->records->save( $record, get_permalink( $this->ids['history'] ), 301 ) );
+		$this->assertTrue( $this->records->save( $record['id'], get_permalink( $this->ids['history'] ), 301 ) );
 
 		$this->assertSame( [], $this->ledger->paths_for( $this->ids['about'] ), 'Forgotten on the old holder.' );
 		$this->assertFalse( metadata_exists( 'post', $this->ids['about'], Ledger::target_key( 'page', 'old-about' ) ), 'Its override went with it.' );
@@ -393,10 +412,10 @@ final class RecordsTest extends WP_UnitTestCase {
 		$this->ledger->set_target( 'page', 'archive', 0, '', 302 );
 		$record = $this->records->find( Records::id( 0, 'page', 'archive' ) );
 
-		$this->assertTrue( $this->records->save( $record, get_permalink( $this->ids['company'] ), 302 ) );
+		$this->assertTrue( $this->records->save( $record['id'], get_permalink( $this->ids['company'] ), 302 ) );
 
-		$this->assertSame( [ 'page' => [] ], $this->ledger->root_paths() );
-		$this->assertFalse( get_option( Ledger::ROOT_TARGETS ) );
+		$this->assertSame( [], Root_List::paths( 'page' ) );
+		$this->assertFalse( get_option( Root_List::TARGETS ) );
 		$this->assertSame( [ 'archive' ], $this->ledger->paths_for( $this->ids['company'] ) );
 		$this->assertSame( 302, $this->ledger->target( 'page', 'archive', $this->ids['company'] )['code'] );
 		$this->assertSame( $this->ids['about'], ( new Resolver( $this->ledger ) )->resolve( 'page', 'archive/about' )->ID );
@@ -413,10 +432,10 @@ final class RecordsTest extends WP_UnitTestCase {
 		$this->ledger->record( $this->ids['about'], 'old-about' );
 		$record = $this->records->find( Records::id( $this->ids['about'], 'page', 'old-about' ) );
 
-		$this->assertTrue( $this->records->save( $record, get_permalink( $guide ), 0 ) );
+		$this->assertTrue( $this->records->save( $record['id'], get_permalink( $guide ), 0 ) );
 		$this->assertSame(
 			[
-				'url'  => get_permalink( $guide ),
+				'url'  => home_url( '/docs/guide/' ),
 				'code' => 0,
 			],
 			$this->ledger->target( 'page', 'old-about', $this->ids['about'] ),
@@ -424,7 +443,7 @@ final class RecordsTest extends WP_UnitTestCase {
 		);
 		$this->assertSame( [ 'old-about' ], $this->ledger->paths_for( $this->ids['about'] ), 'The record stays where it was.' );
 
-		$this->assertTrue( $this->records->save( $record, ' https://jobs.example.org/open?team=web ', 302 ) );
+		$this->assertTrue( $this->records->save( $record['id'], ' https://jobs.example.org/open?team=web ', 302 ) );
 		$this->assertSame(
 			[
 				'url'  => 'https://jobs.example.org/open?team=web',
@@ -439,7 +458,7 @@ final class RecordsTest extends WP_UnitTestCase {
 		$this->ledger->set_target( 'page', 'old-about', $this->ids['about'], 'https://example.org/', 302 );
 		$record = $this->records->find( Records::id( $this->ids['about'], 'page', 'old-about' ) );
 
-		$this->assertTrue( $this->records->save( $record, get_permalink( $this->ids['about'] ), 302 ) );
+		$this->assertTrue( $this->records->save( $record['id'], get_permalink( $this->ids['about'] ), 302 ) );
 
 		$this->assertSame(
 			[
@@ -450,14 +469,14 @@ final class RecordsTest extends WP_UnitTestCase {
 		);
 	}
 
-	public function test_a_top_level_entry_offers_an_empty_field_that_keeps_it_and_saves_the_code(): void {
+	public function test_a_top_level_entry_points_to_no_url_and_an_empty_field_keeps_it_top_level(): void {
 		$this->ledger->record_root( 'page', 'archive' );
 		$record = $this->records->find( Records::id( 0, 'page', 'archive' ) );
 		$this->assertTrue( Records::is_top_level( $record ) );
-		$this->assertSame( '', Records::target_url( $record ), 'A top-level entry offers nothing.' );
+		$this->assertSame( '', Records::target_url( $record ), 'A top-level entry points to no URL.' );
 
-		$this->assertTrue( $this->records->save( $record, '  ', 302 ) );
-		$this->assertSame( [ 'page' => [ 'archive' ] ], $this->ledger->root_paths(), 'Still in the root list: subpages stay top level.' );
+		$this->assertTrue( $this->records->save( $record['id'], '  ', 302 ) );
+		$this->assertSame( [ 'archive' ], Root_List::paths( 'page' ), 'Still in the root list: subpages stay top level.' );
 		$this->assertSame(
 			[
 				'url'  => '',
@@ -467,24 +486,386 @@ final class RecordsTest extends WP_UnitTestCase {
 		);
 
 		$record = $this->records->find( Records::id( 0, 'page', 'archive' ) );
-		$this->assertTrue( $this->records->save( $record, '', 0 ) );
+		$this->assertTrue( $this->records->save( $record['id'], '', 0 ) );
 		$this->assertNull( $this->ledger->target( 'page', 'archive', 0 ), 'Automatic again, the override goes.' );
 	}
 
-	public function test_the_url_the_form_offered_keeps_the_target_and_saves_the_code(): void {
-		$this->ledger->record( $this->ids['about'], 'old-about' );
-		$this->ledger->set_target( 'page', 'old-about', $this->ids['about'], 'https://example.org/about/', 0 );
-		$record = $this->records->find( Records::id( $this->ids['about'], 'page', 'old-about' ) );
+	public function test_an_empty_field_keeps_where_the_record_points_now_and_saves_the_code(): void {
+		$this->ledger->record( $this->ids['history'], 'old-history' );
+		$record = $this->records->find( Records::id( $this->ids['history'], 'page', 'old-history' ) );
+		// While the form is open, the page is renamed, and another page takes its old URL.
+		wp_update_post(
+			[
+				'ID'        => $this->ids['history'],
+				'post_name' => 'our-history',
+			]
+		);
+		$this->page( 'history', $this->ids['about'] );
 
-		$this->assertTrue( $this->records->save( $record, 'https://example.org/about', 301 ) );
+		$this->assertTrue( $this->records->save( $record['id'], '', 301 ) );
 
+		$this->assertSame( $this->ids['history'], $this->ledger->find( 'page', 'old-history' ), 'It still points to the page it pointed to.' );
 		$this->assertSame(
 			[
-				'url'  => 'https://example.org/about/',
+				'url'  => '',
 				'code' => 301,
 			],
-			$this->ledger->target( 'page', 'old-about', $this->ids['about'] )
+			$this->ledger->target( 'page', 'old-history', $this->ids['history'] )
 		);
+
+		$this->ledger->set_target( 'page', 'old-history', $this->ids['history'], 'https://jobs.example.org/', 302 );
+		$record = $this->records->find( Records::id( $this->ids['history'], 'page', 'old-history' ) );
+		$this->assertTrue( $this->records->save( $record['id'], '', 0 ) );
+		$this->assertSame(
+			[
+				'url'  => 'https://jobs.example.org/',
+				'code' => 0,
+			],
+			$this->ledger->target( 'page', 'old-history', $this->ids['history'] ),
+			'A URL target stays too.'
+		);
+	}
+
+	public function test_a_save_whose_override_another_plugin_refuses_says_it_was_not_saved(): void {
+		$this->ledger->record( $this->ids['history'], 'old-history' );
+		$this->ledger->set_target( 'page', 'old-history', $this->ids['history'], 'https://archive.example.org/', 302 );
+		$id     = Records::id( $this->ids['history'], 'page', 'old-history' );
+		$refuse = static fn( $check, $object_id, $meta_key ) => str_starts_with( (string) $meta_key, Ledger::TARGET_PREFIX ) ? false : $check;
+		add_filter( 'update_post_metadata', $refuse, 20, 3 );
+
+		$saved = [
+			'the code alone'       => $this->records->save( $id, '', 301 ),
+			'a URL target'         => $this->records->save( $id, 'https://jobs.example.org/', 0 ),
+			'its own page again'   => $this->records->save( $id, get_permalink( $this->ids['history'] ), 302 ),
+			'another page, a code' => $this->records->save( $id, get_permalink( $this->ids['team'] ), 302 ),
+		];
+		remove_filter( 'update_post_metadata', $refuse, 20 );
+
+		foreach ( $saved as $what => $result ) {
+			$this->assertInstanceOf( \WP_Error::class, $result, $what );
+			$this->assertSame( [ Records::ERROR_NOT_SAVED, 'The redirect could not be saved.', [ 'invalid' => false ] ], [ $result->get_error_code(), $result->get_error_message(), $result->get_error_data() ], $what );
+		}
+		$this->assert_kept_on_history_alone( 'Nothing was saved, so nothing moved.' );
+	}
+
+	/**
+	 * Asserts that History still holds old-history with where it pointed, and that
+	 * Team holds neither the path nor an override for it.
+	 *
+	 * @param string $why What the assertion shows.
+	 */
+	private function assert_kept_on_history_alone( string $why ): void {
+		$this->assertSame( [ 'old-history' ], $this->ledger->paths_for( $this->ids['history'] ), $why );
+		$this->assertSame(
+			[
+				'url'  => 'https://archive.example.org/',
+				'code' => 302,
+			],
+			$this->ledger->target( 'page', 'old-history', $this->ids['history'] ),
+			$why
+		);
+		$this->assertSame( [], $this->ledger->paths_for( $this->ids['team'] ), $why );
+		$this->assertFalse( metadata_exists( 'post', $this->ids['team'], Ledger::target_key( 'page', 'old-history' ) ), $why );
+	}
+
+	public function test_a_retarget_whose_old_record_another_plugin_keeps_says_it_was_not_saved_and_moves_nothing(): void {
+		$this->ledger->record( $this->ids['history'], 'old-history' );
+		$this->ledger->set_target( 'page', 'old-history', $this->ids['history'], 'https://archive.example.org/', 302 );
+		$history = $this->ids['history'];
+		$refuse  = static fn( $check, $object_id, $meta_key ) => $history === (int) $object_id && str_starts_with( (string) $meta_key, Ledger::KEY_PREFIX ) ? false : $check;
+		add_filter( 'delete_post_metadata', $refuse, 20, 3 );
+
+		$result = $this->records->save( Records::id( $history, 'page', 'old-history' ), get_permalink( $this->ids['team'] ), 302 );
+		remove_filter( 'delete_post_metadata', $refuse, 20 );
+
+		$this->assertInstanceOf( \WP_Error::class, $result, 'Not "Redirect updated.": the old record is still there.' );
+		$this->assertSame( Records::ERROR_NOT_SAVED, $result->get_error_code() );
+		$this->assert_kept_on_history_alone( 'The new page\'s entry and override are taken back.' );
+	}
+
+	public function test_a_refused_retarget_to_a_page_that_held_the_path_already_keeps_that_page_s_entry(): void {
+		$this->ledger->record( $this->ids['team'], 'old-history' );
+		$this->ledger->record( $this->ids['history'], 'old-history' );
+		$refuse = static fn( $check, $object_id, $meta_key ) => str_starts_with( (string) $meta_key, Ledger::TARGET_PREFIX ) ? false : $check;
+		add_filter( 'update_post_metadata', $refuse, 20, 3 );
+
+		$result = $this->records->save( Records::id( $this->ids['history'], 'page', 'old-history' ), get_permalink( $this->ids['team'] ), 302 );
+		remove_filter( 'update_post_metadata', $refuse, 20 );
+
+		$this->assertInstanceOf( \WP_Error::class, $result );
+		$this->assertSame( [ 'old-history' ], $this->ledger->paths_for( $this->ids['team'] ), 'Only what the save added is taken back.' );
+		$this->assertSame( [ 'old-history' ], $this->ledger->paths_for( $this->ids['history'] ) );
+	}
+
+	public function test_a_refused_move_onto_a_page_that_held_the_path_keeps_that_page_s_own_override(): void {
+		$this->ledger->record( $this->ids['history'], 'old-history' );
+		$this->ledger->record( $this->ids['team'], 'old-history' );
+		$this->ledger->set_target( 'page', 'old-history', $this->ids['team'], 'https://team-own.example.org/', 302 );
+		$history = $this->ids['history'];
+		$refuse  = static fn( $check, $object_id, $meta_key ) => $history === (int) $object_id && str_starts_with( (string) $meta_key, Ledger::KEY_PREFIX ) ? false : $check;
+		add_filter( 'delete_post_metadata', $refuse, 20, 3 );
+
+		$result = $this->records->save( Records::id( $history, 'page', 'old-history' ), get_permalink( $this->ids['team'] ), 301 );
+		remove_filter( 'delete_post_metadata', $refuse, 20 );
+
+		$this->assertInstanceOf( \WP_Error::class, $result );
+		$this->assertSame( Records::ERROR_NOT_SAVED, $result->get_error_code() );
+		$this->assertSame(
+			[
+				'url'  => 'https://team-own.example.org/',
+				'code' => 302,
+			],
+			$this->ledger->target( 'page', 'old-history', $this->ids['team'] ),
+			'Team\'s own override is put back.'
+		);
+		$this->assertSame( [ 'old-history' ], $this->ledger->paths_for( $history ), 'History still holds the path.' );
+		$this->assertSame( [ 'old-history' ], $this->ledger->paths_for( $this->ids['team'] ) );
+	}
+
+	public function test_a_refused_move_onto_a_page_that_held_the_path_with_no_override_leaves_it_with_none(): void {
+		$this->ledger->record( $this->ids['history'], 'old-history' );
+		$this->ledger->record( $this->ids['team'], 'old-history' );
+		$history = $this->ids['history'];
+		$refuse  = static fn( $check, $object_id, $meta_key ) => $history === (int) $object_id && str_starts_with( (string) $meta_key, Ledger::KEY_PREFIX ) ? false : $check;
+		add_filter( 'delete_post_metadata', $refuse, 20, 3 );
+
+		$result = $this->records->save( Records::id( $history, 'page', 'old-history' ), get_permalink( $this->ids['team'] ), 301 );
+		remove_filter( 'delete_post_metadata', $refuse, 20 );
+
+		$this->assertInstanceOf( \WP_Error::class, $result );
+		$this->assertSame( Records::ERROR_NOT_SAVED, $result->get_error_code() );
+		$this->assertNull( $this->ledger->target( 'page', 'old-history', $this->ids['team'] ), 'Team had none, so it has none: Automatic, not a chosen 301.' );
+		$this->assertFalse( metadata_exists( 'post', $this->ids['team'], Ledger::target_key( 'page', 'old-history' ) ) );
+		$this->assertSame( [ 'old-history' ], $this->ledger->paths_for( $history ) );
+		$this->assertSame( [ 'old-history' ], $this->ledger->paths_for( $this->ids['team'] ) );
+	}
+
+	public function test_a_move_whose_take_back_is_refused_too_leaves_the_new_page_holding_the_path_beside_the_old_record(): void {
+		$this->ledger->record( $this->ids['history'], 'old-history' );
+		$this->ledger->set_target( 'page', 'old-history', $this->ids['history'], 'https://archive.example.org/', 302 );
+		// A plugin that refuses every delete of the key refuses the old record's delete and the take-back alike: both pages' entries share it.
+		$refuse = static fn( $check, $object_id, $meta_key ) => str_starts_with( (string) $meta_key, Ledger::KEY_PREFIX ) ? false : $check;
+		add_filter( 'delete_post_metadata', $refuse, 20, 3 );
+
+		$result = $this->records->save( Records::id( $this->ids['history'], 'page', 'old-history' ), get_permalink( $this->ids['team'] ), 301 );
+		remove_filter( 'delete_post_metadata', $refuse, 20 );
+
+		$this->assertInstanceOf( \WP_Error::class, $result );
+		$this->assertSame( Records::ERROR_NOT_SAVED, $result->get_error_code() );
+		$this->assertSame( [ 'old-history' ], $this->ledger->paths_for( $this->ids['history'] ), 'The old record is kept.' );
+		$this->assertSame(
+			[
+				'url'  => 'https://archive.example.org/',
+				'code' => 302,
+			],
+			$this->ledger->target( 'page', 'old-history', $this->ids['history'] ),
+			'With where it pointed.'
+		);
+		$this->assertSame( [ 'old-history' ], $this->ledger->paths_for( $this->ids['team'] ), 'The new page holds the path beside it.' );
+		$this->assertSame( $this->ids['team'], $this->ledger->find( 'page', 'old-history' ), 'And answers for it, as the save asked.' );
+	}
+
+	public function test_where_a_record_points_now_is_read_in_the_home_url_s_scheme(): void {
+		$this->ledger->record( $this->ids['about'], 'old-about' );
+		$this->ledger->record_root( 'page', 'archive' );
+		$this->ledger->record( $this->ids['team'], 'crew' );
+		$this->ledger->set_target( 'page', 'crew', $this->ids['team'], 'https://jobs.example.org/crew/', 0 );
+		$home  = static fn(): string => 'http://example.org';
+		add_filter( 'pre_option_home', $home );
+		$https = $_SERVER['HTTPS'] ?? null; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Saved as it was, to put back.
+		try {
+			$_SERVER['HTTPS'] = 'on';
+			$this->assertTrue( is_ssl(), 'Precondition: a request over HTTPS, as an admin forced to SSL.' );
+
+			$this->assertSame( 'http://example.org/company/about/', Records::target_url( $this->records->find( Records::id( $this->ids['about'], 'page', 'old-about' ) ) ), 'A page target: the page’s URL.' );
+			$this->assertSame( 'https://jobs.example.org/crew/', Records::target_url( $this->records->find( Records::id( $this->ids['team'], 'page', 'crew' ) ) ), 'A URL target: the URL.' );
+			$this->assertSame( '', Records::target_url( $this->records->find( Records::id( 0, 'page', 'archive' ) ) ), 'A top-level entry: none.' );
+		} finally {
+			remove_filter( 'pre_option_home', $home );
+			if ( null === $https ) {
+				unset( $_SERVER['HTTPS'] );
+			} else {
+				$_SERVER['HTTPS'] = $https;
+			}
+		}
+	}
+
+	/**
+	 * What an Edit view's save can carry, as typed or crafted, and what it does.
+	 * A page record: /old-about/ on About with a URL target and 302; a
+	 * top-level root-list entry: /archive/ with no override.
+	 *
+	 * @return array<string,array{0:string,1:string,2:int|null,3:true|string,4:string,5:array{url:string,code:int}|null}>
+	 */
+	public static function crafted_saves(): array {
+		$kept = [
+			'url'  => 'https://jobs.example.org/',
+			'code' => 302,
+		];
+		return [
+			'empty keeps where it points, and saves the code' => [
+				'page',
+				'',
+				301,
+				true,
+				'about',
+				[
+					'url'  => 'https://jobs.example.org/',
+					'code' => 301,
+				],
+			],
+			'spaces keep'                               => [
+				'page',
+				'   ',
+				0,
+				true,
+				'about',
+				[
+					'url'  => 'https://jobs.example.org/',
+					'code' => 0,
+				],
+			],
+			'a tab and a new line keep'                 => [ 'page', "\t\n", 302, true, 'about', $kept ],
+			'a scheme in capitals'                      => [
+				'page',
+				'HTTPS://Careers.Example.ORG/Open',
+				0,
+				true,
+				'about',
+				[
+					'url'  => 'https://Careers.Example.ORG/Open',
+					'code' => 0,
+				],
+			],
+			'a code it does not offer'                  => [
+				'page',
+				'https://careers.example.org/',
+				307,
+				true,
+				'about',
+				[
+					'url'  => 'https://careers.example.org/',
+					'code' => 0,
+				],
+			],
+			'a page’s path, with spaces'                => [
+				'page',
+				' /company/about/history/ ',
+				301,
+				true,
+				'history',
+				[
+					'url'  => '',
+					'code' => 301,
+				],
+			],
+			'its holder’s own path'                     => [ 'page', '/company/about/', 0, true, 'about', null ],
+			'no code it can read keeps the code it has' => [ 'page', '', null, true, 'about', $kept ],
+			'a new URL with no code it can read'        => [
+				'page',
+				'https://careers.example.org/',
+				null,
+				true,
+				'about',
+				[
+					'url'  => 'https://careers.example.org/',
+					'code' => 302,
+				],
+			],
+			'a page with no code it can read'           => [
+				'page',
+				'/company/about/history/',
+				null,
+				true,
+				'history',
+				[
+					'url'  => '',
+					'code' => 302,
+				],
+			],
+			'its own old URL'                           => [ 'page', '/old-about/', 0, 'hierarchy_guard_own_url', 'about', $kept ],
+			'its own old URL in capitals'               => [ 'page', '/OLD-ABOUT/', 0, 'hierarchy_guard_own_url', 'about', $kept ],
+			'javascript'                                => [ 'page', 'javascript:alert(1)', 301, 'hierarchy_guard_not_http', 'about', $kept ],
+			'data'                                      => [ 'page', 'data:text/html,x', 301, 'hierarchy_guard_not_http', 'about', $kept ],
+			'ftp'                                       => [ 'page', 'ftp://example.org/', 301, 'hierarchy_guard_not_http', 'about', $kept ],
+			'mailto'                                    => [ 'page', 'mailto:a@example.org', 301, 'hierarchy_guard_not_http', 'about', $kept ],
+			'a path without its slash'                  => [ 'page', 'company/about', 301, 'hierarchy_guard_not_http', 'about', $kept ],
+			'two slashes, another host'                 => [ 'page', '//evil.example/x', 301, 'hierarchy_guard_not_http', 'about', $kept ],
+			'http with no host'                         => [ 'page', 'http:/path', 301, 'hierarchy_guard_not_http', 'about', $kept ],
+			'https: and a path'                         => [ 'page', 'https:path', 301, 'hierarchy_guard_not_http', 'about', $kept ],
+			'three slashes'                             => [ 'page', 'http:///path', 301, 'hierarchy_guard_not_http', 'about', $kept ],
+			'angle brackets'                            => [ 'page', '<>', 301, 'hierarchy_guard_not_http', 'about', $kept ],
+			'empty keeps a top-level entry top level'   => [
+				'root',
+				'',
+				302,
+				true,
+				'root',
+				[
+					'url'  => '',
+					'code' => 302,
+				],
+			],
+			'javascript on a top-level entry'           => [ 'root', 'javascript:alert(1)', 0, 'hierarchy_guard_not_http', 'root', null ],
+			'vbscript on a top-level entry'             => [ 'root', 'vbscript:x', 0, 'hierarchy_guard_not_http', 'root', null ],
+			'data on a top-level entry'                 => [ 'root', 'data:text/html,x', 302, 'hierarchy_guard_not_http', 'root', null ],
+			'angle brackets on a top-level entry'       => [ 'root', '<>', 302, 'hierarchy_guard_not_http', 'root', null ],
+		];
+	}
+
+	/**
+	 * @dataProvider crafted_saves
+	 *
+	 * @param string                           $fixture page or root.
+	 * @param string                           $typed   What the field holds.
+	 * @param int|null                         $code    The code, or null for one the form could not read.
+	 * @param true|string                      $result  True, or the refusal's code.
+	 * @param string                           $holder  Where the record is after: a page's name, or root.
+	 * @param array{url:string,code:int}|null $target  Its override after.
+	 */
+	public function test_a_save_keeps_sets_or_refuses_what_it_is_given( string $fixture, string $typed, ?int $code, $result, string $holder, ?array $target ): void {
+		$path = 'page' === $fixture ? 'old-about' : 'archive';
+		if ( 'page' === $fixture ) {
+			$this->ledger->record( $this->ids['about'], $path );
+			$this->ledger->set_target( 'page', $path, $this->ids['about'], 'https://jobs.example.org/', 302 );
+			$record = $this->records->find( Records::id( $this->ids['about'], 'page', $path ) );
+		} else {
+			$this->ledger->record_root( 'page', $path );
+			$record = $this->records->find( Records::id( 0, 'page', $path ) );
+		}
+		$before = wp_cache_get_last_changed( Ledger::CACHE_GROUP );
+
+		$saved = $this->records->save( $record['id'], $typed, $code );
+
+		$this->assertSame( $result, is_wp_error( $saved ) ? $saved->get_error_code() : $saved );
+		$at = 'root' === $holder ? 0 : $this->ids[ $holder ];
+		$this->assertSame( $at, $this->ledger->find( 'page', $path ) );
+		$this->assertSame( $target, $this->ledger->target( 'page', $path, $at ) );
+		if ( true !== $result ) {
+			$this->assertSame( $before, wp_cache_get_last_changed( Ledger::CACHE_GROUP ), 'Nothing is written.' );
+		}
+	}
+
+	public function test_a_save_of_a_record_that_moved_since_finds_nothing_and_writes_nothing(): void {
+		$this->ledger->record( $this->ids['about'], 'old-about' );
+		$id = Records::id( $this->ids['about'], 'page', 'old-about' );
+		$this->assertTrue( $this->records->save( $id, '/company/about/history/', 301 ) );
+		$before = wp_cache_get_last_changed( Ledger::CACHE_GROUP );
+
+		// The same form again: an empty field and another code.
+		$this->assertNull( $this->records->save( $id, '', 302 ) );
+
+		$this->assertFalse( metadata_exists( 'post', $this->ids['about'], Ledger::target_key( 'page', 'old-about' ) ), 'No override on the page that no longer holds it.' );
+		$this->assertSame( [ 'old-about' ], $this->ledger->paths_for( $this->ids['history'] ) );
+		$this->assertSame(
+			[
+				'url'  => '',
+				'code' => 301,
+			],
+			$this->ledger->target( 'page', 'old-about', $this->ids['history'] )
+		);
+		$this->assertSame( $before, wp_cache_get_last_changed( Ledger::CACHE_GROUP ), 'Nothing is written.' );
+		$this->assertNull( $this->records->save( '0' . $id, 'https://example.org/', 0 ), 'Nor for an ID in another written form.' );
 	}
 
 	public function test_a_path_on_this_site_is_read_as_its_url(): void {
@@ -493,30 +874,13 @@ final class RecordsTest extends WP_UnitTestCase {
 			return $this->records->find( Records::id( (int) $this->ledger->find( 'page', 'old-about' ), 'page', 'old-about' ) );
 		};
 
-		$this->assertTrue( $this->records->save( $record(), '/company/about/history/', 0 ) );
+		$this->assertTrue( $this->records->save( $record()['id'], '/company/about/history/', 0 ) );
 		$this->assertSame( $this->ids['history'], $this->ledger->find( 'page', 'old-about' ), 'A page’s path makes a page target.' );
 
-		$this->assertTrue( $this->records->save( $record(), '/careers/?team=web', 0 ) );
+		$this->assertTrue( $this->records->save( $record()['id'], '/careers/?team=web', 0 ) );
 		$this->assertSame( home_url( '/careers/?team=web' ), $this->ledger->target( 'page', 'old-about', $this->ids['history'] )['url'], 'Any other path is a URL on this site.' );
 
-		$this->assertSame( 'hierarchy_guard_not_http', $this->records->save( $record(), '//evil.example/x', 0 )->get_error_code(), 'Two slashes start another host, not a path.' );
-	}
-
-	public function test_a_url_that_is_not_http_or_is_empty_is_refused_and_nothing_is_written(): void {
-		$this->ledger->record( $this->ids['about'], 'old-about' );
-		$record = $this->records->find( Records::id( $this->ids['about'], 'page', 'old-about' ) );
-		$before = wp_cache_get_last_changed( Ledger::CACHE_GROUP );
-
-		foreach ( [ 'javascript:alert(1)', 'ftp://example.org/', 'mailto:a@example.org', 'company/about', '' ] as $url ) {
-			$result = $this->records->save( $record, $url, 302 );
-			$this->assertInstanceOf( WP_Error::class, $result, $url );
-		}
-		$this->assertSame( 'hierarchy_guard_no_url', $this->records->save( $record, '  ', 0 )->get_error_code() );
-		$this->assertSame( 'Enter the URL or path to redirect to.', $this->records->save( $record, '', 0 )->get_error_message() );
-		$this->assertSame( 'hierarchy_guard_not_http', $this->records->save( $record, 'ftp://example.org/', 0 )->get_error_code() );
-		$this->assertSame( 'Enter a URL that starts with http:// or https://, or a path on this site that starts with /.', $this->records->save( $record, 'ftp://example.org/', 0 )->get_error_message() );
-		$this->assertNull( $this->ledger->target( 'page', 'old-about', $this->ids['about'] ) );
-		$this->assertSame( $before, wp_cache_get_last_changed( Ledger::CACHE_GROUP ) );
+		$this->assertSame( 'hierarchy_guard_not_http', $this->records->save( $record()['id'], '//evil.example/x', 0 )->get_error_code(), 'Two slashes start another host, not a path.' );
 	}
 
 	public function test_a_url_target_at_its_own_old_url_is_refused_and_nothing_is_written(): void {
@@ -525,7 +889,7 @@ final class RecordsTest extends WP_UnitTestCase {
 		$before = wp_cache_get_last_changed( Ledger::CACHE_GROUP );
 
 		foreach ( [ home_url( '/old-about/' ), home_url( '/old-about' ), '/old-about/', home_url( '/old-about/?from=edit#top' ) ] as $value ) {
-			$result = $this->records->save( $record, $value, 302 );
+			$result = $this->records->save( $record['id'], $value, 302 );
 			$this->assertInstanceOf( WP_Error::class, $result, $value );
 			$this->assertSame( 'hierarchy_guard_own_url', $result->get_error_code(), $value );
 			$this->assertSame( 'That URL is the old URL itself.', $result->get_error_message(), $value );
@@ -533,13 +897,13 @@ final class RecordsTest extends WP_UnitTestCase {
 
 		$this->assertNull( $this->ledger->target( 'page', 'old-about', $this->ids['about'] ), 'No override written.' );
 		$this->assertSame( $before, wp_cache_get_last_changed( Ledger::CACHE_GROUP ) );
-		$this->assertTrue( $this->records->save( $record, 'https://example.org/old-about/', 0 ), 'The same path on another host is no loop.' );
+		$this->assertTrue( $this->records->save( $record['id'], 'https://example.org/old-about/', 0 ), 'The same path on another host is no loop.' );
 
-		$this->ledger->record( $this->ids['team'], 'café' );
+		$this->ledger->record( $this->ids['team'], Paths::normalize( 'café' ) );
 		$cafe = $this->records->find( Records::id( $this->ids['team'], 'page', 'caf%c3%a9' ) );
 		$this->assertNotNull( $cafe, 'Precondition: stored percent-encoded.' );
 		foreach ( [ home_url( '/café/' ), home_url( '/caf%C3%A9/' ), home_url( '/caf%c3%a9' ), '/café/', '/CAF%C3%A9/' ] as $value ) {
-			$result = $this->records->save( $cafe, $value, 0 );
+			$result = $this->records->save( $cafe['id'], $value, 0 );
 			$this->assertInstanceOf( WP_Error::class, $result, $value . ' is the old URL as typed or as a browser pastes it.' );
 			$this->assertSame( 'hierarchy_guard_own_url', $result->get_error_code(), $value );
 		}
@@ -555,38 +919,38 @@ final class RecordsTest extends WP_UnitTestCase {
 
 		// The other scheme, and the home URL's own port written out.
 		foreach ( [ set_url_scheme( home_url( '/old-about/' ), 'https' ), 'http://' . $host . ':' . ( $port ?? 80 ) . '/old-about/' ] as $value ) {
-			$result = $this->records->save( $record, $value, 0 );
+			$result = $this->records->save( $record['id'], $value, 0 );
 			$this->assertInstanceOf( WP_Error::class, $result, $value . ' is this site.' );
 			$this->assertSame( 'hierarchy_guard_own_url', $result->get_error_code(), $value );
 		}
 
 		$other = 'http://' . $host . ':' . ( 8080 === $port ? 8081 : 8080 ) . '/old-about/';
-		$this->assertTrue( $this->records->save( $record, $other, 0 ), 'Another port is another site.' );
+		$this->assertTrue( $this->records->save( $record['id'], $other, 0 ), 'Another port is another site.' );
 		$this->assertSame( $other, $this->served_at( '/old-about/' )['url'] ?? null, 'The server agrees.' );
 		$this->assertSame( [ '/old-about/' => Records::STATUS_ACTIVE ], $this->statuses_by_old() );
 	}
 
 
 
-	public function test_an_http_url_with_no_host_is_refused(): void {
+	public function test_an_imported_url_target_is_listed_as_the_server_sends_it(): void {
+		update_option( Settings::OPTION, [ 'serve_redirects' => true ] );
 		$this->ledger->record( $this->ids['about'], 'old-about' );
-		$record = $this->records->find( Records::id( $this->ids['about'], 'page', 'old-about' ) );
-
-		foreach ( [ 'http:/path', 'https:path', 'http:///path' ] as $value ) {
-			$result = $this->records->save( $record, $value, 0 );
-			$this->assertInstanceOf( WP_Error::class, $result, $value );
-			$this->assertSame( 'hierarchy_guard_not_http', $result->get_error_code(), $value );
-		}
-		$this->assertNull( $this->ledger->target( 'page', 'old-about', $this->ids['about'] ) );
-		$this->assertNull(
-			Ledger::clean_target(
+		// As a WordPress import writes it: past the Edit view's checks.
+		Meta_Guard::writing(
+			fn() => add_post_meta(
+				$this->ids['about'],
+				Ledger::target_key( 'page', 'old-about' ),
 				[
-					'url'  => 'http:/path',
+					'url'  => ' HTTPS://jobs.example.org/a b ',
 					'code' => 0,
 				]
-			),
-			'A stored URL with no host is no target.'
+			)
 		);
+
+		$row = $this->records->find( Records::id( $this->ids['about'], 'page', 'old-about' ) );
+
+		$this->assertSame( 'https://jobs.example.org/a%20b', $row['target']['url'] );
+		$this->assertSame( 'https://jobs.example.org/a%20b', $this->served_at( '/old-about/' )['url'] ?? null, 'The server sends the same URL.' );
 	}
 
 	public function test_a_link_to_a_page_that_is_not_published_is_refused_and_the_record_stays(): void {
@@ -608,7 +972,7 @@ final class RecordsTest extends WP_UnitTestCase {
 			'a private page'      => home_url( '/?page_id=' . $private ),
 		];
 		foreach ( $links as $label => $link ) {
-			$result = $this->records->save( $record, $link, 0 );
+			$result = $this->records->save( $record['id'], $link, 0 );
 			$this->assertInstanceOf( WP_Error::class, $result, $label );
 			$this->assertSame( 'hierarchy_guard_unpublished', $result->get_error_code(), $label );
 			$this->assertSame( 'That page isn’t published.', $result->get_error_message(), $label );
@@ -616,12 +980,12 @@ final class RecordsTest extends WP_UnitTestCase {
 		$this->assertSame( [ 'old-about' ], $this->ledger->paths_for( $this->ids['about'] ), 'The record stays on its holder.' );
 		$this->assertSame( [], $this->ledger->paths_for( $trashed ) );
 		$this->assertSame( $before, wp_cache_get_last_changed( Ledger::CACHE_GROUP ), 'Nothing written.' );
-		$this->assertSame( get_permalink( $this->ids['about'] ), $this->served_at( '/old-about/' )['url'] ?? null, 'Still served.' );
+		$this->assertSame( home_url( '/company/about/' ), $this->served_at( '/old-about/' )['url'] ?? null, 'Still served.' );
 
 		// An older holder's row moved into the Trash would take the newer holder's redirect with it.
 		$older = $this->records->find( Records::id( $this->ids['history'], 'page', 'shared-old' ) );
-		$this->assertSame( 'hierarchy_guard_unpublished', $this->records->save( $older, home_url( '/?page_id=' . $trashed ), 0 )->get_error_code() );
-		$this->assertSame( get_permalink( $this->ids['team'] ), $this->served_at( '/shared-old/' )['url'] ?? null );
+		$this->assertSame( 'hierarchy_guard_unpublished', $this->records->save( $older['id'], home_url( '/?page_id=' . $trashed ), 0 )->get_error_code() );
+		$this->assertSame( home_url( '/company/about/team/' ), $this->served_at( '/shared-old/' )['url'] ?? null );
 	}
 
 	public function test_a_target_that_is_another_old_url_this_plugin_redirects_is_refused(): void {
@@ -633,15 +997,55 @@ final class RecordsTest extends WP_UnitTestCase {
 		$before = wp_cache_get_last_changed( Ledger::CACHE_GROUP );
 
 		foreach ( [ '/old-b/', home_url( '/old-b/?from=menu' ), set_url_scheme( home_url( '/old-b' ), 'https' ) ] as $value ) {
-			$result = $this->records->save( $record, $value, 0 );
+			$result = $this->records->save( $record['id'], $value, 0 );
 			$this->assertInstanceOf( WP_Error::class, $result, $value );
 			$this->assertSame( 'hierarchy_guard_redirected', $result->get_error_code(), $value );
 			$this->assertSame( 'That URL is another old URL this plugin recorded.', $result->get_error_message(), $value );
 		}
 		$this->assertNull( $this->ledger->target( 'page', 'old-a', $this->ids['about'] ), 'Nothing written.' );
 		$this->assertSame( $before, wp_cache_get_last_changed( Ledger::CACHE_GROUP ) );
-		$this->assertSame( 'hierarchy_guard_own_url', $this->records->save( $record, '/old-a/', 0 )->get_error_code(), 'Its own old URL keeps its own message.' );
-		$this->assertTrue( $this->records->save( $record, '/elsewhere/', 0 ), 'A URL on this site nothing redirects.' );
+		$this->assertSame( 'hierarchy_guard_own_url', $this->records->save( $record['id'], '/old-a/', 0 )->get_error_code(), 'Its own old URL keeps its own message.' );
+		$this->assertTrue( $this->records->save( $record['id'], '/elsewhere/', 0 ), 'A URL on this site nothing redirects.' );
+	}
+
+	public function test_a_url_save_whose_check_for_another_old_url_fails_says_it_was_not_saved_and_writes_nothing(): void {
+		update_option( Settings::OPTION, [ 'serve_redirects' => true ] );
+		$this->ledger->record( $this->ids['about'], 'old-a' );
+		$this->ledger->record( $this->ids['team'], 'old-b' );
+		$old_b = Ledger::key( 'page', 'old-b' );
+		$seek  = static fn( string $query ): bool => str_starts_with( $query, 'SELECT pm.meta_key, pm.post_id FROM' ) && str_contains( $query, $old_b );
+
+		$result = Harness::while_failing( $seek, fn() => $this->records->save( Records::id( $this->ids['about'], 'page', 'old-a' ), '/old-b/', 0 ) );
+
+		$this->assertInstanceOf( WP_Error::class, $result, 'Not saved as if /old-b/ were no old URL: that was never read.' );
+		$this->assertSame( Records::ERROR_NOT_SAVED, $result->get_error_code() );
+		$this->assertNull( $this->ledger->target( 'page', 'old-a', $this->ids['about'] ), 'Nothing written.' );
+	}
+
+	public function test_a_move_whose_read_of_the_new_page_s_override_fails_says_it_was_not_saved_and_moves_nothing(): void {
+		$this->ledger->record( $this->ids['history'], 'old-history' );
+		$this->ledger->set_target( 'page', 'old-history', $this->ids['history'], 'https://archive.example.org/', 302 );
+		$team = $this->ids['team'];
+		$read = static fn( string $query ): bool => str_starts_with( $query, 'SELECT meta_value FROM' ) && str_contains( $query, 'post_id = ' . $team . ' ' );
+
+		$result = Harness::while_failing( $read, fn() => $this->records->save( Records::id( $this->ids['history'], 'page', 'old-history' ), get_permalink( $team ), 301 ) );
+
+		$this->assertInstanceOf( WP_Error::class, $result, 'Nothing to take back from if the move then failed.' );
+		$this->assertSame( Records::ERROR_NOT_SAVED, $result->get_error_code() );
+		$this->assert_kept_on_history_alone( 'Read before any write, so nothing moved.' );
+	}
+
+	public function test_a_row_whose_check_for_another_old_url_fails_reads_as_the_rest_of_its_checks_say(): void {
+		update_option( Settings::OPTION, [ 'serve_redirects' => true ] );
+		$this->ledger->record( $this->ids['about'], 'old-a' );
+		$this->ledger->set_target( 'page', 'old-a', $this->ids['about'], home_url( '/old-b/' ), 0 );
+		$this->ledger->record( $this->ids['team'], 'old-b' );
+		$old_b = Ledger::key( 'page', 'old-b' );
+		$seek  = static fn( string $query ): bool => str_starts_with( $query, 'SELECT pm.meta_key, pm.post_id FROM' ) && str_contains( $query, $old_b );
+		$this->assertSame( Records::STATUS_CHAINED, $this->statuses_by_old()['/old-a/'], 'Precondition.' );
+		wp_cache_flush();
+
+		$this->assertSame( Records::STATUS_ACTIVE, Harness::while_failing( $seek, fn() => $this->statuses_by_old()['/old-a/'] ), 'The list still renders; the server itself sends nothing on such a failure.' );
 	}
 
 	public function test_a_loop_formed_after_both_saves_is_stopped_by_the_server(): void {
@@ -651,8 +1055,8 @@ final class RecordsTest extends WP_UnitTestCase {
 		$this->ledger->record( $draft, 'old-a' );
 		$this->ledger->record( $this->ids['team'], 'p' );
 		// While old-a leads nowhere, and while the post is shown at /p/, each save is fine.
-		$this->assertTrue( $this->records->save( $this->records->find( Records::id( $this->ids['team'], 'page', 'p' ) ), '/old-a/', 0 ) );
-		$this->assertTrue( $this->records->save( $this->records->find( Records::id( $draft, 'page', 'old-a' ) ), '/p/', 0 ) );
+		$this->assertTrue( $this->records->save( Records::id( $this->ids['team'], 'page', 'p' ), '/old-a/', 0 ) );
+		$this->assertTrue( $this->records->save( Records::id( $draft, 'page', 'old-a' ), '/p/', 0 ) );
 
 		wp_trash_post( $post );
 		wp_cache_flush();
@@ -661,8 +1065,8 @@ final class RecordsTest extends WP_UnitTestCase {
 		$this->assertNull( $this->served_at( '/old-a/' ) );
 		$this->assertSame(
 			[
-				'/old-a/' => Records::STATUS_REFUSED,
-				'/p/'     => Records::STATUS_REFUSED,
+				'/old-a/' => Records::STATUS_CHAINED,
+				'/p/'     => Records::STATUS_CHAINED,
 			],
 			$this->statuses_by_old()
 		);
@@ -685,9 +1089,9 @@ final class RecordsTest extends WP_UnitTestCase {
 
 		$this->assertSame(
 			[
-				'/old-a/' => Records::STATUS_REFUSED,
-				'/old-b/' => Records::STATUS_REFUSED,
-				'/old-c/' => Records::STATUS_REFUSED,
+				'/old-a/' => Records::STATUS_CHAINED,
+				'/old-b/' => Records::STATUS_CHAINED,
+				'/old-c/' => Records::STATUS_CHAINED,
 				'/old-d/' => Records::STATUS_ACTIVE,
 			],
 			$this->statuses_by_old()
@@ -711,17 +1115,17 @@ final class RecordsTest extends WP_UnitTestCase {
 		$this->assertTrue( Server::is_here( $origin . '/blog' ) );
 		$this->assertFalse( Server::is_here( $outside ), 'Same host, outside this site’s home path: another site.' );
 		$this->assertFalse( Server::is_here( $origin . '/blogger/' ) );
-		$this->assertTrue( $this->records->save( $this->records->find( Records::id( $holder, 'page', 'old-x' ) ), $outside, 0 ), 'Not this site’s /blog/about/.' );
+		$this->assertTrue( $this->records->save( Records::id( $holder, 'page', 'old-x' ), $outside, 0 ), 'Not this site’s /blog/about/.' );
 		$this->assertSame( Records::STATUS_ACTIVE, $this->statuses_by_old()['/old-x/'] ?? null );
-		$this->assertSame( 'hierarchy_guard_redirected', $this->records->save( $this->records->find( Records::id( $holder, 'page', 'old-x' ) ), $origin . '/blog/about/', 0 )->get_error_code(), 'This site’s own old URL still is.' );
+		$this->assertSame( 'hierarchy_guard_redirected', $this->records->save( Records::id( $holder, 'page', 'old-x' ), $origin . '/blog/about/', 0 )->get_error_code(), 'This site’s own old URL still is.' );
 		remove_filter( 'pre_option_home', $home );
 	}
 
 	public function test_on_a_subdirectory_subsite_a_main_site_url_that_shares_a_recorded_path_saves_and_is_sent(): void {
 		if ( ! is_multisite() ) {
-			$this->markTestSkipped( 'Multisite only: run with WP_MULTISITE=1.' );
+			$this->markTestSkipped( 'Multisite only: run with npm run test:php:multisite.' );
 		}
-		$main = get_permalink( $this->ids['about'] );
+		$main = home_url( '/company/about/' );
 		$blog = self::factory()->blog->create( [ 'path' => '/sub/' ] );
 		switch_to_blog( $blog );
 		Post_Types::reset();
@@ -736,7 +1140,7 @@ final class RecordsTest extends WP_UnitTestCase {
 		$ledger->record( $holder, 'old-x' );
 		wp_cache_flush();
 
-		$saved = $records->save( $records->find( Records::id( $holder, 'page', 'old-x' ) ), $main, 0 );
+		$saved = $records->save( Records::id( $holder, 'page', 'old-x' ), $main, 0 );
 		$this->go_to( home_url( '/old-x/' ) );
 		$sent = ( new Server( new Resolver( $ledger ) ) )->target_for_current_request();
 		restore_current_blog();
@@ -766,8 +1170,8 @@ final class RecordsTest extends WP_UnitTestCase {
 		$ledger->record( $b, 'old-b' );
 		$ledger->record( $c, 'old-c' );
 
-		$this->assertSame( 'hierarchy_guard_own_url', $records->save( $find( $a, 'old-a' ), $upper . '/old-a/', 0 )->get_error_code(), $upper . '/old-a/ is the old URL itself.' );
-		$this->assertSame( 'hierarchy_guard_redirected', $records->save( $find( $b, 'old-b' ), $other . '/old-c/', 0 )->get_error_code(), $other . '/old-c/ is another recorded old URL.' );
+		$this->assertSame( 'hierarchy_guard_own_url', $records->save( $find( $a, 'old-a' )['id'], $upper . '/old-a/', 0 )->get_error_code(), $upper . '/old-a/ is the old URL itself.' );
+		$this->assertSame( 'hierarchy_guard_redirected', $records->save( $find( $b, 'old-b' )['id'], $other . '/old-c/', 0 )->get_error_code(), $other . '/old-c/ is another recorded old URL.' );
 
 		// Written straight into the ledger, as before the Edit view refused them.
 		$ledger->set_target( 'page', 'old-a', $a, $upper . '/old-a/', 0 );
@@ -776,8 +1180,13 @@ final class RecordsTest extends WP_UnitTestCase {
 		wp_cache_flush();
 		$rows     = $records->page( '', '', 1 )['rows'];
 		$statuses = $records->statuses( $rows );
+		$expected = [
+			'old-a' => Records::STATUS_LOOP,
+			'old-b' => Records::STATUS_CHAINED,
+			'old-c' => Records::STATUS_CHAINED,
+		];
 		foreach ( $rows as $row ) {
-			$this->assertSame( Records::STATUS_REFUSED, $statuses[ $row['id'] ], $row['old'] . ' can’t be sent.' );
+			$this->assertSame( $expected[ $row['path'] ], $statuses[ $row['id'] ], $row['old'] . ' can’t be sent.' );
 		}
 		foreach ( [ home_url( '/old-a/' ), $upper . '/old-a/', home_url( '/old-b/' ), $other . '/old-c/', $upper . '/old-b/' ] as $request ) {
 			$this->go_to( $request );
@@ -801,7 +1210,7 @@ final class RecordsTest extends WP_UnitTestCase {
 
 	public function test_on_a_subdirectory_subsite_its_home_path_is_read_in_any_case(): void {
 		if ( ! is_multisite() ) {
-			$this->markTestSkipped( 'Multisite only: run with WP_MULTISITE=1.' );
+			$this->markTestSkipped( 'Multisite only: run with npm run test:php:multisite.' );
 		}
 		$origin = untrailingslashit( home_url() );
 		$blog   = self::factory()->blog->create( [ 'path' => '/sub/' ] );
@@ -878,11 +1287,43 @@ final class RecordsTest extends WP_UnitTestCase {
 		$draft  = $this->page( 'old-about', 0, 'draft' );
 		$record = $this->records->find( Records::id( $this->ids['about'], 'page', 'old-about' ) );
 
-		$result = $this->records->save( $record, get_permalink( $draft ), 0 );
+		$result = $this->records->save( $record['id'], get_permalink( $draft ), 0 );
 
 		$this->assertSame( 'hierarchy_guard_same_path', $result->get_error_code() );
 		$this->assertSame( 'That page is at /old-about/, so it needs no redirect.', $result->get_error_message() );
 		$this->assertSame( [ 'old-about' ], $this->ledger->paths_for( $this->ids['about'] ) );
+	}
+
+	public function test_a_delete_says_whether_it_deleted_the_record_was_refused_or_found_it_gone(): void {
+		$this->ledger->record( $this->ids['about'], 'old-about' );
+		$this->ledger->record_root( 'page', 'archive' );
+		$post   = $this->records->find( Records::id( $this->ids['about'], 'page', 'old-about' ) );
+		$root   = $this->records->find( Records::id( 0, 'page', 'archive' ) );
+		$refuse = static fn( $check, $object_id, $meta_key ) => str_starts_with( (string) $meta_key, Ledger::KEY_PREFIX ) ? false : $check;
+
+		add_filter( 'delete_post_metadata', $refuse, 20, 3 );
+		$refused = $this->records->delete( $post );
+		remove_filter( 'delete_post_metadata', $refuse, 20 );
+		$this->assertSame( Records::REFUSED, $refused, 'Another plugin refused it: the record is still there.' );
+		$this->assertSame( [ 'old-about' ], $this->ledger->paths_for( $this->ids['about'] ) );
+
+		$this->assertSame( Records::DELETED, $this->records->delete( $post ) );
+		$this->assertSame( Records::GONE, $this->records->delete( $post ), 'Its entry was deleted since it was found.' );
+		$this->assertSame( Records::DELETED, $this->records->delete( $root ) );
+		$this->assertSame( Records::GONE, $this->records->delete( $root ), 'The root list no longer holds it.' );
+		wp_delete_post( $this->ids['team'], true );
+		$this->assertSame(
+			Records::GONE,
+			$this->records->delete(
+				[
+					'holder'    => $this->ids['team'],
+					'post_type' => 'page',
+					'path'      => 'old-team',
+				]
+			),
+			'Its page was deleted for good.'
+		);
+		$this->assertSame( [ 'deleted', 'refused', 'gone' ], [ Records::DELETED, Records::REFUSED, Records::GONE ] );
 	}
 
 	public function test_delete_removes_the_record_and_its_override_and_the_old_url_is_a_404(): void {
@@ -894,13 +1335,13 @@ final class RecordsTest extends WP_UnitTestCase {
 		$this->assertNotNull( $resolver->resolve( 'page', 'old-about' ), 'Precondition: it redirects.' );
 		$before = wp_cache_get_last_changed( Ledger::CACHE_GROUP );
 
-		$this->assertTrue( $this->records->delete( $this->records->find( Records::id( $this->ids['about'], 'page', 'old-about' ) ) ) );
-		$this->assertTrue( $this->records->delete( $this->records->find( Records::id( 0, 'page', 'archive' ) ) ) );
+		$this->assertSame( 'deleted', $this->records->delete( $this->records->find( Records::id( $this->ids['about'], 'page', 'old-about' ) ) ) );
+		$this->assertSame( 'deleted', $this->records->delete( $this->records->find( Records::id( 0, 'page', 'archive' ) ) ) );
 
 		$this->assertNotSame( $before, wp_cache_get_last_changed( Ledger::CACHE_GROUP ) );
 		$this->assertSame( [], $this->ledger->paths_for( $this->ids['about'] ) );
 		$this->assertFalse( metadata_exists( 'post', $this->ids['about'], Ledger::target_key( 'page', 'old-about' ) ) );
-		$this->assertFalse( get_option( Ledger::ROOT_TARGETS ) );
+		$this->assertFalse( get_option( Root_List::TARGETS ) );
 		$this->assertNull( $resolver->resolve( 'page', 'old-about' ) );
 		$this->assertNull( $resolver->resolve( 'page', 'archive' ) );
 	}
@@ -983,13 +1424,13 @@ final class RecordsTest extends WP_UnitTestCase {
 		$this->assertSame(
 			[
 				'/a/b/'   => Records::STATUS_ACTIVE,
-				'/a/b/c/' => Records::STATUS_REFUSED,
+				'/a/b/c/' => Records::STATUS_TOO_DEEP,
 			],
 			$this->statuses_by_old()
 		);
 
 		update_option( Settings::OPTION, [ 'serve_redirects' => false ] );
-		$this->assertSame( Records::STATUS_REFUSED, $this->statuses_by_old()['/a/b/c/'], 'Before built-in redirects are off: it can’t be sent even with them on.' );
+		$this->assertSame( Records::STATUS_TOO_DEEP, $this->statuses_by_old()['/a/b/c/'], 'Before built-in redirects are off: it can’t be sent even with them on.' );
 	}
 
 	public function test_a_url_target_at_its_own_old_url_never_reads_active(): void {
@@ -999,13 +1440,13 @@ final class RecordsTest extends WP_UnitTestCase {
 		$this->ledger->set_target( 'page', 'old-crew', $this->ids['team'], home_url( '/old-crew/' ), 0 );
 
 		$this->assertNull( $this->served_at( '/old-crew/' ), 'Precondition: the server refuses the loop.' );
-		$this->assertSame( Records::STATUS_REFUSED, $this->statuses_by_old()['/old-crew/'] );
+		$this->assertSame( Records::STATUS_LOOP, $this->statuses_by_old()['/old-crew/'] );
 
-		$this->ledger->record( $this->ids['history'], 'café' );
+		$this->ledger->record( $this->ids['history'], Paths::normalize( 'café' ) );
 		foreach ( [ home_url( '/café/' ), home_url( '/caf%C3%A9/' ) ] as $url ) {
 			$this->ledger->set_target( 'page', 'caf%c3%a9', $this->ids['history'], $url, 0 );
 			$this->assertNull( $this->served_at( '/café/' ), $url . ': the server refuses the loop.' );
-			$this->assertSame( Records::STATUS_REFUSED, $this->statuses_by_old()['/café/'], $url );
+			$this->assertSame( Records::STATUS_LOOP, $this->statuses_by_old()['/café/'], $url );
 		}
 	}
 
@@ -1020,9 +1461,9 @@ final class RecordsTest extends WP_UnitTestCase {
 
 		$this->assertSame(
 			[
-				'/a/b/c/'    => Records::STATUS_REFUSED,
-				'/old-crew/' => Records::STATUS_REFUSED,
-				'/story/'    => Records::STATUS_OFF,
+				'/a/b/c/'    => Records::STATUS_TOO_DEEP,
+				'/old-crew/' => Records::STATUS_LOOP,
+				'/story/'    => Records::STATUS_PLAIN,
 			],
 			$this->statuses_by_old(),
 			'Whether built-in redirects are on or off, and whatever the permalinks.'
@@ -1037,7 +1478,7 @@ final class RecordsTest extends WP_UnitTestCase {
 		wp_trash_post( $gone );
 		wp_cache_flush();
 
-		$this->assertSame( get_permalink( $this->ids['team'] ), $this->served_at( '/legacy/team/' )['url'] ?? null, 'Precondition: the shorter prefix answers, legacy → company/about.' );
+		$this->assertSame( home_url( '/company/about/team/' ), $this->served_at( '/legacy/team/' )['url'] ?? null, 'Precondition: the shorter prefix answers, legacy → company/about.' );
 		$this->assertSame(
 			[
 				'/legacy/'      => Records::STATUS_ACTIVE,
@@ -1050,7 +1491,38 @@ final class RecordsTest extends WP_UnitTestCase {
 
 
 	public function test_the_status_words_for_each_status(): void {
-		$this->assertSame( 'Not active: the server can’t send this redirect', \HierarchyGuard\Admin\Redirects_Table::status_label( Records::STATUS_REFUSED ) );
+		$words = [
+			Records::STATUS_ACTIVE      => 'Active',
+			Records::STATUS_IN_USE      => 'Not active: a page uses this URL',
+			Records::STATUS_UNPUBLISHED => 'Not active: the page it points to isn’t published',
+			Records::STATUS_TOO_DEEP    => 'Not active: the URL has too many levels',
+			Records::STATUS_LOOP        => 'Not active: it points back to its own old URL',
+			Records::STATUS_CHAINED     => 'Not active: it points to another redirected URL',
+			Records::STATUS_OFF         => 'Not active: built-in redirects are off',
+			Records::STATUS_PLAIN       => 'Not active: permalinks are set to Plain',
+		];
+		foreach ( $words as $status => $label ) {
+			$this->assertSame( $label, \HierarchyGuard\Admin\Redirects_Table::status_label( $status ) );
+		}
+		$this->assertSame( array_keys( $words ), Records::STATUSES, 'Every status, in the order rows are checked for them.' );
+	}
+
+	public function test_every_status_constant_is_listed_and_labelled(): void {
+		$declared = [];
+		foreach ( ( new \ReflectionClass( Records::class ) )->getConstants() as $name => $value ) {
+			if ( str_starts_with( $name, 'STATUS_' ) ) {
+				$declared[] = $value;
+			}
+		}
+		$this->assertSame( $declared, Records::STATUSES, 'A new STATUS_ constant joins the list.' );
+		foreach ( Records::STATUSES as $status ) {
+			$this->assertNotSame( '', \HierarchyGuard\Admin\Redirects_Table::status_label( $status ), $status );
+		}
+	}
+
+	public function test_a_status_the_table_has_no_words_for_fails_loudly_rather_than_showing_a_blank_cell(): void {
+		$this->expectException( \UnhandledMatchError::class );
+		\HierarchyGuard\Admin\Redirects_Table::status_label( 'shadowed' );
 	}
 
 
@@ -1071,7 +1543,7 @@ final class RecordsTest extends WP_UnitTestCase {
 		$this->ledger->record( $this->ids['team'], 'docs/guide' );
 		wp_cache_flush();
 
-		$this->assertSame( get_permalink( $this->ids['about'] ), $this->served_at( '/docs/old-guide/' )['url'] ?? null, 'Precondition: no doc is there, so the server serves the page entry.' );
+		$this->assertSame( home_url( '/company/about/' ), $this->served_at( '/docs/old-guide/' )['url'] ?? null, 'Precondition: no doc is there, so the server serves the page entry.' );
 		$this->assertNull( $this->served_at( '/docs/old-draft/' ), 'Precondition: its page is a draft.' );
 		$this->assertNull( $this->served_at( '/docs/guide/' ), 'Precondition: the doc is shown.' );
 		$this->assertSame(
@@ -1088,7 +1560,7 @@ final class RecordsTest extends WP_UnitTestCase {
 
 
 	public function test_an_old_url_with_other_scripts_reads_and_searches_as_people_type_it(): void {
-		$this->ledger->record( $this->ids['about'], 'café/équipe' );
+		$this->ledger->record( $this->ids['about'], Paths::normalize( 'café/équipe' ) );
 		$this->assertSame( [ 'caf%c3%a9/%c3%a9quipe' ], $this->ledger->paths_for( $this->ids['about'] ), 'Precondition: stored percent-encoded.' );
 
 		$this->assertSame( [ '/café/équipe/' ], array_values( self::olds( $this->records->page( '', '', 1 ) ) ) );
@@ -1105,8 +1577,8 @@ final class RecordsTest extends WP_UnitTestCase {
 	}
 
 	public function test_a_percent_encoded_path_searches_as_the_same_text_as_a_full_url_does(): void {
-		$this->ledger->record( $this->ids['about'], 'café' );
-		$this->ledger->record( $this->ids['team'], 'café/équipe' );
+		$this->ledger->record( $this->ids['about'], Paths::normalize( 'café' ) );
+		$this->ledger->record( $this->ids['team'], Paths::normalize( 'café/équipe' ) );
 		$this->ledger->record( $this->ids['history'], 'other' );
 		$both = [ '/café/', '/café/équipe/' ];
 
@@ -1114,6 +1586,68 @@ final class RecordsTest extends WP_UnitTestCase {
 		$this->assertSame( $both, array_values( self::olds( $this->records->page( '', '/caf%C3%A9/', 1 ) ) ), 'A path, as server logs show it.' );
 		$this->assertSame( $both, array_values( self::olds( $this->records->page( '', 'caf%c3%a9', 1 ) ) ), 'A segment.' );
 		$this->assertSame( $both, array_values( self::olds( $this->records->page( '', '/café/', 1 ) ) ) );
+	}
+
+	public function test_a_custom_type_s_record_reads_too_deep_exactly_where_the_server_stops_counting_its_rewrite_prefix(): void {
+		update_option( Settings::OPTION, [ 'serve_redirects' => true ] );
+		$this->register_docs();
+		$this->set_permalink_structure( '/%postname%/' );
+		$guide = self::factory()->post->create(
+			[
+				'post_type' => 'hg_docs',
+				'post_name' => 'guide',
+			]
+		);
+		self::factory()->post->create(
+			[
+				'post_type' => 'hg_docs',
+				'post_name' => 'solo',
+			]
+		);
+		$this->ledger->record( $guide, 'a/b' );
+		$this->ledger->record( $guide, 'a/b/c' );
+		$this->ledger->record_root( 'hg_docs', 'x' );
+		$this->ledger->record_root( 'hg_docs', 'x/y' );
+		add_filter( 'hierarchy_guard_max_segments', static fn(): int => 3 );
+		wp_cache_flush();
+
+		$this->assertSame( home_url( '/docs/guide/' ), $this->served_at( '/docs/a/b/' )['url'] ?? null, 'Precondition: docs/a/b is three segments, at the cap.' );
+		$this->assertNull( $this->served_at( '/docs/a/b/c/' ), 'Precondition: four.' );
+		$this->assertSame( home_url( '/docs/solo/' ), $this->served_at( '/docs/x/solo/' )['url'] ?? null, 'Precondition: three.' );
+		$this->assertNull( $this->served_at( '/docs/x/y/solo/' ), 'Precondition: four.' );
+		$this->assertSame(
+			[
+				'/docs/a/b/'   => Records::STATUS_ACTIVE,
+				'/docs/a/b/c/' => Records::STATUS_TOO_DEEP,
+				'/docs/x/'     => Records::STATUS_ACTIVE,
+				'/docs/x/y/'   => Records::STATUS_TOO_DEEP,
+			],
+			$this->statuses_by_old()
+		);
+	}
+
+	public function test_under_plain_permalinks_a_custom_type_s_depth_still_counts_its_rewrite_slug(): void {
+		update_option( Settings::OPTION, [ 'serve_redirects' => true ] );
+		$this->register_docs();
+		$guide = self::factory()->post->create(
+			[
+				'post_type' => 'hg_docs',
+				'post_name' => 'guide',
+			]
+		);
+		$this->ledger->record( $guide, 'a/b' );
+		$this->ledger->record( $guide, 'a/b/c' );
+		add_filter( 'hierarchy_guard_max_segments', static fn(): int => 3 );
+		$this->set_permalink_structure( '' );
+
+		$this->assertSame(
+			[
+				'/docs/a/b/'   => Records::STATUS_PLAIN,
+				'/docs/a/b/c/' => Records::STATUS_TOO_DEEP,
+			],
+			$this->statuses_by_old(),
+			'docs/a/b/c is four segments, one past the cap, as it would be with pretty permalinks.'
+		);
 	}
 
 	public function test_a_top_level_entry_at_the_segment_cap_never_reads_active(): void {
@@ -1124,10 +1658,10 @@ final class RecordsTest extends WP_UnitTestCase {
 		add_filter( 'hierarchy_guard_max_segments', static fn(): int => 2 );
 
 		$this->assertNull( $this->served_at( '/old/parent/solo/' ), 'Precondition: the URLs under it have three segments, past the cap.' );
-		$this->assertSame( get_permalink( get_page_by_path( 'solo' ) ), $this->served_at( '/shallow/solo/' )['url'] ?? null );
+		$this->assertSame( home_url( '/solo/' ), $this->served_at( '/shallow/solo/' )['url'] ?? null );
 		$this->assertSame(
 			[
-				'/old/parent/' => Records::STATUS_REFUSED,
+				'/old/parent/' => Records::STATUS_TOO_DEEP,
 				'/shallow/'    => Records::STATUS_ACTIVE,
 			],
 			$this->statuses_by_old()
@@ -1142,7 +1676,10 @@ final class RecordsTest extends WP_UnitTestCase {
 		$rows = $this->records->page( '', '', 1 )['rows'];
 
 		$this->assertSame( [ '/old-about/' ], array_column( $rows, 'old' ) );
-		$this->assertSame( [ Records::STATUS_OFF ], array_values( $this->records->statuses( $rows ) ), 'The server serves nothing without pretty permalinks.' );
+		$this->assertSame( [ Records::STATUS_PLAIN ], array_values( $this->records->statuses( $rows ) ), 'The server serves nothing without pretty permalinks.' );
+
+		update_option( Settings::OPTION, [ 'serve_redirects' => false ] );
+		$this->assertSame( [ Records::STATUS_OFF ], array_values( $this->records->statuses( $rows ) ), 'With built-in redirects off too, the switch is the first reason.' );
 	}
 
 	public function test_a_page_url_pasted_without_its_slash_or_with_a_query_or_fragment_still_moves_the_record(): void {
@@ -1151,20 +1688,20 @@ final class RecordsTest extends WP_UnitTestCase {
 		};
 		$this->ledger->record( $this->ids['about'], 'old-about' );
 
-		$this->assertTrue( $this->records->save( $record(), untrailingslashit( get_permalink( $this->ids['history'] ) ), 0 ) );
+		$this->assertTrue( $this->records->save( $record()['id'], untrailingslashit( get_permalink( $this->ids['history'] ) ), 0 ) );
 		$this->assertSame( $this->ids['history'], $this->ledger->find( 'page', 'old-about' ) );
 
-		$this->assertTrue( $this->records->save( $record(), get_permalink( $this->ids['team'] ) . '?ref=menu', 0 ) );
+		$this->assertTrue( $this->records->save( $record()['id'], get_permalink( $this->ids['team'] ) . '?ref=menu', 0 ) );
 		$this->assertSame( $this->ids['team'], $this->ledger->find( 'page', 'old-about' ) );
 
-		$this->assertTrue( $this->records->save( $record(), get_permalink( $this->ids['company'] ) . '#contact', 0 ) );
+		$this->assertTrue( $this->records->save( $record()['id'], get_permalink( $this->ids['company'] ) . '#contact', 0 ) );
 		$this->assertSame( $this->ids['company'], $this->ledger->find( 'page', 'old-about' ) );
 		$this->assertNull( $this->ledger->target( 'page', 'old-about', $this->ids['company'] ), 'A page target, with no URL kept.' );
 	}
 
 	public function test_a_full_url_search_finds_any_record_at_that_exact_url_whatever_the_newest_list_holds(): void {
 		// Written straight into post meta: not on the newest list, and the list does not say there are older ones.
-		add_post_meta( $this->ids['about'], Ledger::key( 'page', 'not-listed' ), 'not-listed', true );
+		Meta_Guard::writing( fn() => add_post_meta( $this->ids['about'], Ledger::key( 'page', 'not-listed' ), 'not-listed', true ) );
 		$this->ledger->record_root( 'page', 'archive' );
 		$this->assertSame( [ '/archive/' ], array_values( self::olds( $this->records->page( '', '', 1 ) ) ), 'Precondition: only the root list is listed.' );
 		$this->assertFalse( $this->records->page( '', '', 1 )['capped'] );
@@ -1222,21 +1759,5 @@ final class RecordsTest extends WP_UnitTestCase {
 		wp_trash_post( $this->ids['history'] );
 		wp_cache_flush();
 		$this->assertSame( Records::STATUS_UNPUBLISHED, $statuses()['/story/'], 'A holder in the Trash is not served.' );
-	}
-
-	public function test_a_top_level_entry_refuses_a_value_that_is_not_http_and_writes_nothing(): void {
-		$this->ledger->record_root( 'page', 'archive' );
-		$record = $this->records->find( Records::id( 0, 'page', 'archive' ) );
-		$before = wp_cache_get_last_changed( Ledger::CACHE_GROUP );
-
-		foreach ( [ 'javascript:alert(1)', 'data:text/html,x', 'vbscript:x', '<>' ] as $value ) {
-			$result = $this->records->save( $record, $value, 302 );
-			$this->assertInstanceOf( WP_Error::class, $result, $value );
-			$this->assertSame( 'hierarchy_guard_not_http', $result->get_error_code(), $value );
-		}
-
-		$this->assertNull( $this->ledger->target( 'page', 'archive', 0 ), 'No override written.' );
-		$this->assertFalse( get_option( Ledger::ROOT_TARGETS ) );
-		$this->assertSame( $before, wp_cache_get_last_changed( Ledger::CACHE_GROUP ) );
 	}
 }

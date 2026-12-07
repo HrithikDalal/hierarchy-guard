@@ -11,6 +11,7 @@ namespace HierarchyGuard\Tests;
 
 use HierarchyGuard\Ledger;
 use HierarchyGuard\Post_Types;
+use HierarchyGuard\Root_List;
 use HierarchyGuard\Settings;
 use HierarchyGuard\Trash\Markers;
 use HierarchyGuard\Trash\Mover;
@@ -38,7 +39,7 @@ final class OperationsReparentTest extends WP_UnitTestCase {
 	public function set_up(): void {
 		parent::set_up();
 		delete_option( Settings::OPTION );
-		delete_option( Ledger::ROOT_OPTION );
+		delete_option( Root_List::OPTION );
 		Post_Types::reset();
 		$this->set_permalink_structure( '/%postname%/' );
 		$this->ledger     = new Ledger();
@@ -73,7 +74,7 @@ final class OperationsReparentTest extends WP_UnitTestCase {
 	}
 
 	public function test_moves_every_live_child_to_the_new_parent_and_marks_it(): void {
-		$job = $this->operations->run( $this->job() );
+		$job = Harness::run_job( $this->operations, $this->job() );
 
 		$this->assertTrue( $job['finished'] );
 		foreach ( [ 'team', 'history' ] as $slug ) {
@@ -88,7 +89,7 @@ final class OperationsReparentTest extends WP_UnitTestCase {
 	}
 
 	public function test_records_one_alias_on_the_new_parent_and_remembers_it_on_the_root(): void {
-		$this->operations->run( $this->job() );
+		Harness::run_job( $this->operations, $this->job() );
 
 		$this->assertSame( [ 'company/about' ], $this->ledger->paths_for( $this->ids['company'] ) );
 		$this->assertSame( [ 'company/about' ], $this->ledger->paths_for( $this->ids['about'] ), 'The page in the trash holds its own path.' );
@@ -103,10 +104,32 @@ final class OperationsReparentTest extends WP_UnitTestCase {
 		);
 	}
 
+	public function test_under_plain_permalinks_a_move_records_no_alias(): void {
+		$this->set_permalink_structure( '' );
+
+		$job = Harness::run_job( $this->operations, $this->job() );
+
+		$this->assertSame(
+			[
+				'moved'   => 2,
+				'company' => [],
+				'about'   => [],
+				'aliases' => '',
+			],
+			[
+				'moved'   => $job['counts']['moved'],
+				'company' => $this->ledger->paths_for( $this->ids['company'] ),
+				'about'   => $this->ledger->paths_for( $this->ids['about'] ),
+				'aliases' => get_post_meta( $this->ids['about'], Markers::ALIASES, true ),
+			],
+			'The subpages move, but no URL changes are recorded without pretty permalinks.'
+		);
+	}
+
 	public function test_no_alias_is_recorded_when_nothing_moved(): void {
 		add_filter( 'map_meta_cap', static fn(): array => [ 'do_not_allow' ] );
 
-		$job = $this->operations->run( $this->job( self::factory()->user->create( [ 'role' => 'editor' ] ) ) );
+		$job = Harness::run_job( $this->operations, $this->job( self::factory()->user->create( [ 'role' => 'editor' ] ) ) );
 
 		$this->assertSame( 0, $job['counts']['moved'] );
 		$this->assertSame( [], $this->ledger->paths_for( $this->ids['company'] ) );
@@ -115,7 +138,7 @@ final class OperationsReparentTest extends WP_UnitTestCase {
 	public function test_a_renamed_child_keeps_its_old_url_on_record(): void {
 		$this->page( 'team', $this->ids['company'] );
 
-		$job = $this->operations->run( $this->job() );
+		$job = Harness::run_job( $this->operations, $this->job() );
 
 		$this->assertSame( 'team-2', get_post( $this->ids['team'] )->post_name );
 		$this->assertSame( 'team-2', Markers::decode_moved( get_post_meta( $this->ids['team'], Markers::moved_key( $this->ids['about'] ), true ) )['assigned'] );
@@ -135,7 +158,7 @@ final class OperationsReparentTest extends WP_UnitTestCase {
 			4
 		);
 
-		$job = $this->operations->run( $this->job( $editor ) );
+		$job = Harness::run_job( $this->operations, $this->job( $editor ) );
 
 		$this->assertSame( $this->ids['company'], (int) get_post( $this->ids['team'] )->post_parent );
 		$this->assertSame( $this->ids['about'], (int) get_post( $locked )->post_parent );
@@ -148,7 +171,7 @@ final class OperationsReparentTest extends WP_UnitTestCase {
 	public function test_system_contexts_skip_capability_checks(): void {
 		add_filter( 'map_meta_cap', static fn(): array => [ 'do_not_allow' ] );
 
-		$this->assertSame( 2, $this->operations->run( $this->job( 0 ) )['counts']['moved'] );
+		$this->assertSame( 2, Harness::run_job( $this->operations, $this->job( 0 ) )['counts']['moved'] );
 	}
 
 	public function test_a_budget_of_one_moves_one_child_per_step(): void {
@@ -180,7 +203,7 @@ final class OperationsReparentTest extends WP_UnitTestCase {
 	public function test_stops_once_the_parent_leaves_the_trash(): void {
 		$this->untrash_raw( $this->ids['about'] );
 
-		$job = $this->operations->run( $this->job() );
+		$job = Harness::run_job( $this->operations, $this->job() );
 
 		$this->assertTrue( $job['finished'] );
 		$this->assertSame( 0, $job['counts']['moved'] );
@@ -190,22 +213,171 @@ final class OperationsReparentTest extends WP_UnitTestCase {
 	public function test_a_target_that_went_to_the_trash_is_passed_for_the_next_live_ancestor(): void {
 		$this->trash_raw( $this->ids['company'] );
 
-		$job = $this->operations->run( $this->job() );
+		$job = Harness::run_job( $this->operations, $this->job() );
 
 		$this->assertSame( 0, $job['to'] );
 		$this->assertSame( 0, (int) get_post( $this->ids['team'] )->post_parent );
 		$this->assertSame( 0, $this->ledger->find( 'page', 'company/about' ), 'The alias follows the new target.' );
 	}
 
-	public function test_children_core_is_about_to_trash_are_left_to_core(): void {
-		$this->start_core_bulk( 'trash', [ $this->ids['about'], $this->ids['team'] ] );
+	public function test_a_target_deleted_for_good_is_passed_for_the_next_live_ancestor(): void {
+		global $wpdb;
+		$wpdb->delete( $wpdb->posts, [ 'ID' => $this->ids['company'] ] );
+		clean_post_cache( $this->ids['company'] );
 
-		$job = $this->operations->run( $this->job() );
+		$job = Harness::run_job( $this->operations, $this->job() );
+
+		$this->assertSame( 0, $job['to'] );
+		$this->assertSame( 0, (int) get_post( $this->ids['team'] )->post_parent, 'Moved to the top level, not under a page that is gone.' );
+	}
+
+	public function test_children_core_is_about_to_trash_are_left_to_core(): void {
+		$this->start_core_bulk_trash_of_trashed( [ $this->ids['about'], $this->ids['team'] ] );
+
+		$job = Harness::run_job( $this->operations, $this->job() );
 
 		$this->assertSame( $this->ids['about'], (int) get_post( $this->ids['team'] )->post_parent, 'Core trashes it next in its bulk loop.' );
 		$this->assertSame( $this->ids['company'], (int) get_post( $this->ids['history'] )->post_parent );
 		$this->assertSame( 1, $job['counts']['moved'] );
 		$this->assertSame( 0, $job['counts']['kept'] );
+	}
+
+	public function test_a_selected_subpage_someone_else_is_editing_moves_up_with_the_others(): void {
+		update_post_meta( $this->ids['team'], '_edit_lock', time() . ':' . self::factory()->user->create( [ 'role' => 'editor' ] ) );
+		$this->start_core_bulk_trash_of_trashed( [ $this->ids['about'], $this->ids['team'] ] );
+
+		$job = Harness::run_job( $this->operations, $this->job() );
+
+		$this->assertSame( $this->ids['company'], (int) get_post( $this->ids['team'] )->post_parent, 'Core passes over a page someone is editing, so it is not left under the trashed page.' );
+		$this->assertSame( 2, $job['counts']['moved'] );
+	}
+
+	public function test_a_selected_subpage_after_an_id_core_stops_at_moves_up_with_the_others(): void {
+		$this->start_core_bulk_trash_of_trashed( [ $this->ids['about'], -$this->ids['team'], $this->ids['team'] ] );
+
+		$job = Harness::run_job( $this->operations, $this->job() );
+
+		$this->assertSame( $this->ids['company'], (int) get_post( $this->ids['team'] )->post_parent, 'Core stops at the negative ID and never reaches it.' );
+		$this->assertSame( 2, $job['counts']['moved'] );
+	}
+
+	public function test_a_step_that_dies_after_a_move_keeps_its_mark_its_signal_and_its_count(): void {
+		$history = $this->ids['history'];
+		$thrown  = false;
+		$die     = static function ( $post_id ) use ( $history, &$thrown ): void {
+			if ( $history === (int) $post_id && ! $thrown ) {
+				$thrown = true;
+				throw new \RuntimeException( 'The request died.' );
+			}
+		};
+		$seen    = [];
+		add_action(
+			'hierarchy_guard_children_reparented',
+			static function ( array $ids, int $from, int $to ) use ( &$seen ): void {
+				$seen[] = [ $ids, $from, $to ];
+			},
+			10,
+			3
+		);
+		add_action( 'clean_post_cache', $die );
+		try {
+			Harness::run_job( $this->operations, $this->job() );
+			$this->fail( 'The step dies right after moving history.' );
+		} catch ( \RuntimeException $e ) {
+			remove_action( 'clean_post_cache', $die );
+		}
+
+		$this->assertSame( $this->ids['company'], (int) get_post( $history )->post_parent, 'Precondition: moved before the step died.' );
+		$this->assertSame( [ [ [ $this->ids['team'], $history ], $this->ids['about'], $this->ids['company'] ] ], $seen, 'Listeners hear of both, the step’s last move too.' );
+		$this->assertSame( [ $this->ids['team'], $history ], $this->marked_ids( Markers::moved_key( $this->ids['about'] ) ), 'Marked before the move, so a restore brings it back.' );
+
+		$job = Harness::run_job( $this->operations, $this->job() );
+
+		$this->assertSame( 2, $job['counts']['moved'], 'The retry counts the moves the step that died made.' );
+	}
+
+	public function test_a_move_the_database_refuses_leaves_no_mark_and_counts_the_child_as_kept(): void {
+		global $wpdb;
+		$history = $this->ids['history'];
+		$break   = static function ( string $query ) use ( $wpdb, $history ): string {
+			return str_starts_with( $query, "UPDATE `{$wpdb->posts}`" ) && str_ends_with( $query, "`ID` = {$history}" ) ? "UPDATE `{$wpdb->posts}` SET no_such_column = 1 WHERE `ID` = {$history}" : $query;
+		};
+		add_filter( 'query', $break );
+		$suppressed = $wpdb->suppress_errors();
+		$told       = [];
+		add_action(
+			'hierarchy_guard_children_reparented',
+			static function ( array $ids ) use ( &$told ): void {
+				$told = array_merge( $told, $ids );
+			}
+		);
+
+		$job = Harness::run_job( $this->operations, $this->job() );
+
+		$wpdb->suppress_errors( $suppressed );
+		remove_filter( 'query', $break );
+		$this->assertSame( $this->ids['about'], (int) get_post( $history )->post_parent );
+		$this->assertSame( [ $this->ids['team'] ], $told, 'Listeners hear only of the page that moved.' );
+		$this->assertSame( [ $this->ids['team'] ], $this->marked_ids( Markers::moved_key( $this->ids['about'] ) ), 'Its mark, written first, is taken off again.' );
+		$this->assertSame( 1, $job['counts']['moved'] );
+		$this->assertSame( 1, $job['counts']['kept'] );
+	}
+
+	public function test_a_step_that_dies_between_the_mark_and_the_move_marks_the_page_once(): void {
+		global $wpdb;
+		$team = $this->ids['team'];
+		$once = true;
+		$die  = static function ( string $query ) use ( $wpdb, $team, &$once ): string {
+			if ( $once && str_starts_with( $query, "UPDATE `{$wpdb->posts}`" ) && str_ends_with( $query, "`ID` = {$team}" ) ) {
+				$once = false;
+				throw new \RuntimeException( 'The request died before the update.' );
+			}
+			return $query;
+		};
+		$told = [];
+		add_action(
+			'hierarchy_guard_children_reparented',
+			static function ( array $ids ) use ( &$told ): void {
+				$told[] = $ids;
+			}
+		);
+		add_filter( 'query', $die );
+		try {
+			Harness::run_job( $this->operations, $this->job() );
+			$this->fail( 'The step dies.' );
+		} catch ( \RuntimeException $e ) {
+			$this->assertSame( $this->ids['about'], (int) get_post( $team )->post_parent, 'Precondition: marked, not moved.' );
+		}
+		$this->assertSame( [], $told, 'Nothing moved, so nothing is told.' );
+
+		$done = Harness::run_job( $this->operations, $this->job() );
+
+		$this->assertSame( 2, $done['counts']['moved'], 'Two subpages, each counted once.' );
+		$this->assertCount( 1, get_post_meta( $team, Markers::moved_key( $this->ids['about'] ), false ), 'One row, however often its move was tried.' );
+		$this->untrash_raw( $this->ids['about'] );
+		$this->assertSame( 2, Harness::run_job( $this->operations, Operations::new_job( Operations::TYPE_RESTORE, $this->ids['about'], 'page', 0 ) )['counts']['moved'], 'The restore counts each once too.' );
+	}
+
+	public function test_moves_are_told_while_object_cache_invalidation_is_suspended(): void {
+		$told = [];
+		add_action(
+			'hierarchy_guard_children_reparented',
+			static function ( array $ids ) use ( &$told ): void {
+				$told = array_merge( $told, $ids );
+			}
+		);
+		// Cached as they are before the move, as an importer that suspends invalidation would find them.
+		get_post( $this->ids['team'] );
+		get_post( $this->ids['history'] );
+		$was = wp_suspend_cache_invalidation( true );
+
+		try {
+			Harness::run_job( $this->operations, $this->job() );
+		} finally {
+			wp_suspend_cache_invalidation( $was );
+		}
+
+		$this->assertSame( [ $this->ids['team'], $this->ids['history'] ], $told, 'The update says they moved, whatever the cache holds.' );
 	}
 
 	public function test_reports_the_moved_children(): void {
@@ -219,7 +391,7 @@ final class OperationsReparentTest extends WP_UnitTestCase {
 			3
 		);
 
-		$this->operations->run( $this->job() );
+		Harness::run_job( $this->operations, $this->job() );
 
 		$this->assertSame( [ [ [ $this->ids['team'], $this->ids['history'] ], $this->ids['about'], $this->ids['company'] ] ], $seen );
 	}

@@ -16,8 +16,11 @@ use HierarchyGuard\Paths;
 use HierarchyGuard\Post_Types;
 use HierarchyGuard\Settings;
 use HierarchyGuard\Subtree;
-use WP_Error;
 use WP_Post;
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
 
 /**
  * Snapshots in wp_trash_post, acts in trashed_post once core has succeeded,
@@ -39,13 +42,6 @@ final class Trash_Handler {
 	 * @var array<int,string>
 	 */
 	private array $pending = [];
-
-	/**
-	 * Pages undo() is restoring right now.
-	 *
-	 * @var array<int,true>
-	 */
-	private array $undo_ids = [];
 
 	/**
 	 * Inline work done in this request, across every page it trashed or restored.
@@ -110,18 +106,6 @@ final class Trash_Handler {
 		add_action( 'wp_after_insert_post', [ $this, 'after_save' ], 20 );
 		add_action( 'shutdown', [ $this, 'flush_pending' ] );
 		add_action( 'deleted_post', [ $this, 'on_deleted' ], 10, 2 );
-		add_filter( 'wp_untrash_post_status', [ $this, 'undo_status' ], 20, 3 );
-	}
-
-	/**
-	 * Starts a fresh inline budget. The plugin never calls this; long-running
-	 * processes and tests do.
-	 */
-	public function reset_request_budget(): void {
-		$this->spent = [
-			'moves' => 0,
-			'calls' => 0,
-		];
 	}
 
 	/**
@@ -136,12 +120,78 @@ final class Trash_Handler {
 		/**
 		 * Filters the trash policy for one page with subpages.
 		 *
+		 * @since 1.0.0
+		 *
 		 * @param string  $policy One of Settings::POLICIES.
 		 * @param WP_Post $post   The page being trashed.
 		 */
 		$policy = (string) apply_filters( 'hierarchy_guard_trash_policy', $default, $post );
 
 		return in_array( $policy, Settings::POLICIES, true ) ? $policy : $default;
+	}
+
+	/**
+	 * What trashing a page does to its subpages under a policy: the policy
+	 * itself, except that the subpages move up one level when the Trash is
+	 * turned off, as a deleted page's subpages always do, and when trashing
+	 * them too would trash more than the count cap in one click. The trash,
+	 * the editor panel, the classic box and the trash dialog all read it.
+	 *
+	 * @param string $policy      One of Settings::POLICIES.
+	 * @param int    $descendants The page's live descendants, counted up to the cap plus one at least.
+	 * @return array{policy:string,fallback:bool} The policy that applies, and whether the cap made it move them up.
+	 */
+	public static function effective_policy( string $policy, int $descendants ): array {
+		if ( self::trash_is_off() ) {
+			return [
+				'policy'   => Settings::POLICY_REPARENT,
+				'fallback' => false,
+			];
+		}
+		// One click must never fill the trash beyond what core can empty in one request.
+		$fallback = Settings::POLICY_TRASH_CHILDREN === $policy && $descendants > Subtree::count_cap();
+		return [
+			'policy'   => $fallback ? Settings::POLICY_REPARENT : $policy,
+			'fallback' => $fallback,
+		];
+	}
+
+	/**
+	 * Whether the site deletes posts outright instead of trashing them
+	 * (EMPTY_TRASH_DAYS 0). Then a deleted page's subpages always move up
+	 * one level, whatever the policy.
+	 *
+	 * @return bool
+	 */
+	public static function trash_is_off(): bool {
+		return ! EMPTY_TRASH_DAYS;
+	}
+
+	/**
+	 * Where a trash or delete done now moves a page's subpages up to: where
+	 * a trash moves them (trash_moved_under()), or, with the Trash off, the
+	 * page's own parent, whatever that parent's status, as core's
+	 * wp_delete_post() moves them. 0 for the top level.
+	 *
+	 * @param WP_Post $post The page trashed or deleted.
+	 * @return int
+	 */
+	public static function moves_under( WP_Post $post ): int {
+		return self::trash_is_off() ? (int) $post->post_parent : self::trash_moved_under( $post );
+	}
+
+	/**
+	 * Where a trash moves a page's subpages up to: its nearest ancestor not
+	 * in the Trash, 0 for the top level, worked out now. A page in the Trash
+	 * was trashed while the Trash was on, so this rule applies to it even
+	 * after the Trash is turned off; moves_under() answers where a trash or
+	 * delete done now would move them.
+	 *
+	 * @param WP_Post $post The page trashed.
+	 * @return int
+	 */
+	public static function trash_moved_under( WP_Post $post ): int {
+		return Subtree::nearest_live_ancestor( $post );
 	}
 
 	/**
@@ -164,14 +214,9 @@ final class Trash_Handler {
 			return;
 		}
 
-		$policy      = self::policy_for( $post );
 		$cap         = Subtree::count_cap();
 		$descendants = Subtree::count_live_descendants( $id, $type, $cap );
-		// One click must never fill the trash beyond what core can empty in one request.
-		$fallback = Settings::POLICY_TRASH_CHILDREN === $policy && $descendants > $cap;
-		if ( $fallback ) {
-			$policy = Settings::POLICY_REPARENT;
-		}
+		$applied     = self::effective_policy( self::policy_for( $post ), $descendants );
 
 		$paths = array_values(
 			array_unique(
@@ -183,9 +228,9 @@ final class Trash_Handler {
 		);
 
 		$this->snapshots[ $id ] = [
-			'policy'    => $policy,
-			'fallback'  => $fallback,
-			'to'        => Subtree::nearest_live_ancestor( $post ),
+			'policy'    => $applied['policy'],
+			'fallback'  => $applied['fallback'],
+			'to'        => self::moves_under( $post ),
 			'paths'     => $paths,
 			'post_type' => $type,
 			'urls'      => [
@@ -208,16 +253,17 @@ final class Trash_Handler {
 		$snapshot = $this->snapshots[ $id ];
 		unset( $this->snapshots[ $id ] );
 
-		$type = (string) $snapshot['post_type'];
-		$user = get_current_user_id();
-		$cap  = Subtree::count_cap();
+		$post_type = (string) $snapshot['post_type'];
+		$user      = get_current_user_id();
+		$cap       = Subtree::count_cap();
+		$type      = Operations::type_for_policy( (string) $snapshot['policy'] );
 
-		if ( Settings::POLICY_KEEP === $snapshot['policy'] ) {
-			$kept = Subtree::count_live_children( $id, $type, $cap );
+		if ( null === $type ) {
+			$kept = Subtree::count_live_children( $id, $post_type, $cap );
 			$this->log->record(
 				$user,
-				'trash',
-				$type,
+				Change_Log::ACTION_TRASH,
+				$post_type,
 				[
 					'root'   => $id,
 					'to'     => (int) $snapshot['to'],
@@ -226,15 +272,14 @@ final class Trash_Handler {
 					'urls'   => $snapshot['urls'],
 				]
 			);
-			$this->cli( [ sprintf( 'Left %s of page %d where %s.', CLI_Command::subpages( $kept ), $id, 1 === $kept ? 'it is' : 'they are' ) ] );
+			$this->cli( [ self::left_line( $kept, $id ) ] );
 			return;
 		}
 
-		$reparent = Settings::POLICY_REPARENT === $snapshot['policy'];
-		$job      = Operations::new_job(
-			$reparent ? Operations::TYPE_REPARENT : Operations::TYPE_TRASH,
-			$id,
+		$job = Operations::new_job(
 			$type,
+			$id,
+			$post_type,
 			$user,
 			[
 				'to'       => (int) $snapshot['to'],
@@ -242,11 +287,11 @@ final class Trash_Handler {
 				'fallback' => (bool) $snapshot['fallback'],
 				'paths'    => $snapshot['paths'],
 				'urls'     => $snapshot['urls'],
-				'total'    => $reparent ? Subtree::count_live_children( $id, $type, $cap ) : (int) $snapshot['urls']['count'],
+				'total'    => Operations::TYPE_REPARENT === $type ? Subtree::count_live_children( $id, $post_type, $cap ) : (int) $snapshot['urls']['count'],
 			]
 		);
 
-		$this->dispatch( 'trash', $job );
+		$this->dispatch( $job );
 	}
 
 	/**
@@ -310,7 +355,7 @@ final class Trash_Handler {
 			return;
 		}
 		if ( [] !== Markers::rows( Markers::moved_key( $id ), 1 ) ) {
-			$this->dispatch( 'cleanup', Operations::new_job( Operations::TYPE_CLEANUP, $id, (string) $post->post_type, 0 ) );
+			$this->dispatch( Operations::new_job( Operations::TYPE_CLEANUP, $id, (string) $post->post_type, 0 ) );
 			return;
 		}
 		if ( null === $this->queue->load( $id ) && null === $this->queue->offered( $id ) ) {
@@ -327,116 +372,167 @@ final class Trash_Handler {
 	}
 
 	/**
-	 * Restores a trashed page with the status it had, which brings its subpages
-	 * back too. Core's Restore link makes the page a draft instead; either way
-	 * its subpages return with their own statuses.
+	 * WP-CLI lines about a trash or restore, with what is left for the queue
+	 * when work is; none for a cleanup.
 	 *
-	 * @param int $root_id Trashed page.
-	 * @return true|WP_Error
-	 */
-	public function undo( int $root_id ) {
-		$post = get_post( $root_id );
-		if ( ! $post instanceof WP_Post || 'trash' !== $post->post_status ) {
-			return new WP_Error(
-				'hierarchy_guard_not_in_trash',
-				$post instanceof WP_Post
-					/* translators: %s: page title. */
-					? sprintf( __( '“%s” is no longer in the trash.', 'hierarchy-guard' ), self::title( $post ) )
-					: __( 'This page is no longer in the trash.', 'hierarchy-guard' )
-			);
-		}
-		if ( is_user_logged_in() && ! current_user_can( 'delete_post', $root_id ) ) {
-			return new WP_Error( 'hierarchy_guard_forbidden', __( 'Sorry, you are not allowed to restore this page from the trash.', 'hierarchy-guard' ) );
-		}
-
-		$this->undo_ids[ $root_id ] = true;
-		try {
-			wp_untrash_post( $root_id );
-		} finally {
-			unset( $this->undo_ids[ $root_id ] );
-		}
-
-		// A pre_untrash_post filter can answer true without restoring, so the status decides.
-		if ( 'trash' === Subtree::status( $root_id ) ) {
-			/* translators: %s: page title. */
-			return new WP_Error( 'hierarchy_guard_restore_failed', sprintf( __( '“%s” could not be restored from the trash.', 'hierarchy-guard' ), self::title( $post ) ) );
-		}
-		return true;
-	}
-
-	/**
-	 * Gives the page undo() restores the status it had before the trash.
-	 *
-	 * @param mixed $new_status      Status core is about to assign.
-	 * @param mixed $post_id         Post being untrashed.
-	 * @param mixed $previous_status Status it had before the trash.
-	 * @return string
-	 */
-	public function undo_status( $new_status, $post_id, $previous_status ): string {
-		if ( isset( $this->undo_ids[ (int) $post_id ] ) && '' !== (string) $previous_status ) {
-			return (string) $previous_status;
-		}
-		return (string) $new_status;
-	}
-
-	/**
-	 * WP-CLI lines about a trash or restore.
-	 *
-	 * @param string              $action trash or restore.
 	 * @param array<string,mixed> $job    Job after its inline step.
 	 * @param bool                $queued Whether work is left for the queue.
 	 * @return string[]
 	 */
-	public static function cli_lines( string $action, array $job, bool $queued ): array {
-		$root   = (int) $job['root'];
-		$counts = (array) $job['counts'];
-		$lines  = [];
-
-		if ( 'trash' === $action ) {
-			if ( (int) $counts['moved'] > 0 ) {
-				$lines[] = (int) $job['to'] > 0
-					? sprintf( 'Moved %s of page %d up under page %d.', CLI_Command::subpages( (int) $counts['moved'] ), $root, (int) $job['to'] )
-					: sprintf( 'Moved %s of page %d to the top level.', CLI_Command::subpages( (int) $counts['moved'] ), $root );
-			}
-			if ( (int) $counts['trashed'] > 0 ) {
-				$lines[] = sprintf( 'Trashed %s of page %d with it.', CLI_Command::subpages( (int) $counts['trashed'] ), $root );
-			}
-		} elseif ( 'restore' === $action ) {
-			if ( (int) $counts['moved'] > 0 ) {
-				$lines[] = sprintf( 'Moved %s back under page %d.', CLI_Command::subpages( (int) $counts['moved'] ), $root );
-			}
-			if ( (int) $counts['restored'] > 0 ) {
-				$lines[] = sprintf( 'Restored %s of page %d from the trash.', CLI_Command::subpages( (int) $counts['restored'] ), $root );
-			}
+	public static function cli_lines( array $job, bool $queued ): array {
+		// A cleanup after a page deleted for good says nothing.
+		if ( null === Operations::action_for( (string) $job['type'] ) ) {
+			return [];
 		}
-		if ( (int) $counts['denied'] > 0 ) {
-			$lines[] = sprintf( 'Skipped %s the user cannot change.', CLI_Command::subpages( (int) $counts['denied'] ) );
+		$lines = self::outcome_lines( $job );
+		// A restore handed off with nothing counted may have nothing to bring back: it says nothing is queued.
+		if ( $queued && ! Operations::nothing_counted( Operations::action_for( (string) $job['type'] ), $job ) ) {
+			$lines[] = self::queued_line( $job );
 		}
-
-		if ( $queued ) {
-			$done    = (int) $counts['moved'] + (int) $counts['trashed'] + (int) $counts['restored'] + (int) $counts['kept'] + (int) $counts['left'];
-			$more    = (int) $job['total'] - $done;
-			$lines[] = $more > 0 && (int) $job['total'] < Subtree::count_cap()
-				? sprintf( '%s more are queued. Run `wp hierarchy-guard process-jobs` to finish now.', number_format( $more ) )
-				: 'The rest are queued. Run `wp hierarchy-guard process-jobs` to finish now.';
-		}
-
 		return $lines;
 	}
 
 	/**
-	 * Starts the restore of a page that left the trash, if the trash flow changed anything under it.
+	 * WP-CLI lines about what a trash or restore did to the subpages: the
+	 * one table an inline trash or restore and the process-jobs command
+	 * both print; none for a cleanup.
+	 *
+	 * @param array<string,mixed> $job Job.
+	 * @return string[]
+	 */
+	public static function outcome_lines( array $job ): array {
+		$lines = match ( Operations::action_for( (string) $job['type'] ) ) {
+			Change_Log::ACTION_TRASH   => self::trash_lines( $job ),
+			Change_Log::ACTION_RESTORE => self::restore_lines( $job ),
+			null                       => [],
+		};
+		if ( (int) $job['counts']['denied'] > 0 ) {
+			$lines[] = sprintf( 'Skipped %s the user cannot change.', CLI_Command::subpages( (int) $job['counts']['denied'] ) );
+		}
+		return $lines;
+	}
+
+	/**
+	 * The WP-CLI line about the work left for the queue: how much, when the
+	 * total is known.
+	 *
+	 * @param array<string,mixed> $job Job after its inline step.
+	 * @return string
+	 */
+	private static function queued_line( array $job ): string {
+		$progress = Operations::progress( $job );
+		$more     = null === $progress['total'] ? 0 : $progress['total'] - $progress['done'];
+		if ( $more < 1 ) {
+			return sprintf( 'The rest are queued. Run `%s` to finish now.', CLI_Command::PROCESS_JOBS );
+		}
+		return 1 === $more
+			? sprintf( '1 more is queued. Run `%s` to finish now.', CLI_Command::PROCESS_JOBS )
+			: sprintf( '%s more are queued. Run `%s` to finish now.', number_format( $more ), CLI_Command::PROCESS_JOBS );
+	}
+
+	/**
+	 * WP-CLI lines about the subpages a trash moved up, trashed or left.
+	 *
+	 * @param array<string,mixed> $job Job.
+	 * @return string[]
+	 */
+	private static function trash_lines( array $job ): array {
+		$root   = (int) $job['root'];
+		$counts = (array) $job['counts'];
+		$lines  = [];
+		if ( (int) $counts['moved'] > 0 ) {
+			$lines[] = (int) $job['to'] > 0
+				? sprintf( 'Moved %s of page %d up under page %d.', CLI_Command::subpages( (int) $counts['moved'] ), $root, (int) $job['to'] )
+				: sprintf( 'Moved %s of page %d to the top level.', CLI_Command::subpages( (int) $counts['moved'] ), $root );
+		}
+		if ( (int) $counts['trashed'] > 0 ) {
+			$lines[] = sprintf( 'Trashed %s of page %d with it.', CLI_Command::subpages( (int) $counts['trashed'] ), $root );
+		}
+		$stayed = (int) $counts['kept'] - (int) $counts['denied'];
+		if ( $stayed > 0 ) {
+			$lines[] = self::left_line( $stayed, $root );
+		}
+		return $lines;
+	}
+
+	/**
+	 * The WP-CLI line about subpages of a trashed page left where they are.
+	 *
+	 * @param int $count Subpages.
+	 * @param int $root  Trashed page.
+	 * @return string
+	 */
+	private static function left_line( int $count, int $root ): string {
+		return sprintf( 'Left %s of page %d where %s.', CLI_Command::subpages( $count ), $root, 1 === $count ? 'it is' : 'they are' );
+	}
+
+	/**
+	 * WP-CLI lines about the subpages a restore moved back, restored or left.
+	 *
+	 * @param array<string,mixed> $job Job.
+	 * @return string[]
+	 */
+	private static function restore_lines( array $job ): array {
+		$root   = (int) $job['root'];
+		$counts = (array) $job['counts'];
+		$lines  = [];
+		if ( (int) $counts['moved'] > 0 ) {
+			$lines[] = sprintf( 'Moved %s back under page %d.', CLI_Command::subpages( (int) $counts['moved'] ), $root );
+		}
+		if ( (int) $counts['restored'] > 0 ) {
+			$lines[] = sprintf( 'Restored %s of page %d from the trash.', CLI_Command::subpages( (int) $counts['restored'] ), $root );
+		}
+		if ( (int) $counts['left'] > 0 ) {
+			// True of each subpage left: one the database refused to move, one an editor moved since, and one another plugin kept in the Trash.
+			$left    = (int) $counts['left'];
+			$lines[] = sprintf( 'Could not bring back %s of page %d; %s where %s.', CLI_Command::subpages( $left ), $root, 1 === $left ? 'it is' : 'they are', 1 === $left ? 'it was' : 'they were' );
+		}
+		return $lines;
+	}
+
+	/**
+	 * Starts the restore of a page that left the trash. With nothing the
+	 * trash flow changed under it to bring back, counted under its lock, the
+	 * restore ends there, as a restore job ends (Operations::end_restore()).
+	 * Otherwise a restore job is dispatched; so it is when another process
+	 * holds the lock, as a step of the page's trash job does: the job waits
+	 * for that process as its offer and takes back whatever that step marks.
 	 *
 	 * @param int    $root_id Restored page.
 	 * @param string $type    Its post type.
 	 * @param bool   $inline  Whether to do the first batch in this request.
 	 */
 	private function start_restore( int $root_id, string $type, bool $inline ): void {
-		$size = Markers::count( $root_id, Subtree::count_cap() );
+		$size = $this->end_if_nothing_to_restore( $root_id, $type );
 		if ( 0 === $size ) {
 			return;
 		}
-		$this->dispatch( 'restore', Operations::new_job( Operations::TYPE_RESTORE, $root_id, $type, get_current_user_id(), [ 'total' => $size ] ), $inline );
+		// The lock is free again here: dispatch() takes it itself.
+		$this->dispatch( Operations::new_job( Operations::TYPE_RESTORE, $root_id, $type, get_current_user_id(), [ 'total' => $size ?? Markers::count( $root_id, Subtree::count_cap() ) ] ), $inline );
+	}
+
+	/**
+	 * Under a restored page's lock, how many marks its restore has to take
+	 * back, ending the restore when there are none.
+	 *
+	 * @param int    $root_id Restored page.
+	 * @param string $type    Its post type.
+	 * @return int|null The marks, counted up to the cap; null when another process holds the lock.
+	 */
+	private function end_if_nothing_to_restore( int $root_id, string $type ): ?int {
+		$token = $this->queue->lock( $root_id );
+		if ( 0 === $token ) {
+			return null;
+		}
+		try {
+			$size = Markers::count( $root_id, Subtree::count_cap() );
+			if ( 0 === $size ) {
+				$this->operations->end_restore( $root_id, $type );
+			}
+			return $size;
+		} finally {
+			$this->queue->unlock( $root_id, $token );
+		}
 	}
 
 	/**
@@ -446,37 +542,31 @@ final class Trash_Handler {
 	 * update the job before this request ends: it writes the job's own record,
 	 * not the change this request writes once at its end (Change_Log).
 	 *
-	 * @param string              $action trash, restore or cleanup.
 	 * @param array<string,mixed> $job    Job.
 	 * @param bool                $inline Whether to do any work in this request.
 	 */
-	private function dispatch( string $action, array $job, bool $inline = true ): void {
+	private function dispatch( array $job, bool $inline = true ): void {
 		$root  = (int) $job['root'];
 		$token = $this->queue->lock( $root );
 		if ( 0 === $token ) {
-			$job['change'] = $this->summarize( $action, $job, true );
+			$job['change'] = $this->summarize( $job, true );
 			$this->queue->offer( $job );
-			$this->queue->schedule( $root );
-			$this->cli( 'cleanup' === $action ? [] : self::cli_lines( $action, $job, true ) );
+			$this->queue->schedule();
+			$this->cli( self::cli_lines( $job, true ) );
 			return;
 		}
 
 		$running = true;
 		try {
 			$this->supersede( $root );
-			// Saved before any work, so a request that dies mid-step leaves the job for the watchdog.
+			// Saved with its change before any work, so a step that throws, or a request that dies, leaves the job and its record for the next run.
+			$job['change'] = $this->summarize( $job, true );
+			$job           = Operations::with_baseline( $job );
 			$this->queue->save( $job );
 
-			$moves = $inline ? max( 0, Operations::threshold() - $this->spent['moves'] ) : 0;
-			$calls = $inline ? max( 0, Operations::core_threshold() - $this->spent['calls'] ) : 0;
-			if ( $moves > 0 || $calls > 0 ) {
-				$job                   = Ledger::deferred( fn() => $this->operations->step( $job, $moves, $calls ) );
-				$this->spent['moves'] += (int) $job['work']['moves'];
-				$this->spent['calls'] += (int) $job['work']['calls'];
-			}
-
+			$job           = $this->step_inline( $job, $inline );
 			$running       = empty( $job['finished'] );
-			$job['change'] = $this->summarize( $action, $job, $running );
+			$job['change'] = $this->summarize( $job, $running );
 			if ( $running ) {
 				$this->queue->save( $job );
 			} else {
@@ -484,13 +574,33 @@ final class Trash_Handler {
 			}
 		} finally {
 			$this->queue->unlock( $root, $token );
+			// Scheduled after the unlock, and when the step threw too: the job waits, and an offer that arrived during the step needs a run.
+			if ( $running || null !== $this->queue->offered( $root ) ) {
+				$this->queue->schedule();
+			}
 		}
+		$this->cli( self::cli_lines( $job, $running ) );
+	}
 
-		// Scheduled after the unlock; an offer that arrived during the inline step needs a run too.
-		if ( $running || null !== $this->queue->offered( $root ) ) {
-			$this->queue->schedule( $root );
+	/**
+	 * The job's first step, within what is left of this request's budget;
+	 * none when the budget is spent or the work is not to be done inline. A
+	 * step that throws is recorded as failed (Change_Log::run_step()).
+	 *
+	 * @param array<string,mixed> $job    Job, with its change.
+	 * @param bool                $inline Whether to do any work in this request.
+	 * @return array<string,mixed>
+	 */
+	private function step_inline( array $job, bool $inline ): array {
+		$moves = $inline ? max( 0, Operations::threshold() - $this->spent['moves'] ) : 0;
+		$calls = $inline ? max( 0, Operations::core_threshold() - $this->spent['calls'] ) : 0;
+		if ( $moves < 1 && $calls < 1 ) {
+			return $job;
 		}
-		$this->cli( 'cleanup' === $action ? [] : self::cli_lines( $action, $job, $running ) );
+		$job                   = $this->log->run_step( $job, fn( array $job ): array => Ledger::deferred( fn() => $this->operations->step( $job, $moves, $calls ) ) );
+		$this->spent['moves'] += (int) $job['work']['moves'];
+		$this->spent['calls'] += (int) $job['work']['calls'];
+		return $job;
 	}
 
 	/**
@@ -503,21 +613,22 @@ final class Trash_Handler {
 	private function supersede( int $root_id ): void {
 		foreach ( [ $this->queue->load( $root_id ), $this->queue->take_offer( $root_id ) ] as $old ) {
 			if ( null !== $old ) {
-				$this->log->update( (int) $old['user'], (string) $old['change'], $root_id, (array) $old['counts'], (array) $old['kept_ids'], false );
+				$this->log->update( $old, false );
 			}
 		}
 	}
 
 	/**
-	 * Records the job's root in the user's change summary.
+	 * Records the job's root in the user's change summary. A cleanup after a
+	 * page deleted for good is no change.
 	 *
-	 * @param string              $action  trash, restore or cleanup.
 	 * @param array<string,mixed> $job     Job.
 	 * @param bool                $running Whether work is left for the queue.
 	 * @return string Change ID, or an empty string when nothing was recorded.
 	 */
-	private function summarize( string $action, array $job, bool $running ): string {
-		if ( 'cleanup' === $action ) {
+	private function summarize( array $job, bool $running ): string {
+		$action = Operations::action_for( (string) $job['type'] );
+		if ( null === $action ) {
 			return '';
 		}
 		return $this->log->record(
@@ -551,17 +662,5 @@ final class Trash_Handler {
 		foreach ( $lines as $line ) {
 			\WP_CLI::log( $line );
 		}
-	}
-
-	/**
-	 * A post's title for a message.
-	 *
-	 * @param WP_Post $post Post.
-	 * @return string
-	 */
-	private static function title( WP_Post $post ): string {
-		$title = get_the_title( $post );
-		// As _draft_or_post_title(): a title of "0" is no title either.
-		return ! empty( $title ) ? $title : __( '(no title)', 'hierarchy-guard' );
 	}
 }

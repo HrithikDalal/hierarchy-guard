@@ -14,6 +14,10 @@ use WP_MatchesMapRegex;
 use WP_Post;
 use WP_Rewrite;
 
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
 /**
  * Longest-prefix rewriting with a bounded number of rounds, and the test a
  * page must pass to be redirected to. The one copy of these rules: the
@@ -31,6 +35,20 @@ final class Rules {
 	public const ROOT = 0;
 
 	/**
+	 * The kinds of rule route() finds, by what the rule's query asks for:
+	 * the post of the type at the path, a blog post, an attachment, a
+	 * category or tag archive by its slug, no rule at all, or a rule the
+	 * 404 model does not look into.
+	 */
+	public const KIND_OWN        = 'own';
+	public const KIND_POST       = 'post';
+	public const KIND_ATTACHMENT = 'attachment';
+	public const KIND_CATEGORY   = 'category';
+	public const KIND_TAG        = 'tag';
+	public const KIND_NONE       = 'none';
+	public const KIND_OTHER      = 'other';
+
+	/**
 	 * The publicly viewable post an old path now leads to, the URL a record's
 	 * URL target sends it to, or null. A record with a URL target answers
 	 * its exact old path and ends the rounds. The code chosen on the first
@@ -46,7 +64,7 @@ final class Rules {
 	 */
 	public static function resolve( Ledger_View $view, string $post_type, string $path, bool &$temporary, ?array &$trace = null, ?int &$code = null ): WP_Post|string|null {
 		$seen = [];
-		$code = 0;
+		$code = Overrides::CODE_AUTOMATIC;
 
 		for ( $round = 0; $round < self::MAX_ROUNDS; $round++ ) {
 			if ( '' === $path || isset( $seen[ $path ] ) ) {
@@ -59,7 +77,7 @@ final class Rules {
 			if ( null === $candidate ) {
 				return null;
 			}
-			if ( 0 === $code && null !== $override ) {
+			if ( Overrides::CODE_AUTOMATIC === $code && null !== $override ) {
 				$code = $override['code'];
 			}
 			if ( null !== $override && '' !== $override['url'] ) {
@@ -114,21 +132,12 @@ final class Rules {
 				continue;
 			}
 
-			$base = '';
-			if ( $hit > 0 ) {
-				$post = $view->post( $hit );
-				if ( ! $post instanceof WP_Post || 'trash' === $post->post_status ) {
-					continue;
-				}
-				if ( '' === $url ) {
-					$base = $view->uri( $post );
-					if ( Paths::has_trashed_segment( $base ) ) {
-						continue;
-					}
-				}
-				if ( $exact && self::held_for_trash( $view, $post_type, $prefix, $hit ) ) {
-					return null;
-				}
+			$base = self::holder_base( $view, $post_type, $prefix, $hit, $url, $exact );
+			if ( null === $base ) {
+				continue;
+			}
+			if ( false === $base ) {
+				return null;
 			}
 
 			$remainder = implode( '/', array_slice( $segments, $length ) );
@@ -144,6 +153,39 @@ final class Rules {
 		}
 
 		return null;
+	}
+
+	/**
+	 * Where the post that holds a prefix leads the rest of the path: the
+	 * holder's path now, or '' for a root-list entry or a URL target. A
+	 * holder in the trash, or under a page in the trash, is passed over, so
+	 * a shorter prefix can match. An exact old path held for a post in the
+	 * trash resolves to nothing.
+	 *
+	 * @param Ledger_View $view      Facts.
+	 * @param string      $post_type Post type name.
+	 * @param string      $prefix    The prefix the holder holds.
+	 * @param int         $hit       Its holder, Rules::ROOT for a root-list entry.
+	 * @param string      $url       The URL target on the holder's record, or ''.
+	 * @param bool        $exact     Whether the prefix is the whole path.
+	 * @return string|false|null The path to rewrite onto; null to pass the prefix over; false when the path resolves to nothing.
+	 */
+	private static function holder_base( Ledger_View $view, string $post_type, string $prefix, int $hit, string $url, bool $exact ): string|false|null {
+		if ( $hit <= 0 ) {
+			return '';
+		}
+		$post = $view->post( $hit );
+		if ( ! $post instanceof WP_Post || 'trash' === $post->post_status ) {
+			return null;
+		}
+		$base = '';
+		if ( '' === $url ) {
+			$base = $view->uri( $post );
+			if ( Paths::has_trashed_segment( $base ) ) {
+				return null;
+			}
+		}
+		return $exact && self::held_for_trash( $view, $post_type, $prefix, $hit ) ? false : $base;
 	}
 
 	/**
@@ -198,17 +240,17 @@ final class Rules {
 	 * matches when a page with a status it shows is at the path: whether one
 	 * is there is the request lookup's to tell, so that rule is noted and the
 	 * rules after it are walked on. The rule found is named by what its query
-	 * asks for:
+	 * asks for, one of the KIND_ constants:
 	 *
-	 * - `own`: the post of the type at the path: the page rule with no check,
-	 *   or the type's own rule;
-	 * - `post`: a blog post, by its slug alone: a category or a date the rule
-	 *   names as well does not change which post the query finds, or only
-	 *   narrows it;
-	 * - `attachment`: an attachment, by its slug;
-	 * - `category`, `tag`: the archive of a category or tag, by its slug;
-	 * - `none`: no rule matches, so the request is a 404;
-	 * - `other`: any other rule, as another type's, a taxonomy's, an
+	 * - KIND_OWN: the post of the type at the path: the page rule with no
+	 *   check, or the type's own rule;
+	 * - KIND_POST: a blog post, by its slug alone: a category or a date the
+	 *   rule names as well does not change which post the query finds, or
+	 *   only narrows it;
+	 * - KIND_ATTACHMENT: an attachment, by its slug;
+	 * - KIND_CATEGORY, KIND_TAG: the archive of a category or tag, by its slug;
+	 * - KIND_NONE: no rule matches, so the request is a 404;
+	 * - KIND_OTHER: any other rule, as another type's, a taxonomy's, an
 	 *   author's, a date's, a feed's, a verbose page rule for part of the path
 	 *   or one this type cannot answer for. What it shows is not looked into.
 	 *
@@ -219,14 +261,12 @@ final class Rules {
 	public static function route( string $post_type, string $path ): array {
 		global $wp_rewrite;
 
-		$other = [ false, 'other', '' ];
 		$rules = $wp_rewrite instanceof WP_Rewrite ? $wp_rewrite->wp_rewrite_rules() : [];
 		if ( ! is_array( $rules ) || [] === $rules ) {
 			// With no rules WordPress reads no permalink at all.
-			return $other;
+			return [ false, self::KIND_OTHER, '' ];
 		}
-		$prefix  = Server::prefix( $post_type );
-		$request = '' !== $prefix ? $prefix . '/' . $path : $path;
+		$request = self::request_path( $post_type, $path );
 		// On PATH_INFO permalinks, from the first rule that starts with the index file on, the rules match it in front of the path.
 		$file    = $wp_rewrite->using_index_permalinks() ? $wp_rewrite->index : $request;
 		$subject = $request;
@@ -236,21 +276,67 @@ final class Rules {
 			if ( $file !== $request && str_starts_with( $match, $file ) ) {
 				$subject = $file . '/' . $request;
 			}
-			if ( 1 !== preg_match( '#^' . $match . '#', $subject, $matches ) && 1 !== preg_match( '#^' . $match . '#', urldecode( $subject ), $matches ) ) {
+			$matches = self::rule_matches( $match, $subject );
+			if ( null === $matches ) {
 				continue;
 			}
-			if ( $wp_rewrite->use_verbose_page_rules && 1 === preg_match( '/pagename=\$matches\[([0-9]+)\]/', (string) $query, $index ) ) {
-				// Only a page request for the whole path has its check read.
-				$checked = (string) ( $matches[ (int) $index[1] ] ?? '' );
-				if ( 'page' !== $post_type || $checked !== $path ) {
-					return $other;
-				}
-				$page = true;
-				continue;
+			$whole = self::page_check( (string) $query, $matches, $post_type, $path );
+			if ( null === $whole ) {
+				return array_merge( [ $page ], self::kind( self::vars( (string) $query, $matches ), $post_type, $path ) );
 			}
-			return array_merge( [ $page ], self::kind( self::vars( (string) $query, $matches ), $post_type, $path ) );
+			if ( ! $whole ) {
+				return [ false, self::KIND_OTHER, '' ];
+			}
+			$page = true;
 		}
-		return [ $page, 'none', '' ];
+		return [ $page, self::KIND_NONE, '' ];
+	}
+
+	/**
+	 * A path of a type as WordPress is asked for it: behind the type's rewrite prefix.
+	 *
+	 * @param string $post_type Post type name.
+	 * @param string $path      Normalized path, without the type's rewrite prefix.
+	 * @return string
+	 */
+	public static function request_path( string $post_type, string $path ): string {
+		$prefix = Server::prefix( $post_type );
+		return '' !== $prefix ? $prefix . '/' . $path : $path;
+	}
+
+	/**
+	 * What a rewrite rule matched in a request path, as WP::parse_request()
+	 * matches it: as it is, or else decoded.
+	 *
+	 * @param string $pattern The rule's regular expression.
+	 * @param string $subject The request path.
+	 * @return string[]|null The matches, or null when the rule does not match.
+	 */
+	private static function rule_matches( string $pattern, string $subject ): ?array {
+		if ( 1 === preg_match( '#^' . $pattern . '#', $subject, $matches ) || 1 === preg_match( '#^' . $pattern . '#', urldecode( $subject ), $matches ) ) {
+			return $matches;
+		}
+		return null;
+	}
+
+	/**
+	 * Whether a verbose page rule that matched is the page rule for the whole
+	 * path of a page: only that one has its check read, and the rules after
+	 * it are walked on.
+	 *
+	 * @param string   $query     The rule's query.
+	 * @param string[] $matches   What the rule matched.
+	 * @param string   $post_type Post type the request is for.
+	 * @param string   $path      Normalized path, without the type's rewrite prefix.
+	 * @return bool|null Null when the rule is no verbose page rule.
+	 */
+	private static function page_check( string $query, array $matches, string $post_type, string $path ): ?bool {
+		global $wp_rewrite;
+
+		if ( ! $wp_rewrite->use_verbose_page_rules || 1 !== preg_match( '/pagename=\$matches\[([0-9]+)\]/', $query, $index ) ) {
+			return null;
+		}
+		return 'page' === $post_type && (string) ( $matches[ (int) $index[1] ] ?? '' ) === $path;
 	}
 
 	/**
@@ -260,30 +346,26 @@ final class Rules {
 	 * page rule and a type's own rule find it: it is shown when anyone can
 	 * view it. A verbose page rule passes over it when its status does not
 	 * let it match, and the next rule decides. A rule this model does not
-	 * look into is taken to show something.
+	 * look into (KIND_OTHER) is taken to show something. A kind that is not
+	 * one of the KIND_ constants fails loudly rather than reading as either.
 	 *
 	 * @param array{0:bool,1:string,2:string} $route  From route().
 	 * @param WP_Post|null                    $at     The post at the path, as the page rule finds it.
-	 * @param callable                        $exists Whether what a rule asks for is there: fn( string $kind, string $slug ): bool, for a kind of `post`, `attachment`, `category` or `tag`, a post anyone can view or a term.
+	 * @param callable                        $exists Whether what a rule asks for is there: fn( string $kind, string $slug ): bool, for KIND_POST, KIND_ATTACHMENT, KIND_CATEGORY or KIND_TAG, a post anyone can view or a term.
 	 * @return bool
+	 * @throws \UnhandledMatchError For a kind that is none of the KIND_ constants.
 	 */
 	public static function is_404( array $route, ?WP_Post $at, callable $exists ): bool {
 		[ $page, $kind, $slug ] = $route;
 		if ( $page && $at instanceof WP_Post && self::page_rule_matches( $at ) ) {
 			return ! is_post_publicly_viewable( $at );
 		}
-		switch ( $kind ) {
-			case 'own':
-				return ! ( $at instanceof WP_Post && is_post_publicly_viewable( $at ) );
-			case 'none':
-				return true;
-			case 'post':
-			case 'attachment':
-			case 'category':
-			case 'tag':
-				return ! $exists( $kind, $slug );
-		}
-		return false;
+		return match ( $kind ) {
+			self::KIND_OWN   => ! ( $at instanceof WP_Post && is_post_publicly_viewable( $at ) ),
+			self::KIND_NONE  => true,
+			self::KIND_POST, self::KIND_ATTACHMENT, self::KIND_CATEGORY, self::KIND_TAG => ! $exists( $kind, $slug ),
+			self::KIND_OTHER => false,
+		};
 	}
 
 	/**
@@ -309,34 +391,64 @@ final class Rules {
 	 * @return array{0:string,1:string} Kind and slug.
 	 */
 	private static function kind( array $vars, string $post_type, string $path ): array {
-		$keys  = array_keys( $vars );
-		$only  = static fn( string ...$allowed ): bool => [] === array_diff( $keys, $allowed );
-		$other = [ 'other', '' ];
 		if ( isset( $vars['pagename'] ) ) {
 			// The page rule with no verbose check, or a hierarchical type's own rule when the type has no query variable.
-			$type = $vars['post_type'] ?? 'page';
-			$own  = $type === $post_type && $only( 'pagename', 'post_type' );
-			return $own && $path === $vars['pagename'] ? [ 'own', '' ] : $other;
+			$own = ( $vars['post_type'] ?? 'page' ) === $post_type && self::only( $vars, 'pagename', 'post_type' ) && $path === $vars['pagename'];
+			return $own ? [ self::KIND_OWN, '' ] : [ self::KIND_OTHER, '' ];
 		}
-		$object = 'page' !== $post_type ? get_post_type_object( $post_type ) : null;
-		$var    = null !== $object && is_string( $object->query_var ) ? $object->query_var : '';
+		$var = self::query_var( $post_type );
 		if ( '' !== $var && isset( $vars[ $var ] ) ) {
-			return $only( $var ) && $path === $vars[ $var ] ? [ 'own', '' ] : $other;
+			return self::only( $vars, $var ) && $path === $vars[ $var ] ? [ self::KIND_OWN, '' ] : [ self::KIND_OTHER, '' ];
 		}
+		return self::slug_kind( $vars );
+	}
+
+	/**
+	 * The query variable a type other than pages names its posts with, or ''.
+	 *
+	 * @param string $post_type Post type name.
+	 * @return string
+	 */
+	private static function query_var( string $post_type ): string {
+		$object = 'page' !== $post_type ? get_post_type_object( $post_type ) : null;
+		return null !== $object && is_string( $object->query_var ) ? $object->query_var : '';
+	}
+
+	/**
+	 * What a rule's query asks for by a slug: a blog post, an attachment, a
+	 * category or a tag; see route(). A rule that names anything else besides
+	 * is another kind.
+	 *
+	 * @param array<string,string> $vars The rule's query variables, none empty.
+	 * @return array{0:string,1:string} Kind and slug.
+	 */
+	private static function slug_kind( array $vars ): array {
+		$other = [ self::KIND_OTHER, '' ];
 		if ( isset( $vars['attachment'] ) ) {
-			return $only( 'attachment' ) ? [ 'attachment', $vars['attachment'] ] : $other;
+			return self::only( $vars, 'attachment' ) ? [ self::KIND_ATTACHMENT, $vars['attachment'] ] : $other;
 		}
 		if ( isset( $vars['name'] ) ) {
-			return $only( 'name', 'category_name', 'year', 'monthnum', 'day', 'hour', 'minute', 'second', 'author_name' ) ? [ 'post', $vars['name'] ] : $other;
+			return self::only( $vars, 'name', 'category_name', 'year', 'monthnum', 'day', 'hour', 'minute', 'second', 'author_name' ) ? [ self::KIND_POST, $vars['name'] ] : $other;
 		}
 		if ( isset( $vars['category_name'] ) ) {
 			// The query reads a category path by its last slug.
-			return $only( 'category_name' ) ? [ 'category', wp_basename( $vars['category_name'] ) ] : $other;
+			return self::only( $vars, 'category_name' ) ? [ self::KIND_CATEGORY, wp_basename( $vars['category_name'] ) ] : $other;
 		}
 		if ( isset( $vars['tag'] ) ) {
-			return $only( 'tag' ) ? [ 'tag', $vars['tag'] ] : $other;
+			return self::only( $vars, 'tag' ) ? [ self::KIND_TAG, $vars['tag'] ] : $other;
 		}
 		return $other;
+	}
+
+	/**
+	 * Whether a rule's query names no variables but the ones allowed.
+	 *
+	 * @param array<string,string> $vars    The rule's query variables.
+	 * @param string               ...$allowed Variables it may name.
+	 * @return bool
+	 */
+	private static function only( array $vars, string ...$allowed ): bool {
+		return [] === array_diff( array_keys( $vars ), $allowed );
 	}
 
 	/**

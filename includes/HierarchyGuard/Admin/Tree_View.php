@@ -9,10 +9,15 @@ declare( strict_types=1 );
 
 namespace HierarchyGuard\Admin;
 
+use HierarchyGuard\Overview;
 use HierarchyGuard\Post_Types;
 use HierarchyGuard\Subtree;
 use WP_Post;
 use WP_Query;
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
 
 /**
  * Adds "Tree" to the views row of every supported list screen. The Tree view
@@ -31,8 +36,20 @@ final class Tree_View {
 	public const VIEW              = 'tree';
 	public const OPEN_VAR          = 'hierarchy_guard_open';
 	public const CHILDREN_PAGE_VAR = 'hierarchy_guard_children_page';
-	public const PER_PAGE          = 50;
-	public const STYLE             = 'hierarchy_guard_tree_style';
+	public const SCRIPT            = 'hierarchy_guard_tree_script';
+
+	/**
+	 * Subpages shown under an opened page at a time, here and by the
+	 * script: as many as the hierarchy route reads at once.
+	 */
+	public const PER_PAGE = Overview::MAX_CHILDREN_PER_PAGE;
+
+	/**
+	 * Which Tree view a list shows: the tree, a search in it, or none.
+	 */
+	public const MODE_TREE   = 'tree';
+	public const MODE_SEARCH = 'search';
+	public const MODE_NONE   = 'none';
 
 	/**
 	 * What the screen knows about each tree row, by post ID: its level, its
@@ -70,25 +87,25 @@ final class Tree_View {
 	}
 
 	/**
-	 * Which Tree view the request asks for on a post type's list: 'tree', a
-	 * search in it ('search'), or none (''). The subtree filter and the Trash
-	 * are views of their own.
+	 * Which Tree view the request asks for on a post type's list: the tree,
+	 * a search in it, or none. The subtree filter and the Trash are views of
+	 * their own.
 	 *
 	 * @param string $post_type Post type of the list.
-	 * @return string
+	 * @return string One of the MODE_ constants.
 	 */
 	public function mode( string $post_type ): string {
 		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- Read-only list views, like core's own.
 		if ( ! self::on_list() || ! Post_Types::is_supported( $post_type ) ) {
-			return '';
+			return self::MODE_NONE;
 		}
 		$view   = isset( $_GET[ self::QUERY_VAR ] ) ? sanitize_key( wp_unslash( $_GET[ self::QUERY_VAR ] ) ) : '';
 		$status = isset( $_GET['post_status'] ) ? sanitize_key( wp_unslash( $_GET['post_status'] ) ) : '';
 		// phpcs:enable WordPress.Security.NonceVerification.Recommended
 		if ( self::VIEW !== $view || List_Table::under() > 0 || ! in_array( $status, [ '', 'all' ], true ) ) {
-			return '';
+			return self::MODE_NONE;
 		}
-		return '' !== self::searched() ? 'search' : 'tree';
+		return '' !== self::searched() ? self::MODE_SEARCH : self::MODE_TREE;
 	}
 
 	/**
@@ -114,16 +131,9 @@ final class Tree_View {
 		}
 		add_filter( "views_edit-{$type}", [ $this, 'views' ] );
 		$mode = $this->mode( $type );
-		if ( '' === $mode ) {
+		if ( self::MODE_NONE === $mode ) {
 			return;
 		}
-		/**
-		 * Fires when the Tree view, or a search in it, loads: its stylesheet
-		 * prints in the head, so the rows are indented as they arrive.
-		 *
-		 * @internal
-		 */
-		do_action( 'hierarchy_guard_tree_style' );
 		add_filter( "manage_{$type}_posts_columns", [ $this, 'columns' ], 20 );
 		add_filter( "bulk_actions-edit-{$type}", [ $this, 'bulk_actions' ] );
 		add_filter( 'quick_edit_enabled_for_post_type', '__return_false' );
@@ -131,7 +141,7 @@ final class Tree_View {
 		add_filter( 'quick_edit_dropdown_pages_args', [ $this, 'no_parent_pages' ] );
 		add_action( 'restrict_manage_posts', [ $this, 'controls' ], 10, 2 );
 		add_action( 'manage_posts_extra_tablenav', [ $this, 'collapse_all' ] );
-		if ( 'tree' === $mode ) {
+		if ( self::MODE_TREE === $mode ) {
 			add_filter( 'admin_body_class', [ $this, 'body_class' ] );
 			// A search's rows are core's, and the browser's referrer already returns to the results.
 			add_filter( 'page_row_actions', [ $this, 'row_actions' ], 20, 2 );
@@ -167,8 +177,8 @@ final class Tree_View {
 		$views['hierarchy_guard_tree'] = sprintf(
 			'<a href="%1$s"%2$s>%3$s</a>',
 			esc_url( self::url( $type ) ),
-			'' !== $this->mode( $type ) ? ' class="current" aria-current="page"' : '',
-			esc_html__( 'Tree', 'hierarchy-guard' )
+			self::MODE_NONE !== $this->mode( $type ) ? ' class="current" aria-current="page"' : '',
+			esc_html_x( 'Tree', 'list view', 'hierarchy-guard' )
 		);
 		return $views;
 	}
@@ -188,15 +198,13 @@ final class Tree_View {
 		}
 		$type = isset( $vars['post_type'] ) && is_string( $vars['post_type'] ) ? $vars['post_type'] : '';
 		$mode = $this->mode( $type );
-		if ( '' === $mode ) {
+		if ( self::MODE_NONE === $mode ) {
 			return $vars;
 		}
-		if ( 'tree' === $mode ) {
-			$vars['post_parent'] = 0;
-		} elseif ( '' === wp_strip_all_tags( wp_pre_kses_less_than( self::searched() ) ) ) {
-			// Markup alone leaves nothing to search for: no page matches it, as on the Redirects tab. Text such as "%20" is searched as the list searches it.
-			$vars['post__in'] = [ 0 ];
-		}
+		$vars = match ( $mode ) {
+			self::MODE_TREE   => [ 'post_parent' => 0 ] + $vars,
+			self::MODE_SEARCH => self::search_vars( $vars ),
+		};
 		if ( 'menu_order title' === ( $vars['orderby'] ?? '' ) ) {
 			$vars['orderby'] = [
 				'menu_order' => 'ASC',
@@ -204,6 +212,21 @@ final class Tree_View {
 			];
 			unset( $vars['fields'], $vars['posts_per_archive_page'] );
 			$vars['posts_per_page'] = List_Table::per_page( $type );
+		}
+		return $vars;
+	}
+
+	/**
+	 * A search's query vars. Markup alone leaves nothing to search for: no
+	 * page matches it, as on the Redirects tab. Text such as "%20" is
+	 * searched as the list searches it.
+	 *
+	 * @param array<string,mixed> $vars Query vars.
+	 * @return array<string,mixed>
+	 */
+	private static function search_vars( array $vars ): array {
+		if ( '' === wp_strip_all_tags( wp_pre_kses_less_than( self::searched() ) ) ) {
+			$vars['post__in'] = [ 0 ];
 		}
 		return $vars;
 	}
@@ -226,34 +249,53 @@ final class Tree_View {
 			return $posts;
 		}
 		$type = $query->get( 'post_type' );
-		$mode = is_string( $type ) ? $this->mode( $type ) : '';
-		if ( '' === $mode ) {
+		$mode = is_string( $type ) ? $this->mode( $type ) : self::MODE_NONE;
+		if ( self::MODE_NONE === $mode ) {
 			return $posts;
 		}
 		if ( [] === $posts && (int) $query->get( 'paged' ) > 1 ) {
-			// Past the last page core finds nothing and counts every page of the type instead; one row of the view's own query gives its count.
-			$count                = new WP_Query(
-				array_merge(
-					$query->query_vars,
-					[
-						'paged'                  => 1,
-						'posts_per_page'         => 1,
-						'fields'                 => 'ids',
-						'no_found_rows'          => false,
-						'update_post_meta_cache' => false,
-						'update_post_term_cache' => false,
-					]
-				)
-			);
-			$per_page             = (int) $query->get( 'posts_per_page' );
-			$query->found_posts   = (int) $count->found_posts;
-			$query->max_num_pages = $per_page > 0 ? (int) ceil( $query->found_posts / $per_page ) : 1;
+			self::count_past_the_last_page( $query );
 			return $posts;
 		}
-		if ( 'tree' !== $mode ) {
-			return $posts;
-		}
+		return self::MODE_TREE === $mode ? $this->place_top_level( $posts, $query, $type ) : $posts;
+	}
 
+	/**
+	 * Past the last page core finds nothing and counts every page of the
+	 * type instead; one row of the view's own query gives its count, so core
+	 * sends the user to its last page.
+	 *
+	 * @param WP_Query $query The list's query.
+	 */
+	private static function count_past_the_last_page( WP_Query $query ): void {
+		$count                = new WP_Query(
+			array_merge(
+				$query->query_vars,
+				[
+					'paged'                  => 1,
+					'posts_per_page'         => 1,
+					'fields'                 => 'ids',
+					'no_found_rows'          => false,
+					'update_post_meta_cache' => false,
+					'update_post_term_cache' => false,
+				]
+			)
+		);
+		$per_page             = (int) $query->get( 'posts_per_page' );
+		$query->found_posts   = (int) $count->found_posts;
+		$query->max_num_pages = $per_page > 0 ? (int) ceil( $query->found_posts / $per_page ) : 1;
+	}
+
+	/**
+	 * Notes each top-level row's place, and puts the opened page's rows after
+	 * their parent.
+	 *
+	 * @param array<int,mixed> $posts Core's top-level rows.
+	 * @param WP_Query         $query The list's query.
+	 * @param string           $type  Post type name.
+	 * @return array<int,mixed> The rows core prints.
+	 */
+	private function place_top_level( array $posts, WP_Query $query, string $type ): array {
 		$start      = ( max( 1, (int) $query->get( 'paged' ) ) - 1 ) * List_Table::per_page( $type );
 		$total      = (int) $query->found_posts;
 		$chain      = $this->chain( self::opened(), $type );
@@ -292,22 +334,44 @@ final class Tree_View {
 	 * @return string
 	 */
 	public static function place_url( string $post_type, int $open = 0, int $children_page = 1 ): string {
-		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- Read-only list arguments, carried over as core carries them.
-		$orderby = isset( $_GET['orderby'] ) && is_string( $_GET['orderby'] ) ? sanitize_text_field( wp_unslash( $_GET['orderby'] ) ) : '';
-		$order   = isset( $_GET['order'] ) && is_string( $_GET['order'] ) ? sanitize_key( wp_unslash( $_GET['order'] ) ) : '';
-		$month   = isset( $_GET['m'] ) && is_string( $_GET['m'] ) ? absint( wp_unslash( $_GET['m'] ) ) : 0;
-		$paged   = isset( $_GET['paged'] ) && is_string( $_GET['paged'] ) ? absint( wp_unslash( $_GET['paged'] ) ) : 0;
-		// phpcs:enable WordPress.Security.NonceVerification.Recommended
-		$args = [
-			// add_query_arg() doesn't encode: a sort with & or # would add arguments or a fragment.
-			'orderby'               => '' !== $orderby ? rawurlencode( $orderby ) : null,
-			'order'                 => in_array( $order, [ 'asc', 'desc' ], true ) ? $order : null,
-			'm'                     => $month > 0 ? $month : null,
-			'paged'                 => $paged > 1 ? $paged : null,
+		$args = self::carried() + [
 			self::OPEN_VAR          => $open > 0 ? $open : null,
 			self::CHILDREN_PAGE_VAR => $open > 0 && $children_page > 1 ? $children_page : null,
 		];
 		return add_query_arg( array_filter( $args, static fn( $value ): bool => null !== $value ), self::url( $post_type ) );
+	}
+
+	/**
+	 * The view's own arguments the request carries, as core carries them: a
+	 * sort, its order, a month and a page past the first. One left out is
+	 * null.
+	 *
+	 * @return array<string,int|string|null>
+	 */
+	private static function carried(): array {
+		$orderby = sanitize_text_field( self::argument( 'orderby' ) );
+		$order   = sanitize_key( self::argument( 'order' ) );
+		$month   = absint( self::argument( 'm' ) );
+		$paged   = absint( self::argument( 'paged' ) );
+		return [
+			// add_query_arg() doesn't encode: a sort with & or # would add arguments or a fragment.
+			'orderby' => '' !== $orderby ? rawurlencode( $orderby ) : null,
+			'order'   => in_array( $order, [ 'asc', 'desc' ], true ) ? $order : null,
+			'm'       => $month > 0 ? $month : null,
+			'paged'   => $paged > 1 ? $paged : null,
+		];
+	}
+
+	/**
+	 * A list argument of the request, unslashed: '' when it is missing or not
+	 * a string. Each caller sanitizes it for its own use.
+	 *
+	 * @param string $key Argument.
+	 * @return string
+	 */
+	private static function argument( string $key ): string {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- A read-only list argument, sanitized by each caller.
+		return isset( $_GET[ $key ] ) && is_string( $_GET[ $key ] ) ? wp_unslash( $_GET[ $key ] ) : '';
 	}
 
 	/**
@@ -367,23 +431,37 @@ final class Tree_View {
 	public function controls( $post_type, $which = 'top' ): void {
 		$type = (string) $post_type;
 		$mode = $this->mode( $type );
-		if ( 'top' !== $which || '' === $mode ) {
+		if ( 'top' !== $which || self::MODE_NONE === $mode ) {
 			return;
 		}
 		/** This action is documented in includes/HierarchyGuard/Admin/List_Table.php */
-		do_action( 'hierarchy_guard_list_script' );
+		do_action( List_Table::SCRIPT ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.DynamicHooknameFound -- The plugin's own hook, by its constant: hierarchy_guard_list_script.
+		/**
+		 * Fires when the Tree view, or a search in it, needs the tree's script.
+		 *
+		 * @internal
+		 */
+		do_action( self::SCRIPT ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.DynamicHooknameFound -- The plugin's own hook, by its constant: hierarchy_guard_tree_script.
 
 		printf( '<input type="hidden" name="%1$s" value="%2$s">', esc_attr( self::QUERY_VAR ), esc_attr( self::VIEW ) );
-		if ( 'search' === $mode ) {
-			printf( '<span class="hierarchy-guard-back"><a href="%1$s">%2$s</a></span>', esc_url( self::url( $type ) ), esc_html__( 'Back to the tree', 'hierarchy-guard' ) );
-			return;
-		}
+		echo match ( $mode ) { // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Each arm escapes its parts.
+			self::MODE_SEARCH => sprintf( '<span class="%1$s"><a href="%2$s">%3$s</a></span>', esc_attr( Contract::CLASS_BACK ), esc_url( self::url( $type ) ), esc_html__( 'Back to the tree', 'hierarchy-guard' ) ),
+			self::MODE_TREE   => sprintf( '<span class="%1$s" hidden%2$s></span>', esc_attr( Contract::CLASS_TREE ), Contract::attributes( self::tree_data( $type ) ) ), // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped by Contract::attributes().
+		};
+	}
 
-		printf(
-			'<span class="hierarchy-guard-tree" hidden data-type="%1$s" data-place="%2$s"></span>',
-			esc_attr( $type ),
-			esc_url( self::place_url( $type ) )
-		);
+	/**
+	 * What the tree's script reads from the screen: the post type, and the
+	 * view at its current page and sort.
+	 *
+	 * @param string $type Post type name.
+	 * @return array<string,string> By data attribute.
+	 */
+	private static function tree_data( string $type ): array {
+		return [
+			Contract::DATA_TYPE  => $type,
+			Contract::DATA_PLACE => esc_url( self::place_url( $type ) ),
+		];
 	}
 
 	/**
@@ -394,11 +472,12 @@ final class Tree_View {
 	 */
 	public function collapse_all( $which ): void {
 		$type = self::screen_type();
-		if ( 'top' !== $which || 'tree' !== $this->mode( $type ) ) {
+		if ( 'top' !== $which || self::MODE_TREE !== $this->mode( $type ) ) {
 			return;
 		}
 		printf(
-			'<div class="alignleft actions"><a class="hierarchy-guard-collapse" href="%1$s">%2$s</a></div>',
+			'<div class="alignleft actions"><a class="%1$s" href="%2$s">%3$s</a></div>',
+			esc_attr( Contract::CLASS_COLLAPSE ),
 			esc_url( self::place_url( $type ) ),
 			esc_html__( 'Collapse all', 'hierarchy-guard' )
 		);
@@ -506,61 +585,108 @@ final class Tree_View {
 		$ordered = array_map( 'intval', array_column( Subtree::ordered_children( [ $node ], $type, $cap ), 'ID' ) );
 		$found   = $next > 0 ? array_search( $next, $ordered, true ) : false;
 		// Fewer than the cap read in order are all of them; only a full read needs a count to know if more follow.
-		$total  = count( $ordered ) < $cap ? count( $ordered ) : Subtree::count_live_children( $node, $type, $cap + 1 );
-		$capped = $total > $cap;
-		// Every node already has its row: the top level's from open_levels(), a deeper one's from the level above.
-		$fact = $this->rows[ $node ];
+		$total = count( $ordered ) < $cap ? count( $ordered ) : Subtree::count_live_children( $node, $type, $cap + 1 );
 
 		if ( false !== $found ) {
-			// A level above the opened page: only the path down.
-			$page                = intdiv( (int) $found, self::PER_PAGE ) + 1;
-			$this->rows[ $node ] = array_merge(
-				$fact,
-				[
-					'open'  => true,
-					'shown' => $page,
-				]
-			);
-			$child               = get_post( $next );
-			if ( $child instanceof WP_Post ) {
-				$this->rows[ $next ] = self::fact( $level + 1, $node, $capped ? null : (int) $found + 1, $capped ? null : $total, $page );
-				$out[]               = $child;
-				$this->open( $chain, $level + 1, $type, $out );
-			}
+			$this->open_path( $chain, $level, $type, (int) $found, $total, $out );
 			return;
 		}
-
 		// The opened page, or a level whose next page lies past the cap: one page of 50.
-		$page = min( $next > 0 ? 1 : self::children_page(), max( 1, (int) ceil( count( $ordered ) / self::PER_PAGE ) ) );
+		$this->open_page( $chain, $level, $ordered, $total, $out );
+	}
+
+	/**
+	 * A level above the opened page: only the page that leads down, at its
+	 * place among its siblings, then the next level opened inside it.
+	 *
+	 * @param int[]             $chain Pages to open, top level first.
+	 * @param int               $level Index of the page opened here.
+	 * @param string            $type  Post type name.
+	 * @param int               $found Index of the page that leads down, among the subpages in order.
+	 * @param int               $total Live subpages, up to the cap plus one.
+	 * @param array<int,mixed> $out   Rows so far.
+	 */
+	private function open_path( array $chain, int $level, string $type, int $found, int $total, array &$out ): void {
+		$node   = $chain[ $level ];
+		$next   = $chain[ $level + 1 ];
+		$capped = $total > Subtree::count_cap();
+		$page   = intdiv( $found, self::PER_PAGE ) + 1;
+		// Every node already has its row: the top level's from open_levels(), a deeper one's from the level above.
+		$this->rows[ $node ] = array_merge(
+			$this->rows[ $node ],
+			[
+				'open'  => true,
+				'shown' => $page,
+			]
+		);
+		$child               = get_post( $next );
+		if ( $child instanceof WP_Post ) {
+			$this->rows[ $next ] = self::fact( $level + 1, $node, $capped ? null : $found + 1, $capped ? null : $total, $page );
+			$out[]               = $child;
+			$this->open( $chain, $level + 1, $type, $out );
+		}
+	}
+
+	/**
+	 * The opened page: one page of 50 of its subpages, the page the request
+	 * names clamped to the last, and what the row says under them.
+	 *
+	 * @param int[]             $chain   Pages to open, top level first.
+	 * @param int               $level   Index of the page opened here.
+	 * @param int[]             $ordered Its subpages in order, up to the cap.
+	 * @param int               $total   Live subpages, up to the cap plus one.
+	 * @param array<int,mixed> $out     Rows so far.
+	 */
+	private function open_page( array $chain, int $level, array $ordered, int $total, array &$out ): void {
+		$node = $chain[ $level ];
+		$cap  = Subtree::count_cap();
+		$page = min( isset( $chain[ $level + 1 ] ) ? 1 : self::children_page(), max( 1, (int) ceil( count( $ordered ) / self::PER_PAGE ) ) );
 		$ids  = array_slice( $ordered, ( $page - 1 ) * self::PER_PAGE, self::PER_PAGE );
 		// Every row put in core's results, the path down included, with its meta and terms in one go, as core's own query reads its rows.
 		_prime_post_caches( array_merge( array_slice( $chain, 1, $level ), $ids ), true, true );
-		$shown = 0;
-		foreach ( $ids as $index => $id ) {
-			$child = get_post( $id );
-			if ( ! $child instanceof WP_Post || ! current_user_can( 'read_post', $id ) ) {
-				continue;
-			}
-			$position          = ( $page - 1 ) * self::PER_PAGE + $index + 1;
-			$this->rows[ $id ] = self::fact( $level + 1, $node, $capped ? null : $position, $capped ? null : $total, $page );
-			$out[]             = $child;
-			++$shown;
-		}
+		$shown = $this->place_page( $ids, $level + 1, $node, $page, $total > $cap ? null : $total, $out );
 		if ( 0 === $total ) {
 			// A stale link to a page whose subpages have gone: it has none, and stays closed.
 			return;
 		}
 		$this->rows[ $node ] = array_merge(
-			$fact,
+			$this->rows[ $node ],
 			[
 				'open'   => true,
 				'shown'  => $page,
 				'more'   => $page * self::PER_PAGE < min( $total, $cap ),
-				'capped' => $capped && $page * self::PER_PAGE >= $cap,
+				'capped' => $total > $cap && $page * self::PER_PAGE >= $cap,
 				// Subpages exist on this page, but none the user may read: the row says so, and keeps its toggle and count. The page is clamped to the last one, so it always holds some, as the script checks after deletions.
 				'hidden' => 0 === $shown && $total > ( $page - 1 ) * self::PER_PAGE,
 			]
 		);
+	}
+
+	/**
+	 * Puts one page of subpages the user may read into the output, each at
+	 * its place among all its siblings when that is known.
+	 *
+	 * @param int[]            $ids       The page's subpages, in order.
+	 * @param int              $level     Their level.
+	 * @param int              $parent_id Their parent.
+	 * @param int              $page      Which page of the parent's subpages they are.
+	 * @param int|null         $setsize   The parent's subpages, null past the cap, where no place is known.
+	 * @param array<int,mixed> $out       Rows so far.
+	 * @return int How many were put in.
+	 */
+	private function place_page( array $ids, int $level, int $parent_id, int $page, ?int $setsize, array &$out ): int {
+		$shown = 0;
+		foreach ( $ids as $index => $id ) {
+			$child = get_post( $id );
+			if ( ! $child instanceof WP_Post || ! Overview::readable( (int) $id ) ) {
+				continue;
+			}
+			$position          = ( $page - 1 ) * self::PER_PAGE + $index + 1;
+			$this->rows[ $id ] = self::fact( $level, $parent_id, null !== $setsize ? $position : null, $setsize, $page );
+			$out[]             = $child;
+			++$shown;
+		}
+		return $shown;
 	}
 
 	/**

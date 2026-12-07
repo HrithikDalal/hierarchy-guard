@@ -14,12 +14,14 @@ use HierarchyGuard\Paths;
 use HierarchyGuard\Trash\Markers;
 use WP_Post;
 
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
 /**
  * Resolves an old path through the shared rules, on the live ledger.
  */
 final class Resolver {
-
-	public const MAX_ROUNDS = Rules::MAX_ROUNDS;
 
 	/**
 	 * The ledger and core, read live.
@@ -57,9 +59,7 @@ final class Resolver {
 		}
 
 		// The target, or a page above it, sits where the trash flow moved it: a restore moves it back.
-		foreach ( array_merge( [ $target->ID ], get_post_ancestors( $target ) ) as $id ) {
-			$temporary = $temporary || Markers::has_moved_row( (int) $id );
-		}
+		$temporary = $temporary || [] !== Markers::moved_among( array_merge( [ (int) $target->ID ], get_post_ancestors( $target ) ) );
 		return $target;
 	}
 }

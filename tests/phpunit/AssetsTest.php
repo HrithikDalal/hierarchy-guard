@@ -10,9 +10,12 @@ declare( strict_types=1 );
 namespace HierarchyGuard\Tests;
 
 use HierarchyGuard\Admin\Assets;
+use HierarchyGuard\Admin\Settings_Page;
 use HierarchyGuard\Admin\Tree_View;
+use HierarchyGuard\Ledger;
 use HierarchyGuard\Post_Types;
 use HierarchyGuard\Redirects\Providers;
+use HierarchyGuard\Redirects\Records;
 use HierarchyGuard\Settings;
 use WP_UnitTestCase;
 
@@ -38,7 +41,7 @@ final class AssetsTest extends WP_UnitTestCase {
 		}
 		rmdir( $this->dir . '/build' );
 		rmdir( $this->dir );
-		foreach ( [ 'list-table', 'redirects' ] as $bundle ) {
+		foreach ( [ 'list-table', 'tree', 'redirects', 'editor' ] as $bundle ) {
 			wp_dequeue_script( 'hierarchy-guard-' . $bundle );
 			wp_deregister_script( 'hierarchy-guard-' . $bundle );
 		}
@@ -49,7 +52,23 @@ final class AssetsTest extends WP_UnitTestCase {
 		}
 		wp_dequeue_style( 'wp-components' );
 		set_current_screen( 'front' );
+		// The page's screen as before any page was added: each test adds the page it needs.
+		$screen = new \ReflectionProperty( Settings_Page::class, 'screen' );
+		$screen->setAccessible( true );
+		$screen->setValue( null, '' );
+		unset( $GLOBALS['admin_page_hooks']['options-general.php'], $GLOBALS['submenu']['options-general.php'], $GLOBALS['_parent_pages'][ Settings_Page::SLUG ] );
 		parent::tear_down();
+	}
+
+	/**
+	 * Adds the plugin's page as core does, with core's menu naming the
+	 * Settings menu: its screen is then {menu}_page_hierarchy-guard.
+	 *
+	 * @param string $menu The name core's menu gives the parent, settings for Settings.
+	 */
+	private function add_page( string $menu ): void {
+		$GLOBALS['admin_page_hooks']['options-general.php'] = $menu;
+		( new Settings_Page( new Providers(), new Records( new Ledger() ) ) )->add_page();
 	}
 
 	/**
@@ -84,6 +103,24 @@ final class AssetsTest extends WP_UnitTestCase {
 		$this->assertTrue( wp_style_is( 'wp-components', 'enqueued' ), 'Components need their styles.' );
 	}
 
+	public function test_the_editor_bundle_loads_in_the_block_editor_of_a_supported_type_and_in_the_site_editor(): void {
+		$this->build( 'editor', [] );
+		$assets = new Assets( new Providers(), $this->dir );
+
+		set_current_screen( 'post' );
+		$assets->enqueue_editor();
+		$this->assertFalse( wp_script_is( 'hierarchy-guard-editor', 'enqueued' ), 'Posts are not hierarchical.' );
+
+		set_current_screen( 'site-editor' );
+		$assets->enqueue_editor();
+		$this->assertTrue( wp_script_is( 'hierarchy-guard-editor', 'enqueued' ), 'The Site Editor’s Pages screen edits pages: the panel checks the type it edits.' );
+		wp_dequeue_script( 'hierarchy-guard-editor' );
+
+		set_current_screen( 'page' );
+		$assets->enqueue_editor();
+		$this->assertTrue( wp_script_is( 'hierarchy-guard-editor', 'enqueued' ) );
+	}
+
 	public function test_a_bundle_s_right_to_left_stylesheet_replaces_it_right_to_left(): void {
 		$assets = new Assets( new Providers(), $this->dir );
 		foreach ( [ 'list-table', 'editor' ] as $bundle ) {
@@ -108,22 +145,52 @@ final class AssetsTest extends WP_UnitTestCase {
 		$this->assertFalse( wp_styles()->get_data( 'hierarchy-guard-list-table', 'rtl' ) );
 	}
 
+	public function test_the_scripts_read_whether_the_screen_s_type_is_served_and_whether_urls_change(): void {
+		update_option( Settings::OPTION, [ 'serve_redirects' => true ] );
+		$this->set_permalink_structure( '/%postname%/' );
+		set_current_screen( 'edit-page' );
+
+		$config = ( new Assets( new Providers(), $this->dir ) )->config();
+		$this->assertTrue( $config['served'] );
+		$this->assertTrue( $config['urlsChange'] );
+
+		set_current_screen( 'front' );
+		$this->assertFalse( ( new Assets( new Providers(), $this->dir ) )->config()['served'], 'A screen of no type.' );
+
+		set_current_screen( 'edit-page' );
+		$this->set_permalink_structure( '' );
+		$config = ( new Assets( new Providers(), $this->dir ) )->config();
+		$this->assertFalse( $config['served'] );
+		$this->assertFalse( $config['urlsChange'] );
+		delete_option( Settings::OPTION );
+	}
+
 	public function test_the_settings_every_bundle_reads(): void {
 		$config = ( new Assets( new Providers(), $this->dir ) )->config();
 
 		$this->assertSame( 'hierarchy-guard/v1', $config['namespace'] );
-		$this->assertFalse( $config['serving'] );
+		$this->assertFalse( $config['served'] );
+		$this->assertFalse( $config['urlsChange'], 'This test site has plain permalinks.' );
 		$this->assertNull( $config['provider'] );
-		$this->assertSame( admin_url( 'options-general.php?page=hierarchy-guard#hierarchy-guard-redirects' ), $config['settingsUrl'] );
+		$this->assertSame( admin_url( 'options-general.php?page=hierarchy-guard&tab=redirects' ), $config['setupUrl'], 'This test site has plain permalinks and built-in redirects off: the Redirects tab names both.' );
 		$this->assertSame( admin_url( 'options-general.php?page=hierarchy-guard#hierarchy-guard-trash-policy' ), $config['policyUrl'] );
 		$this->assertSame( Settings::POLICY_REPARENT, $config['policy'] );
+		$this->assertSame( [ 'reparent', 'trash_children', 'keep' ], array_keys( $config['policyCopy'] ), 'The trash dialog’s options, in order.' );
+		$this->assertSame(
+			[
+				'label'       => 'Leave subpages where they are',
+				'description' => '',
+			],
+			$config['policyCopy']['keep'],
+			'Their labels and descriptions, as the Settings tab shows them: none about URLs under plain permalinks.'
+		);
 		$this->assertContains( 'page', $config['postTypes'] );
 		$this->assertSame( 1000, $config['cap'] );
 		$this->assertSame( 'en-US', $config['locale'] );
 
 		wp_set_current_user( self::factory()->user->create( [ 'role' => 'editor' ] ) );
 		$editor = ( new Assets( new Providers(), $this->dir ) )->config();
-		$this->assertSame( '', $editor['settingsUrl'], 'Only users who can change the setting get the link.' );
+		$this->assertSame( '', $editor['setupUrl'], 'Only users who can change the setting get the link.' );
 		$this->assertSame( '', $editor['policyUrl'] );
 	}
 
@@ -141,6 +208,47 @@ final class AssetsTest extends WP_UnitTestCase {
 		$deps = wp_scripts()->registered['hierarchy-guard-list-table']->deps;
 		$this->assertContains( 'jquery', $deps );
 		$this->assertContains( 'inline-edit-post', $deps, 'It wraps Quick Edit, so Quick Edit loads first.' );
+	}
+
+	public function test_only_the_tree_view_gets_the_tree_s_bundle_after_the_list_s(): void {
+		$this->build( 'list-table', [] );
+		$this->build( 'tree', [ 'wp-a11y' ] );
+		set_current_screen( 'edit-page' );
+		$assets = new Assets( new Providers(), $this->dir );
+		$assets->want_list_table();
+
+		$assets->enqueue_list_table();
+		$this->assertFalse( wp_script_is( 'hierarchy-guard-tree', 'enqueued' ), 'The flat list never runs the tree.' );
+
+		$assets->want_tree();
+		$assets->enqueue_list_table();
+		$this->assertTrue( wp_script_is( 'hierarchy-guard-tree', 'enqueued' ) );
+		$this->assertSame( [ 'wp-a11y', 'hierarchy-guard-list-table', 'wp-i18n' ], wp_scripts()->registered['hierarchy-guard-tree']->deps, 'Its own, from its asset file; the list’s, whose settings it reads and whose trash dialog it uses; and wp-i18n, which core adds for its translations.' );
+		$this->assertSame( 'hierarchy-guard', wp_scripts()->registered['hierarchy-guard-tree']->textdomain );
+		$this->assertFalse( wp_scripts()->get_data( 'hierarchy-guard-tree', 'before' ), 'The settings print once, with the list’s bundle.' );
+	}
+
+	public function test_the_tree_view_asks_for_the_tree_s_bundle(): void {
+		global $wp_filter;
+		$found = false;
+		foreach ( $wp_filter[ Tree_View::SCRIPT ]->callbacks[10] ?? [] as $callback ) {
+			$found = $found || ( is_array( $callback['function'] ) && $callback['function'][0] instanceof Assets && 'want_tree' === $callback['function'][1] );
+		}
+		$this->assertTrue( $found );
+
+		$pagenow = $GLOBALS['pagenow'] ?? '';
+		set_current_screen( 'edit-page' );
+		$GLOBALS['pagenow'] = 'edit.php'; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- As the list screen sets it.
+		$_GET               = [
+			'post_type'          => 'page',
+			Tree_View::QUERY_VAR => Tree_View::VIEW,
+		];
+		ob_start();
+		( new Tree_View() )->controls( 'page' );
+		ob_end_clean();
+		$_GET               = [];
+		$GLOBALS['pagenow'] = $pagenow; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Put back.
+		$this->assertSame( 1, did_action( Tree_View::SCRIPT ) );
 	}
 
 	public function test_an_unsupported_screen_gets_nothing(): void {
@@ -164,35 +272,23 @@ final class AssetsTest extends WP_UnitTestCase {
 		$this->assertTrue( $found );
 	}
 
-	public function test_the_tree_s_stylesheet_loads_in_the_head_and_its_script_in_the_footer(): void {
+	public function test_the_list_s_stylesheet_loads_in_the_head_of_every_list_screen_and_its_script_in_the_footer(): void {
 		$this->build( 'list-table', [] );
 		file_put_contents( $this->dir . '/build/list-table.css', '' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- A throwaway file in the temp directory.
 		set_current_screen( 'edit-page' );
 		$assets = new Assets( new Providers(), $this->dir );
 
 		$assets->enqueue_admin( 'edit.php' );
-		$this->assertFalse( wp_style_is( 'hierarchy-guard-list-table', 'enqueued' ), 'The list keeps its stylesheet in the footer.' );
 
-		$assets->want_list_style();
-		$assets->enqueue_admin( 'edit.php' );
-		$this->assertTrue( wp_style_is( 'hierarchy-guard-list-table', 'enqueued' ), 'The tree’s indents print with the head, before its rows.' );
+		$this->assertTrue( wp_style_is( 'hierarchy-guard-list-table', 'enqueued' ), 'The column’s width and the tree’s indents are there as the rows paint.' );
 		$this->assertSame( 'abc123', wp_styles()->registered['hierarchy-guard-list-table']->ver );
 		$this->assertFalse( wp_script_is( 'hierarchy-guard-list-table', 'enqueued' ), 'The script still waits for the footer.' );
-	}
-
-	public function test_the_plugin_listens_for_the_tree_s_stylesheet(): void {
-		global $wp_filter;
-		$found = false;
-		foreach ( $wp_filter[ Tree_View::STYLE ]->callbacks[10] ?? [] as $callback ) {
-			$found = $found || ( is_array( $callback['function'] ) && $callback['function'][0] instanceof Assets );
-		}
-
-		$this->assertTrue( $found );
 	}
 
 	public function test_the_redirects_tab_gets_the_bundle_that_asks_before_a_delete(): void {
 		$this->build( 'redirects', [ 'wp-dom-ready' ] );
 		$assets = new Assets( new Providers(), $this->dir );
+		$this->add_page( 'settings' );
 
 		$assets->enqueue_admin( 'settings_page_hierarchy-guard' );
 		$this->assertFalse( wp_script_is( 'hierarchy-guard-redirects', 'enqueued' ), 'Not on the Settings tab.' );
@@ -207,5 +303,19 @@ final class AssetsTest extends WP_UnitTestCase {
 		wp_dequeue_script( 'hierarchy-guard-redirects' );
 		$assets->enqueue_admin( 'options-general.php' );
 		$this->assertFalse( wp_script_is( 'hierarchy-guard-redirects', 'enqueued' ), 'Not on another settings page.' );
+	}
+
+	public function test_the_redirects_tab_s_bundle_loads_on_the_screen_core_gave_the_page(): void {
+		$this->build( 'redirects', [ 'wp-dom-ready' ] );
+		$assets      = new Assets( new Providers(), $this->dir );
+		$_GET['tab'] = 'redirects';
+		// The page added under another menu, such as Tools: core names its screen after that menu.
+		$this->add_page( 'tools' );
+
+		$assets->enqueue_admin( 'settings_page_hierarchy-guard' );
+		$this->assertFalse( wp_script_is( 'hierarchy-guard-redirects', 'enqueued' ), 'Not a screen the page has.' );
+
+		$assets->enqueue_admin( 'tools_page_hierarchy-guard' );
+		$this->assertTrue( wp_script_is( 'hierarchy-guard-redirects', 'enqueued' ), 'The page’s own screen asks before a Delete.' );
 	}
 }

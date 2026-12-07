@@ -1,15 +1,45 @@
+// @vitest-environment happy-dom
 /**
  * What the trash dialog sends and shows.
  */
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
+import config from '../../common/config';
 import {
-	confirmedPolicy,
+	confirmButton,
 	dialogSentence,
+	exampleOf,
+	linkWithChoice,
 	openingPolicy,
-	plainTitle,
+	optionView,
+	rowFacts,
 	rowTitle,
 	showsDenied,
 } from '../trash-choice';
+
+// Each policy's label and description, as the server prints them with pretty permalinks.
+const printed = {
+	reparent: {
+		label: 'Move subpages up one level',
+		description: 'Their URLs change.',
+	},
+	trash_children: {
+		label: 'Trash subpages too',
+		description:
+			'Restoring their parent restores them with their original status.',
+	},
+	keep: {
+		label: 'Leave subpages where they are',
+		description: 'Their URLs will contain “__trashed” until you move them.',
+	},
+};
+
+beforeAll( () => {
+	// The count cap, as the server prints it by default.
+	config.cap = 1000;
+	// A site with pretty permalinks, as the server prints it.
+	config.urlsChange = true;
+	config.policyCopy = printed;
+} );
 
 const page = ( policy, denied = false, deniedTrash = false ) => ( {
 	policy,
@@ -18,80 +48,184 @@ const page = ( policy, denied = false, deniedTrash = false ) => ( {
 } );
 
 describe( 'the policy the dialog sends', () => {
-	it( 'leaves one page to its own policy unless another is chosen', () => {
-		const preview = { pages: [ page( 'keep' ) ] };
-		const single = preview.pages[ 0 ];
-		expect( confirmedPolicy( preview, single, 'keep', 'keep' ) ).toBe(
-			null
+	it( 'is the one it states, on the row’s Trash link, whatever the page’s own', () => {
+		const href =
+			'https://example.org/wp-admin/post.php?post=7&action=trash&_wpnonce=abc';
+		expect( linkWithChoice( href, 'keep' ) ).toBe(
+			href + '&hierarchy_guard_policy=keep'
 		);
-		expect( confirmedPolicy( preview, single, 'reparent', 'keep' ) ).toBe(
-			'reparent'
-		);
-	} );
-
-	it( 'sends the policy shown when a selected page has another of its own', () => {
-		const preview = { pages: [ page( 'reparent' ), page( 'keep' ) ] };
-		expect( confirmedPolicy( preview, null, 'reparent', 'reparent' ) ).toBe(
-			'reparent'
-		);
-	} );
-
-	it( 'leaves a selection whose pages all share the policy shown to them', () => {
-		const preview = { pages: [ page( 'reparent' ), page( 'reparent' ) ] };
-		expect( confirmedPolicy( preview, null, 'reparent', 'reparent' ) ).toBe(
-			null
-		);
-		const kept = { pages: [ page( 'keep' ), page( 'keep' ) ] };
-		expect( confirmedPolicy( kept, null, 'keep', 'keep' ) ).toBe( null );
-	} );
-
-	it( 'sends the policy it stated when the preview failed', () => {
-		expect( confirmedPolicy( null, null, 'reparent', 'reparent' ) ).toBe(
-			'reparent'
-		);
-	} );
-
-	it( 'sends the policy shown when some selected parents were not previewed', () => {
-		const preview = { pages: [ page( 'reparent' ), page( 'reparent' ) ] };
 		expect(
-			confirmedPolicy( preview, null, 'reparent', 'reparent', true )
-		).toBe( 'reparent' );
+			linkWithChoice( href + '&hierarchy_guard_policy=keep', 'reparent' )
+		).toBe( href + '&hierarchy_guard_policy=reparent' );
+	} );
+} );
+
+describe( 'what the dialog reads from a row', () => {
+	/**
+	 * The list with one row's Hierarchy cell as the server prints it.
+	 *
+	 * @param {string} attributes The cell's data attributes.
+	 * @return {Document} Document.
+	 */
+	const list = ( attributes ) => {
+		document.body.innerHTML = `<table><tbody id="the-list"><tr id="post-7"><td><span class="hierarchy-guard-cell" ${ attributes }></span></td></tr></tbody></table>`;
+		return document;
+	};
+
+	it( 'is the subpages its cell counts and the page’s own policy', () => {
+		expect(
+			rowFacts(
+				list(
+					'data-children="3" data-capped="0" data-urls-change="1" data-policy="keep"'
+				),
+				7
+			)
+		).toEqual( { children: 3, capped: false, policy: 'keep' } );
+		expect(
+			rowFacts(
+				list(
+					'data-children="1000" data-capped="1" data-urls-change="1" data-policy="trash_children"'
+				),
+				7
+			)
+		).toEqual( { children: 1000, capped: true, policy: 'trash_children' } );
+	} );
+
+	it( 'is nothing for a row without the cell', () => {
+		expect( rowFacts( list( 'data-children="3"' ), 8 ) ).toBe( null );
+	} );
+
+	it( 'opens the dialog with the row’s own policy, not the site’s', () => {
+		const facts = rowFacts(
+			list(
+				'data-children="2" data-capped="0" data-urls-change="1" data-policy="keep"'
+			),
+			7
+		);
+		expect(
+			dialogSentence( {
+				preview: null,
+				policy: facts.policy,
+				selected: 1,
+				withChildren: 1,
+				title: 'Studio',
+				children: facts.children,
+			} )
+		).toBe(
+			'“Studio” has 2 subpages. The subpages stay where they are, and their URLs will contain “__trashed” until you move them.'
+		);
+	} );
+} );
+
+describe( 'the example URLs under an option', () => {
+	const shown = {
+		example: {
+			from: '/studio/team/',
+			to: '/team/',
+			kept: '/studio__trashed/team/',
+		},
+	};
+
+	it( 'are where moving up takes a subpage, or where it stays under the trashed page, as the server builds them', () => {
+		expect( exampleOf( 'reparent', shown ) ).toEqual( {
+			from: '/studio/team/',
+			to: '/team/',
+		} );
+		expect( exampleOf( 'keep', shown ) ).toEqual( {
+			from: '/studio/team/',
+			to: '/studio__trashed/team/',
+		} );
+	} );
+} );
+
+describe( 'an option in the dialog', () => {
+	const studio = {
+		title: 'Studio',
+		children: 2,
+		descendants: { count: 5, capped: false },
+		fallback: false,
+		to: null,
+		example: null,
+	};
+
+	it( 'is described only when it has words, and points to them only then', () => {
+		expect( optionView( 'trash_children', studio, 1000 ) ).toEqual( {
+			id: 'hierarchy-guard-policy-trash_children',
+			label: 'Trash all 5 subpages too',
+			description:
+				'Restoring “Studio” restores them with their original status.',
+			describedBy: 'hierarchy-guard-policy-trash_children-description',
+			unavailable: false,
+		} );
+		try {
+			config.policyCopy = {
+				...config.policyCopy,
+				keep: {
+					label: 'Leave subpages where they are',
+					description: '',
+				},
+			};
+			expect( optionView( 'keep', studio, 1000 ) ).toEqual( {
+				id: 'hierarchy-guard-policy-keep',
+				label: 'Leave subpages where they are',
+				description: '',
+				describedBy: undefined,
+				unavailable: false,
+			} );
+		} finally {
+			config.policyCopy = printed;
+		}
+	} );
+
+	it( 'can’t be chosen when trashing the subpages too would move them up instead', () => {
+		expect(
+			optionView( 'trash_children', { ...studio, fallback: true }, 1000 )
+				.unavailable
+		).toBe( true );
+		expect(
+			optionView( 'trash_children', null, 1000 ).unavailable,
+			'For several pages, each page falls back on its own.'
+		).toBe( false );
+		expect(
+			optionView( 'reparent', { ...studio, fallback: true }, 1000 )
+				.unavailable
+		).toBe( false );
 	} );
 } );
 
 describe( 'the policy the dialog opens with', () => {
-	const result = ( pages ) => ( { policy: 'reparent', pages } );
+	const result = ( pages, more = 0 ) => ( {
+		policy: 'reparent',
+		more,
+		pages,
+	} );
 
 	it( 'is the page’s own for one page', () => {
-		expect( openingPolicy( result( [ page( 'keep' ) ] ), 1, 1, 1 ) ).toBe(
+		expect( openingPolicy( result( [ page( 'keep' ) ] ), 1 ) ).toBe(
 			'keep'
 		);
 	} );
 
 	it( 'is the policy every previewed page shares', () => {
 		const pages = [ page( 'keep' ), page( 'keep' ) ];
-		expect( openingPolicy( result( pages ), 2, 2, 2 ) ).toBe( 'keep' );
+		expect( openingPolicy( result( pages ), 2 ) ).toBe( 'keep' );
 		expect(
-			openingPolicy( result( [ page( 'keep' ) ] ), 3, 1, 1 ),
+			openingPolicy( result( [ page( 'keep' ) ] ), 3 ),
 			'One parent among pages without subpages.'
 		).toBe( 'keep' );
 	} );
 
-	it( 'is the site default for mixed policies, or when some parents were not previewed', () => {
+	it( 'is the site default for mixed policies, or when the server previewed only some parents', () => {
 		expect(
 			openingPolicy(
 				result( [ page( 'keep' ), page( 'trash_children' ) ] ),
-				2,
-				2,
 				2
 			)
 		).toBe( 'reparent' );
 		expect(
 			openingPolicy(
-				result( [ page( 'keep' ), page( 'keep' ) ] ),
-				60,
-				60,
-				50
+				result( [ page( 'keep' ), page( 'keep' ) ], 10 ),
+				60
 			)
 		).toBe( 'reparent' );
 	} );
@@ -120,34 +254,69 @@ describe( 'the dialog’s sentence', () => {
 				policy: 'reparent',
 				selected: 1,
 				withChildren: 1,
-				previewed: 1,
 				title: 'Studio',
 				children: 2,
 			} )
-		).toContain( '“Studio” has 2 subpages directly under it, 5 in all.' );
+		).toBe(
+			'“Studio” has 2 subpages directly under it, 5 in all. They’ll become top-level pages and get new URLs.'
+		);
 	} );
 
-	it( 'counts the parents left out of the preview', () => {
+	it( 'names no URL when the server says none changes', () => {
+		config.urlsChange = false;
+		const args = {
+			preview,
+			policy: 'reparent',
+			selected: 1,
+			withChildren: 1,
+			title: 'Studio',
+			children: 2,
+		};
+		expect( dialogSentence( args ) ).toBe(
+			'“Studio” has 2 subpages directly under it, 5 in all. They’ll become top-level pages.'
+		);
+		expect(
+			dialogSentence( {
+				...args,
+				preview: { ...preview, more: 2 },
+				selected: 3,
+				withChildren: 3,
+			} )
+		).toBe(
+			'3 of the selected pages have subpages, 5+ in all. The subpages move up one level.'
+		);
+		expect( dialogSentence( { ...args, preview: null } ) ).toBe(
+			'“Studio” has 2 subpages. The subpages move up one level.'
+		);
+		config.urlsChange = true;
+	} );
+
+	it( 'counts the parents the server left out of the preview', () => {
+		expect(
+			dialogSentence( {
+				preview: { ...preview, more: 2 },
+				policy: 'reparent',
+				selected: 3,
+				withChildren: 3,
+				title: '',
+				children: 0,
+			} ),
+			'Two parents were past the preview’s limit.'
+		).toBe(
+			'3 of the selected pages have subpages, 5+ in all. The subpages move up one level and get new URLs.'
+		);
 		expect(
 			dialogSentence( {
 				preview,
 				policy: 'reparent',
 				selected: 3,
 				withChildren: 3,
-				previewed: 1,
 				title: '',
 				children: 0,
-			} )
+			} ),
+			'The server previewed every parent: what it counted is all.'
 		).toBe(
-			dialogSentence( {
-				preview: { ...preview, more: 2 },
-				policy: 'reparent',
-				selected: 3,
-				withChildren: 3,
-				previewed: 3,
-				title: '',
-				children: 0,
-			} )
+			'3 of the selected pages have subpages, 5 in all. The subpages move up one level and get new URLs.'
 		);
 	} );
 
@@ -156,7 +325,6 @@ describe( 'the dialog’s sentence', () => {
 			preview: null,
 			policy: 'reparent',
 			withChildren: 1,
-			previewed: 1,
 			title: 'Studio',
 			children: 2,
 		};
@@ -182,278 +350,124 @@ describe( 'the note about subpages the user can’t edit', () => {
 } );
 
 describe( 'a row title', () => {
-	it( 'drops only the dashes WordPress 6.6 puts before a subpage’s title', () => {
-		expect( plainTitle( '— — Team' ) ).toBe( 'Team' );
-		expect( plainTitle( ' About — us ' ) ).toBe( 'About — us' );
+	/**
+	 * Row 7 of the list as the server prints it: its title link, and its
+	 * Hierarchy cell with the title the server names the page by.
+	 *
+	 * @param {string} title The cell's data-title, as the server escapes it.
+	 * @return {Document} The document.
+	 */
+	const screen = ( title ) => {
+		window.document.body.innerHTML = `<table><tbody id="the-list"><tr id="post-7"><td class="column-title"><strong><a class="row-title" href="#">— Mom's Page</a></strong></td><td><span class="hierarchy-guard-cell" data-children="2" data-capped="0" data-urls-change="1" data-policy="reparent" data-title="${ title }"></span></td></tr></tbody></table>`;
+		return window.document;
+	};
+
+	it( 'is the one the server names the page by, on its Hierarchy cell', () => {
+		expect( rowTitle( screen( 'Mom’s Page' ), 7 ) ).toBe( 'Mom’s Page' );
 		expect(
-			plainTitle( '—Team' ),
-			'Core’s pad is a dash and a space.'
-		).toBe( '—Team' );
+			rowTitle( screen( 'Price &amp;times; 2' ), 7 ),
+			'The text the server wrote, an entity’s spelling included.'
+		).toBe( 'Price &times; 2' );
+		expect( rowTitle( screen( '(no title)' ), 7 ) ).toBe( '(no title)' );
+		expect( rowTitle( screen( 'Mom’s Page' ), 8 ) ).toBe( '' );
 	} );
 
-	it( 'keeps a title that is only a dash', () => {
-		expect( plainTitle( '—' ) ).toBe( '—' );
-		expect( plainTitle( '— —' ) ).toBe( '—' );
-	} );
-
-	it( 'reads the raw title core prints for Quick Edit first', () => {
-		const doc = ( nodes ) => ( {
-			querySelector: ( selector ) => {
-				if ( undefined === nodes[ selector ] ) {
-					return null;
-				}
-				return selector.startsWith( '#inline_' )
-					? raw( [ nodes[ selector ] ] )
-					: { textContent: nodes[ selector ] };
-			},
-		} );
-		expect(
-			rowTitle(
-				doc( {
-					'#inline_7 .post_title': '— Intro',
-					'#post-7 .row-title': '— — — Intro',
-				} ),
-				7
-			)
-		).toBe( '— Intro' );
-		expect(
-			rowTitle( doc( { '#post-7 .row-title': '— Team' } ), 7 ),
-			'Without the Quick Edit data, the link’s text without the pad.'
-		).toBe( 'Team' );
-		expect( rowTitle( doc( {} ), 7 ) ).toBe( '' );
-	} );
-
-	it( 'names a page titled 0 “(no title)” before and after the preview arrives, as core’s list does', () => {
-		const doc = {
-			querySelector: ( selector ) =>
-				'#inline_7 .post_title' === selector ? raw( [ '0' ] ) : null,
-		};
-		const title = rowTitle( doc, 7 );
-		expect( title ).toBe( '(no title)' );
-		// A title stored as &#48; is not empty to core: its row and the preview both read "0".
-		expect(
-			rowTitle(
-				{
-					querySelector: ( selector ) =>
-						'#inline_7 .post_title' === selector
-							? raw( [ '&#48;' ] )
-							: null,
-				},
-				7
-			)
-		).toBe( '0' );
-
-		const before = dialogSentence( {
-			preview: null,
-			policy: 'reparent',
-			selected: 1,
-			withChildren: 1,
-			previewed: 1,
-			title,
-			children: 2,
-		} );
-		const after = dialogSentence( {
-			preview: {
-				more: 0,
-				total: { count: 2, capped: false },
-				pages: [
-					{
-						id: 7,
-						title: '(no title)',
-						children: 2,
-						descendants: { count: 2, capped: false },
-						policy: 'reparent',
-					},
-				],
-			},
-			policy: 'reparent',
-			selected: 1,
-			withChildren: 1,
-			previewed: 1,
-			title,
-			children: 2,
-		} );
-		expect( before ).toMatch( /^“\(no title\)” has 2 subpages/ );
-		expect( after ).toMatch( /^“\(no title\)” has 2 subpages/ );
-	} );
-
-	it( 'says an untitled page has no title, whatever the link adds', () => {
-		const doc = {
-			querySelector: ( selector ) =>
-				( {
-					'#inline_7 .post_title': raw( [] ),
-					// WordPress 7.1 adds the excerpt of an untitled page to its link.
-					'#post-7 .row-title': {
-						textContent:
-							'(no title) Body words of the untitled page.',
-					},
-				} )[ selector ] || null,
-		};
-		expect( rowTitle( doc, 7 ) ).toBe( '(no title)' );
-	} );
-
-	it( 'reads the raw title as text, with its emoji', () => {
-		// The raw title is printed escaped, so a stored entity shows as text.
-		// Like a browser's textarea, the stand-in also decodes a legacy name
-		// with no semicolon, as `&times` before a digit.
-		const entities = { amp: '&', lt: '<', gt: '>', times: '×' };
-		globalThis.document = {
-			implementation: {
-				createHTMLDocument: () => ( {
-					createElement: () => {
-						const area = { textContent: '' };
-						Object.defineProperty( area, 'innerHTML', {
-							set( html ) {
-								area.textContent = html.replace(
-									/&(amp|lt|gt|times);?/g,
-									( match, name ) => entities[ name ]
-								);
-							},
-						} );
-						return area;
-					},
-				} ),
-			},
-		};
-		try {
-			const doc = ( parts ) => ( {
-				querySelector: ( selector ) =>
-					'#inline_7 .post_title' === selector ? raw( parts ) : null,
+	it( 'reads the same before and after the preview arrives', () => {
+		const title = rowTitle( screen( 'Mom’s Page' ), 7 );
+		const sentence = ( preview ) =>
+			dialogSentence( {
+				preview,
+				policy: 'reparent',
+				selected: 1,
+				withChildren: 1,
+				title,
+				children: 2,
 			} );
-			expect( rowTitle( doc( [ 'Tom &amp; Jerry' ] ), 7 ) ).toBe(
-				'Tom & Jerry'
-			);
-			expect(
-				rowTitle( doc( [ 'Price&times2 &amp;times;' ] ), 7 ),
-				'Only a complete reference is decoded, as core and the preview read the title.'
-			).toBe( 'Price&times2 &times;' );
-			expect(
-				rowTitle( doc( [ { alt: '🇩🇪' }, ' Germany' ] ), 7 ),
-				'An emoji wp-emoji turned into an image reads as its alt.'
-			).toBe( '🇩🇪 Germany' );
-		} finally {
-			delete globalThis.document;
-		}
+
+		const before = sentence( null );
+		const after = sentence( {
+			more: 0,
+			total: { count: 2, capped: false },
+			pages: [
+				{
+					id: 7,
+					// The preview's title, Overview::title(), as the cell's.
+					title: 'Mom’s Page',
+					children: 2,
+					descendants: { count: 2, capped: false },
+					policy: 'reparent',
+				},
+			],
+		} );
+		expect( before ).toBe(
+			'“Mom’s Page” has 2 subpages. The subpages move up one level and get new URLs.'
+		);
+		expect( after ).toMatch( /^“Mom’s Page” has 2 subpages/ );
 	} );
 
-	it( 'decodes only the references PHP decodes in the title', () => {
-		// A browser's textarea, for a few names: it decodes a legacy name with
-		// no semicolon too, HTML5 names, and &#128; as Windows-1252.
-		const legacy = {
-			amp: '&',
-			times: '×',
-			copy: '©',
-			not: '¬',
-			eacute: 'é',
-		};
-		const html5 = { apos: "'", check: '✓', lang: '⟨' };
-		globalThis.document = {
-			implementation: {
-				createHTMLDocument: () => ( {
-					createElement: () => {
-						const area = { textContent: '' };
-						Object.defineProperty( area, 'innerHTML', {
-							set( html ) {
-								area.textContent = html
-									.replace(
-										/&(apos|check|lang);/g,
-										( match, name ) => html5[ name ]
-									)
-									.replace(
-										/&(amp|times|copy|not|eacute);?/g,
-										( match, name ) => legacy[ name ]
-									)
-									.replace( /&#(\d+);/g, ( match, code ) =>
-										String.fromCodePoint(
-											{ 0: 0xfffd, 128: 0x20ac }[
-												code
-											] ?? Number( code )
-										)
-									);
-							},
-						} );
-						return area;
-					},
-				} ),
-			},
-		};
-		try {
-			const title = ( text ) =>
-				rowTitle(
-					{
-						querySelector: ( selector ) =>
-							'#inline_7 .post_title' === selector
-								? raw( [ text ] )
-								: null,
-					},
-					7
-				);
-			expect
-				.soft( title( '&timesheet;' ), 'No such name.' )
-				.toBe( '&timesheet;' );
-			expect
-				.soft( title( '&copyright; &notit;' ) )
-				.toBe( '&copyright; &notit;' );
-			expect
-				.soft(
-					title( '&check; &apos;q&apos; &AMP;' ),
-					'Names HTML 4.01 has not, or not in that case: PHP leaves them.'
-				)
-				.toBe( '&check; &apos;q&apos; &AMP;' );
-			expect
-				.soft(
-					title( '&#128; &#0; &#xD800;' ),
-					'Code points PHP does not decode.'
-				)
-				.toBe( '&#128; &#0; &#xD800;' );
-			expect
-				.soft( title( '&eacute; &#233; &#xE9; &Eacute;' ) )
-				.toBe( 'é é é É' );
-			expect.soft( title( '&#39;&#x27;&quot;' ) ).toBe( `''"` );
-			expect
-				.soft(
-					title( '&lang;x&rang;' ),
-					'As PHP reads HTML 4.01, not as HTML5 does.'
-				)
-				.toBe( '〈x〉' );
-			expect
-				.soft( title( 'Tom &amp;amp; Jerry' ) )
-				.toBe( 'Tom &amp; Jerry' );
-		} finally {
-			delete globalThis.document;
-		}
+	it( 'counts the row’s subpages before the preview arrives, with a plus past the cap', () => {
+		expect(
+			dialogSentence( {
+				preview: null,
+				policy: 'reparent',
+				selected: 1,
+				withChildren: 1,
+				title: 'Team',
+				children: 1000,
+				capped: true,
+			} )
+		).toBe(
+			'“Team” has 1,000+ subpages. The subpages move up one level and get new URLs.'
+		);
+	} );
+
+	it( 'says a row past the cap moves its subpages up instead, before the preview arrives', () => {
+		expect(
+			dialogSentence( {
+				preview: null,
+				policy: 'trash_children',
+				selected: 1,
+				withChildren: 1,
+				title: 'Team',
+				children: 1000,
+				capped: true,
+			} )
+		).toBe(
+			'“Team” has 1,000+ subpages. That’s more than 1,000, so they’ll move up one level instead of going to the Trash.'
+		);
 	} );
 } );
 
-/**
- * A stand-in for the raw title node: text, and emoji images as `{ alt }`.
- *
- * @param {Array<string|Object>} parts The node's text and images.
- * @return {Object} Node.
- */
-function raw( parts ) {
-	const node = {
-		parts: [ ...parts ],
-		get textContent() {
-			return this.parts
-				.map( ( part ) => ( 'string' === typeof part ? part : '' ) )
-				.join( '' );
-		},
-		cloneNode() {
-			return raw( this.parts );
-		},
-		querySelectorAll( selector ) {
-			return 'img' === selector
-				? this.parts
-						.filter( ( part ) => 'string' !== typeof part )
-						.map( ( img ) => ( {
-							alt: img.alt,
-							replaceWith: ( text ) => {
-								this.parts[ this.parts.indexOf( img ) ] = text;
-							},
-						} ) )
-				: [];
-		},
-	};
-	return node;
-}
+describe( 'the dialog’s Move to Trash button', () => {
+	const preview = { pages: [ page( 'reparent' ) ] };
+
+	it( 'waits for the preview, or its failure', () => {
+		expect( confirmButton( null, false, false ) ).toEqual( {
+			disabled: true,
+			'aria-disabled': undefined,
+			isBusy: false,
+		} );
+		expect( confirmButton( preview, false, false ) ).toEqual( {
+			disabled: false,
+			'aria-disabled': undefined,
+			isBusy: false,
+		} );
+		expect( confirmButton( null, true, false ).disabled ).toBe( false );
+	} );
+
+	it( 'keeps the keyboard while it trashes: unavailable, not disabled', () => {
+		expect( confirmButton( preview, false, true ) ).toEqual( {
+			disabled: false,
+			'aria-disabled': true,
+			isBusy: true,
+		} );
+		expect(
+			confirmButton( null, false, true ),
+			'Sent at once when the subpages had gone.'
+		).toEqual( {
+			disabled: false,
+			'aria-disabled': true,
+			isBusy: true,
+		} );
+	} );
+} );

@@ -1,0 +1,90 @@
+// @vitest-environment happy-dom
+/**
+ * The trash dialog's Move to Trash, once pressed.
+ */
+import { describe, expect, it, vi } from 'vitest';
+
+vi.mock( '../../common/api', () => ( {
+	trashPreview: () =>
+		Promise.resolve( {
+			more: 0,
+			total: { count: 2, capped: false },
+			pages: [
+				{
+					id: 7,
+					title: 'About',
+					children: 2,
+					descendants: { count: 2, capped: false },
+					policy: 'reparent',
+				},
+			],
+		} ),
+} ) );
+
+const { createElement, createRoot, flushSync } =
+	await import( '@wordpress/element' );
+const { default: config } = await import( '../../common/config' );
+const { default: TrashDialog } = await import( '../trash-dialog' );
+
+/**
+ * Lets React and the preview settle.
+ *
+ * @return {Promise<void>} Settled.
+ */
+const settle = () =>
+	new Promise( ( resolve ) => window.setTimeout( resolve, 20 ) );
+
+describe( 'the trash dialog’s Move to Trash', () => {
+	it( 'ignores a second press while busy and keeps focus on it', async () => {
+		config.cap = 1000;
+		config.urlsChange = true;
+		config.policyCopy = {
+			reparent: {
+				label: 'Move subpages up one level',
+				description: 'Their URLs change.',
+			},
+			trash_children: { label: 'Trash subpages too', description: '' },
+			keep: { label: 'Leave subpages where they are', description: '' },
+		};
+		const onConfirm = vi.fn();
+		const host = window.document.createElement( 'div' );
+		window.document.body.appendChild( host );
+		const root = createRoot( host );
+		flushSync( () =>
+			root.render(
+				createElement( TrashDialog, {
+					ids: [ 7 ],
+					selected: 1,
+					withChildren: 1,
+					title: 'About',
+					children: 2,
+					capped: false,
+					policy: 'reparent',
+					onCancel: () => {},
+					onConfirm,
+				} )
+			)
+		);
+		await settle();
+		const button = () =>
+			Array.from( window.document.querySelectorAll( 'button' ) ).find(
+				( item ) => 'Move to Trash' === item.textContent
+			);
+		button().focus();
+
+		button().click();
+		await settle();
+
+		expect( onConfirm ).toHaveBeenCalledTimes( 1 );
+		expect( onConfirm ).toHaveBeenCalledWith( 'reparent' );
+		expect( button().disabled ).toBe( false );
+		expect( button().getAttribute( 'aria-disabled' ) ).toBe( 'true' );
+		expect( window.document.activeElement ).toBe( button() );
+
+		button().click();
+		await settle();
+
+		expect( onConfirm ).toHaveBeenCalledTimes( 1 );
+		root.unmount();
+	} );
+} );

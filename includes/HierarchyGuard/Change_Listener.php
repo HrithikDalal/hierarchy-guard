@@ -15,19 +15,16 @@ use HierarchyGuard\Trash\Markers;
 use HierarchyGuard\Trash\Request;
 use WP_Post;
 
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
 /**
  * Records URL changes. Every handler returns as early and as cheaply as it
  * can. A save that records an old path is also the current user's latest
  * change, so the redirects it needs can be offered right after it.
  */
 final class Change_Listener {
-
-	/**
-	 * When true, nothing is recorded: for code that changes many posts and records their paths itself.
-	 *
-	 * @var bool
-	 */
-	private static bool $suspended = false;
 
 	/**
 	 * Ledger.
@@ -42,13 +39,6 @@ final class Change_Listener {
 	 * @var Change_Log
 	 */
 	private Change_Log $log;
-
-	/**
-	 * Posts being deleted that hold ledger entries, by ID: core deletes their meta before deleted_post.
-	 *
-	 * @var array<int,true>
-	 */
-	private array $deleting = [];
 
 	/**
 	 * Posts a status change took into or out of the trash in this request, by
@@ -94,7 +84,6 @@ final class Change_Listener {
 		add_action( 'transition_post_status', [ $this, 'on_status_changed' ], 10, 3 );
 		add_action( 'trashed_post', [ $this, 'on_holder_changed' ] );
 		add_action( 'untrashed_post', [ $this, 'on_holder_changed' ] );
-		add_action( 'deleted_post', [ $this, 'on_deleted' ] );
 		add_filter( 'rest_request_before_callbacks', [ $this, 'enter_rest' ] );
 		add_filter( 'rest_request_after_callbacks', [ $this, 'leave_rest' ] );
 	}
@@ -122,24 +111,6 @@ final class Change_Listener {
 	}
 
 	/**
-	 * Suspends or resumes recording.
-	 *
-	 * @param bool $on True to suspend.
-	 */
-	public static function suspend( bool $on ): void {
-		self::$suspended = $on;
-	}
-
-	/**
-	 * Whether recording is suspended.
-	 *
-	 * @return bool
-	 */
-	public static function is_suspended(): bool {
-		return self::$suspended;
-	}
-
-	/**
 	 * Records the old path of a post whose slug or parent changed, and, once
 	 * the ledger holds that path on the post, the save as the current user's
 	 * latest change: the post at its old path under its new parent. With no
@@ -154,9 +125,6 @@ final class Change_Listener {
 	 * @param WP_Post $before  Post before the update.
 	 */
 	public function on_post_updated( int $post_id, WP_Post $after, WP_Post $before ): void {
-		if ( self::$suspended ) {
-			return;
-		}
 		if ( ! Post_Types::is_supported( (string) $after->post_type ) ) {
 			return;
 		}
@@ -182,11 +150,11 @@ final class Change_Listener {
 
 		// Only an old path the ledger now holds on the post is redirected to it; anything else is no change to offer.
 		$user = get_current_user_id();
-		if ( $user > 0 && metadata_exists( 'post', $post_id, Ledger::key( (string) $after->post_type, Paths::normalize( $path ) ) ) ) {
+		if ( $user > 0 && $this->ledger->holds( $post_id, $path ) ) {
 			$origin = $this->origin();
 			$this->log->record(
 				$user,
-				'save',
+				Change_Log::ACTION_SAVE,
 				(string) $after->post_type,
 				[
 					'root'   => $post_id,
@@ -196,31 +164,31 @@ final class Change_Listener {
 					'counts' => Change_Log::empty_counts(),
 				],
 				$origin,
-				'editor' === $origin || ( 'list' === $origin && wp_doing_ajax() )
+				Change_Log::ORIGIN_EDITOR === $origin || ( Change_Log::ORIGIN_LIST === $origin && wp_doing_ajax() )
 			);
 		}
 	}
 
 	/**
-	 * Where a save is being made: `editor` inside a REST route, as the block
-	 * editor saves; `list` for the Pages list's Quick Edit or Bulk Edit;
-	 * `classic` for the classic editor's form; '' for anything else.
+	 * Where a save is being made: inside a REST route, as the block editor
+	 * saves; the Pages list's Quick Edit or Bulk Edit; the classic editor's
+	 * form; or anywhere else.
 	 *
-	 * @return string
+	 * @return string One of the Change_Log::ORIGIN_ constants.
 	 */
 	private function origin(): string {
 		if ( $this->rest > 0 ) {
-			return 'editor';
+			return Change_Log::ORIGIN_EDITOR;
 		}
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read only; core checked the save's own nonce before saving.
 		$action = isset( $_REQUEST['action'] ) ? sanitize_key( wp_unslash( $_REQUEST['action'] ) ) : '';
 		if ( wp_doing_ajax() ) {
-			return 'inline-save' === $action ? 'list' : '';
+			return 'inline-save' === $action ? Change_Log::ORIGIN_LIST : Change_Log::ORIGIN_OTHER;
 		}
 		if ( '' !== Request::bulk_edit_key() ) {
-			return 'list';
+			return Change_Log::ORIGIN_LIST;
 		}
-		return 'post.php' === ( $GLOBALS['pagenow'] ?? '' ) && 'editpost' === $action ? 'classic' : '';
+		return 'post.php' === ( $GLOBALS['pagenow'] ?? '' ) && 'editpost' === $action ? Change_Log::ORIGIN_CLASSIC : Change_Log::ORIGIN_OTHER;
 	}
 
 	/**
@@ -268,13 +236,7 @@ final class Change_Listener {
 		if ( ! Post_Types::is_supported( (string) $post->post_type ) ) {
 			return;
 		}
-		if ( Ledger::has_entries( $post_id ) ) {
-			$this->deleting[ $post_id ] = true;
-		}
-		if ( self::$suspended ) {
-			return;
-		}
-		if ( '' === (string) get_option( 'permalink_structure' ) ) {
+		if ( ! Paths::pretty() ) {
 			return;
 		}
 		if ( ! $this->has_children( $post_id, (string) $post->post_type ) ) {
@@ -312,25 +274,22 @@ final class Change_Listener {
 	 * @param string $post_type Its post type.
 	 */
 	private function record_on_children( int $post_id, string $post_type ): void {
-		$children = get_posts(
-			[
-				'post_parent'            => $post_id,
-				'post_type'              => $post_type,
-				'post_status'            => array_values( array_diff( array_keys( get_post_stati() ), [ 'auto-draft', 'inherit' ] ) ),
-				'posts_per_page'         => Subtree::count_cap(),
-				'orderby'                => 'ID',
-				'order'                  => 'ASC',
-				'no_found_rows'          => true,
-				'update_post_term_cache' => false,
-			]
-		);
+		$ids = Subtree::children_in_any_status( $post_id, $post_type, Subtree::count_cap() );
 
 		Ledger::deferred(
-			function () use ( $children ): void {
-				foreach ( $children as $child ) {
-					$was = 'trash' === $child->post_status ? (string) get_post_meta( $child->ID, '_wp_trash_meta_status', true ) : (string) $child->post_status;
-					if ( 'publish' === $was ) {
-						$this->ledger->record( (int) $child->ID, Paths::untrashed_uri( $child ) );
+			function () use ( $ids ): void {
+				// Primes posts and their meta a hundred at a time, so no one query reads the whole cap.
+				foreach ( array_chunk( $ids, 100 ) as $chunk ) {
+					_prime_post_caches( $chunk, false, true );
+					foreach ( $chunk as $id ) {
+						$child = get_post( $id );
+						if ( ! $child instanceof WP_Post ) {
+							continue;
+						}
+						$was = 'trash' === $child->post_status ? (string) get_post_meta( $id, '_wp_trash_meta_status', true ) : (string) $child->post_status;
+						if ( 'publish' === $was ) {
+							$this->ledger->record( $id, Paths::untrashed_uri( $child ) );
+						}
 					}
 				}
 			}
@@ -353,7 +312,7 @@ final class Change_Listener {
 		if ( $new_status === $old_status ) {
 			return;
 		}
-		if ( 'publish' === $new_status && ! self::$suspended ) {
+		if ( 'publish' === $new_status ) {
 			// A page published, or published again, takes its path.
 			$this->ledger->claim( $post );
 		}
@@ -384,18 +343,6 @@ final class Change_Listener {
 	}
 
 	/**
-	 * A post that held ledger entries is gone: the cached lookups that name it are dropped.
-	 *
-	 * @param int $post_id Post ID.
-	 */
-	public function on_deleted( int $post_id ): void {
-		if ( isset( $this->deleting[ $post_id ] ) ) {
-			unset( $this->deleting[ $post_id ] );
-			$this->ledger->invalidate();
-		}
-	}
-
-	/**
 	 * Drops the ledger's cached lookups when a supported post holds any entry.
 	 *
 	 * @param int    $post_id   Post ID.
@@ -403,31 +350,18 @@ final class Change_Listener {
 	 */
 	private function drop_lookups( int $post_id, string $post_type ): void {
 		if ( Post_Types::is_supported( $post_type ) && Ledger::has_entries( $post_id ) ) {
-			$this->ledger->invalidate();
+			Ledger::invalidate();
 		}
 	}
 
 	/**
 	 * Whether a post has at least one child of the same type, in any status:
-	 * core re-parents trashed and auto-draft children too. One indexed query.
+	 * core re-parents trashed and auto-draft children too.
 	 *
 	 * @param int    $post_id   Post ID.
 	 * @param string $post_type Post type name.
 	 */
 	private function has_children( int $post_id, string $post_type ): bool {
-		$children = get_posts(
-			[
-				'post_parent'            => $post_id,
-				'post_type'              => $post_type,
-				'post_status'            => array_keys( get_post_stati() ),
-				'posts_per_page'         => 1,
-				'fields'                 => 'ids',
-				'no_found_rows'          => true,
-				'update_post_meta_cache' => false,
-				'update_post_term_cache' => false,
-			]
-		);
-
-		return ! empty( $children );
+		return [] !== Subtree::children_in_any_status( $post_id, $post_type, 1 );
 	}
 }

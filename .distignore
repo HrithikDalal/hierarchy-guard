@@ -18,3 +18,4 @@ src
 webpack.config.js
 vendor
 .superpowers
+vitest.config.mjs

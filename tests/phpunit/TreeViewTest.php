@@ -123,6 +123,7 @@ final class TreeViewTest extends WP_UnitTestCase {
 	}
 
 	public function test_the_view_is_the_tree_only_when_asked_on_a_supported_list(): void {
+		$this->assertSame( [ 'tree', 'search', 'none' ], [ Tree_View::MODE_TREE, Tree_View::MODE_SEARCH, Tree_View::MODE_NONE ], 'The modes, as mode() returns them.' );
 		$this->assertSame( 'tree', $this->tree->mode( 'page' ) );
 
 		$_GET['s'] = 'team';
@@ -134,24 +135,24 @@ final class TreeViewTest extends WP_UnitTestCase {
 		$_GET['post_status'] = 'all';
 		$this->assertSame( 'tree', $this->tree->mode( 'page' ), 'Core’s search form sends post_status=all.' );
 		$_GET['post_status'] = 'trash';
-		$this->assertSame( '', $this->tree->mode( 'page' ), 'The Trash is a view of its own.' );
+		$this->assertSame( 'none', $this->tree->mode( 'page' ), 'The Trash is a view of its own.' );
 		unset( $_GET['post_status'] );
 
 		$_GET[ List_Table::QUERY_VAR ] = (string) $this->ids['about'];
-		$this->assertSame( '', $this->tree->mode( 'page' ), 'The subtree filter is a view of its own.' );
+		$this->assertSame( 'none', $this->tree->mode( 'page' ), 'The subtree filter is a view of its own.' );
 		unset( $_GET[ List_Table::QUERY_VAR ] );
 
-		$this->assertSame( '', $this->tree->mode( 'post' ), 'Posts are not hierarchical.' );
+		$this->assertSame( 'none', $this->tree->mode( 'post' ), 'Posts are not hierarchical.' );
 		$GLOBALS['pagenow'] = 'upload.php';
-		$this->assertSame( '', $this->tree->mode( 'page' ) );
+		$this->assertSame( 'none', $this->tree->mode( 'page' ) );
 		$GLOBALS['pagenow']           = 'edit.php';
 		$_GET[ Tree_View::QUERY_VAR ] = 'list';
-		$this->assertSame( '', $this->tree->mode( 'page' ) );
+		$this->assertSame( 'none', $this->tree->mode( 'page' ) );
 	}
 
 	public function test_crafted_view_arguments_turn_the_view_off_without_a_warning(): void {
 		$_GET[ Tree_View::QUERY_VAR ] = [ Tree_View::VIEW ];
-		$this->assertSame( '', $this->tree->mode( 'page' ) );
+		$this->assertSame( 'none', $this->tree->mode( 'page' ) );
 
 		$_GET[ Tree_View::QUERY_VAR ] = Tree_View::VIEW;
 		$_GET['s']                    = [ 'team' ];
@@ -298,21 +299,7 @@ final class TreeViewTest extends WP_UnitTestCase {
 
 		$_GET = [ 'post_type' => 'page' ];
 		$this->assertSame( '<a href="' . esc_url( Tree_View::url( 'page' ) ) . '">Tree</a>', $this->tree->views( [] )['hierarchy_guard_tree'] );
-		$this->assertStringContainsString( 'post_type=page&#038;hierarchy_guard_view=tree', esc_url( Tree_View::url( 'page' ) ) );
-	}
-
-	public function test_the_tree_and_its_search_ask_for_their_stylesheet_as_the_screen_loads(): void {
-		$_GET = [ 'post_type' => 'page' ];
-		$this->tree->load();
-		$this->assertSame( 0, did_action( Tree_View::STYLE ), 'The list prints its own when it needs it.' );
-
-		$_GET[ Tree_View::QUERY_VAR ] = Tree_View::VIEW;
-		$this->tree->load();
-		$this->assertSame( 1, did_action( Tree_View::STYLE ), 'Before admin_enqueue_scripts, so the indents print in the head.' );
-
-		$_GET['s'] = 'team';
-		$this->tree->load();
-		$this->assertSame( 2, did_action( Tree_View::STYLE ) );
+		$this->assertSame( admin_url( 'edit.php?post_type=page&hierarchy_guard_view=tree' ), Tree_View::url( 'page' ) );
 	}
 
 	public function test_loading_the_tree_hooks_its_pieces_into_core_s_list(): void {
@@ -624,7 +611,7 @@ final class TreeViewTest extends WP_UnitTestCase {
 		$this->assertSame( html_entity_decode( $title[1], ENT_QUOTES, 'UTF-8' ), $loaded['title'], 'The text core’s row shows.' );
 	}
 
-	public function test_past_the_cap_the_opened_page_says_only_the_first_are_shown(): void {
+	public function test_past_the_cap_the_opened_page_pages_up_to_the_cap_and_is_marked_capped(): void {
 		add_filter( 'hierarchy_guard_count_cap', static fn(): int => 60 );
 		$this->subpages( $this->ids['team'], 70 );
 		$_GET[ Tree_View::OPEN_VAR ]          = (string) $this->ids['team'];
@@ -637,6 +624,20 @@ final class TreeViewTest extends WP_UnitTestCase {
 		$this->assertFalse( $row['more'] );
 		$this->assertTrue( $row['capped'] );
 		$this->assertNull( $this->tree->row( (int) end( $rows )->ID )['setsize'], 'No set size past the cap.' );
+	}
+
+	public function test_a_level_whose_next_page_lies_past_the_cap_shows_its_first_page_whatever_the_request_asks(): void {
+		add_filter( 'hierarchy_guard_count_cap', static fn(): int => 60 );
+		// Team's 71 subpages: Leadership, then these; the 65th of these is past the 60 read in order.
+		$deep                                 = $this->subpages( $this->ids['team'], 70 )[64];
+		$_GET[ Tree_View::OPEN_VAR ]          = (string) $deep;
+		$_GET[ Tree_View::CHILDREN_PAGE_VAR ] = '2';
+
+		$rows = $this->open_levels( [ $this->ids['company'] ], 1 );
+
+		$this->assertSame( 1, $this->tree->row( $this->ids['team'] )['shown'], 'Its first page: the page asked for belongs to the page the link opens, which can\'t be reached.' );
+		$this->assertCount( 3 + 50, $rows );
+		$this->assertNotContains( $deep, wp_list_pluck( $rows, 'ID' ) );
 	}
 
 	public function test_opening_a_page_without_subpages_leaves_it_closed(): void {

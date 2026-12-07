@@ -1,0 +1,391 @@
+// @vitest-environment happy-dom
+/**
+ * Quick Edit's announcements.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock( '@wordpress/a11y', () => ( { speak: vi.fn() } ) );
+vi.mock( '../../common/api', () => ( {
+	fetchHierarchy: vi.fn(),
+	fetchPairs: vi.fn(),
+} ) );
+
+const { speak } = await import( '@wordpress/a11y' );
+const { fetchHierarchy, fetchPairs } = await import( '../../common/api' );
+const { default: config } = await import( '../../common/config' );
+const { speakAfterSave, warningText } = await import( '../quick-edit-words' );
+const {
+	default: bindQuickEdit,
+	cellDescendants,
+	quickEditFields,
+	savedRow,
+	warningShown,
+} = await import( '../quick-edit' );
+
+/**
+ * Core's list with row 5 and the Quick Edit form core's script made for it,
+ * after the heading's end.
+ *
+ * @param {string} cell The row's Hierarchy cell's data attributes.
+ * @param {string} bar  The save bar's markup.
+ */
+function render(
+	cell = 'data-children="4" data-capped="0" data-urls-change="1"',
+	bar = '<div class="submit inline-edit-save"><button type="button" class="button button-primary save">Update</button></div>'
+) {
+	window.document.body.innerHTML = `<div class="wrap"><h1>Pages</h1><hr class="wp-header-end"><table><tbody id="the-list"><tr id="post-5" class="hidden"><td><span class="hierarchy-guard-cell" ${ cell }></span></td></tr><tr id="edit-5" class="inline-edit-row"><td><input type="text" name="post_name" value="about"><select name="post_parent"><option value="0">Main Page (no parent)</option><option value="7" selected>Company</option></select>${ bar }</td></tr></tbody></table></div>`;
+}
+
+/**
+ * Lets the requests' promises settle.
+ *
+ * @return {Promise<void>} Settled.
+ */
+const settle = () =>
+	new Promise( ( resolve ) => window.setTimeout( resolve, 0 ) );
+
+describe( 'which rows the Quick Edit warning watches', () => {
+	it( 'watches a row whose page has subpages whose URLs a save changes', () => {
+		render();
+		const fields = quickEditFields( window.document, 5 );
+		expect( fields.slug.value ).toBe( 'about' );
+		expect( fields.parent.value ).toBe( '7' );
+		expect( fields.bar.className ).toBe( 'submit inline-edit-save' );
+	} );
+
+	it( 'watches a row without subpages whose URL a save changes, as the server shows its save in place', () => {
+		render( 'data-children="0" data-capped="0" data-urls-change="1"' );
+		expect( quickEditFields( window.document, 5 ).slug.value ).toBe(
+			'about'
+		);
+	} );
+
+	it( 'watches no row without URL changes or without core’s save bar', () => {
+		render( 'data-children="4" data-capped="0" data-urls-change="0"' );
+		expect( quickEditFields( window.document, 5 ) ).toBeNull();
+		render( undefined, '' );
+		expect( quickEditFields( window.document, 5 ) ).toBeNull();
+		render();
+		expect( quickEditFields( window.document, 6 ) ).toBeNull();
+	} );
+
+	it( 'reads the direct subpages from the Hierarchy cell as a lower bound of those at every level', () => {
+		render();
+		expect(
+			cellDescendants(
+				window.document.querySelector( '.hierarchy-guard-cell' )
+			)
+		).toEqual( { count: 4, capped: true } );
+		render( 'data-children="1000" data-capped="1" data-urls-change="1"' );
+		expect(
+			cellDescendants(
+				window.document.querySelector( '.hierarchy-guard-cell' )
+			)
+		).toEqual( { count: 1000, capped: true } );
+	} );
+
+	it( 'shows the warning only for an edit on a page with subpages', () => {
+		expect( warningShown( true, { count: 2, capped: false } ) ).toBe(
+			true
+		);
+		expect( warningShown( false, { count: 2, capped: false } ) ).toBe(
+			false
+		);
+		expect( warningShown( true, { count: 0, capped: false } ) ).toBe(
+			false
+		);
+		expect( warningShown( true, null ) ).toBe( false );
+	} );
+} );
+
+describe( 'which Ajax request is a Quick Edit save', () => {
+	const watched = new Map( [
+		[ 5, { slug: 'about', parent: '7', latest: 'c1' } ],
+	] );
+
+	it( 'is core’s inline-save of a watched row, changed or not', () => {
+		expect(
+			savedRow(
+				'post_name=about-us&post_parent=7&action=inline-save&post_ID=5',
+				watched
+			)
+		).toEqual( { id: 5, changed: true, latest: 'c1' } );
+		expect(
+			savedRow(
+				'post_name=about&post_parent=0&action=inline-save&post_ID=5',
+				watched
+			)
+		).toEqual( { id: 5, changed: true, latest: 'c1' } );
+		expect(
+			savedRow(
+				'post_name=about&post_parent=7&action=inline-save&post_ID=5',
+				watched
+			)
+		).toEqual( { id: 5, changed: false, latest: 'c1' } );
+	} );
+
+	it( 'is no other request', () => {
+		expect( savedRow( 'action=heartbeat&post_ID=5', watched ) ).toBeNull();
+		expect(
+			savedRow( 'post_name=x&action=inline-save&post_ID=6', watched )
+		).toBeNull();
+		expect( savedRow( { action: 'inline-save' }, watched ) ).toBeNull();
+		expect( savedRow( undefined, watched ) ).toBeNull();
+	} );
+} );
+
+describe( 'Quick Edit on the screen', () => {
+	let handlers;
+	let inline;
+	let view;
+
+	beforeEach( () => {
+		speak.mockClear();
+		fetchHierarchy.mockReset();
+		fetchPairs.mockReset();
+		render();
+		handlers = {};
+		view = vi.fn();
+		inline = { edit: vi.fn(), getId: () => 5 };
+		const $ = () => ( {
+			on: ( name, handler ) => {
+				handlers[ name ] = handler;
+			},
+			trigger() {
+				return this;
+			},
+		} );
+		window.jQuery = () => ( { length: 0 } );
+		bindQuickEdit(
+			{ document: window.document, inlineEditPost: inline, jQuery: $ },
+			view
+		);
+	} );
+
+	afterEach( () => {
+		delete window.jQuery;
+	} );
+
+	const box = () =>
+		window.document.getElementById( 'hierarchy-guard-quick-edit-5' );
+	const typeSlug = ( value ) => {
+		const slug = window.document.querySelector( 'input[name="post_name"]' );
+		slug.value = value;
+		slug.dispatchEvent( new window.Event( 'input' ) );
+	};
+
+	it( 'warns with the count the route gives once the slug is edited', async () => {
+		fetchHierarchy.mockResolvedValue( {
+			descendants: { count: 12, capped: false },
+			latest_change: null,
+		} );
+		inline.edit( 5 );
+		expect( box().hidden ).toBe( true );
+
+		typeSlug( 'about-us' );
+		await settle();
+
+		expect( box().hidden ).toBe( false );
+		expect( box().textContent ).toBe(
+			'Saving will change the URLs of this page and of its 12 subpages. After you save, you’ll see the redirects to add.'
+		);
+		expect( speak ).toHaveBeenCalledTimes( 1 );
+	} );
+
+	it( 'warns from the row’s Hierarchy cell when the count can’t be loaded', async () => {
+		fetchHierarchy.mockRejectedValue(
+			new Error( 'rest_cookie_invalid_nonce' )
+		);
+		inline.edit( 5 );
+
+		typeSlug( 'about-us' );
+		await settle();
+
+		expect( box().hidden ).toBe( false );
+		expect( box().textContent ).toBe(
+			'Saving will change the URLs of this page and of its 4+ subpages. After you save, you’ll see the redirects to add.'
+		);
+		expect(
+			window.document
+				.querySelector( 'input[name="post_name"]' )
+				.getAttribute( 'aria-describedby' )
+		).toBe( 'hierarchy-guard-quick-edit-5' );
+	} );
+
+	it( 'prints the server’s notice after a save that recorded a change, and opens its redirects', async () => {
+		fetchHierarchy
+			.mockResolvedValueOnce( {
+				descendants: { count: 12, capped: false },
+				latest_change: 'c1',
+			} )
+			.mockResolvedValueOnce( {
+				latest_change: 'c2',
+				redirects: { served: true, provider: null },
+			} );
+		fetchPairs.mockResolvedValue( {
+			notice: {
+				status: 'success',
+				sentence: '13 old URLs now redirect to their new pages.',
+				view: 'View redirects',
+				setup: '',
+			},
+		} );
+		inline.edit( 5 );
+		typeSlug( 'about-us' );
+		await settle();
+
+		handlers.ajaxSuccess(
+			{},
+			{},
+			{
+				data: 'post_name=about-us&post_parent=7&action=inline-save&post_ID=5',
+			}
+		);
+		await settle();
+
+		const notice = window.document.querySelector( '.hierarchy-guard-urls' );
+		expect( notice.textContent ).toBe(
+			'13 old URLs now redirect to their new pages. View redirects'
+		);
+		notice.querySelector( 'button' ).click();
+		expect( view ).toHaveBeenCalledWith(
+			{ change: 'c2' },
+			{ served: true, provider: null }
+		);
+	} );
+
+	/**
+	 * A row without subpages, its slug edited in Quick Edit and saved.
+	 *
+	 * @param {string} after The page's latest change once saved.
+	 */
+	const saveLeaf = async ( after ) => {
+		render( 'data-children="0" data-capped="0" data-urls-change="1"' );
+		fetchHierarchy
+			.mockResolvedValueOnce( {
+				descendants: { count: 0, capped: false },
+				latest_change: 'c1',
+			} )
+			.mockResolvedValueOnce( {
+				latest_change: after,
+				redirects: { served: false, provider: null },
+			} );
+		fetchPairs.mockResolvedValue( {
+			notice: {
+				status: 'warning',
+				sentence: '1 old URL may now show “Page not found”.',
+				view: 'View redirects',
+				setup: '',
+			},
+		} );
+		inline.edit( 5 );
+		typeSlug( 'contact-us' );
+		await settle();
+		expect( box().hidden ).toBe( true );
+
+		handlers.ajaxSuccess(
+			{},
+			{},
+			{
+				data: 'post_name=contact-us&post_parent=7&action=inline-save&post_ID=5',
+			}
+		);
+		await settle();
+	};
+
+	it( 'prints the server’s notice after a save of a page without subpages, with no warning before it', async () => {
+		await saveLeaf( 'c2' );
+
+		expect( fetchPairs ).toHaveBeenCalledWith( { change: 'c2' }, 1, 1 );
+		expect(
+			window.document.querySelector( '.hierarchy-guard-urls' ).textContent
+		).toBe( '1 old URL may now show “Page not found”. View redirects' );
+	} );
+
+	it( 'prints nothing after a save of a page without subpages that recorded no change', async () => {
+		await saveLeaf( 'c1' );
+
+		expect( fetchPairs ).not.toHaveBeenCalled();
+		expect( window.document.querySelector( '.hierarchy-guard-urls' ) ).toBe(
+			null
+		);
+	} );
+} );
+
+describe( 'the Quick Edit warning', () => {
+	afterEach( () => {
+		config.served = false;
+	} );
+
+	it( 'says what happens to the old URLs, as the editors do', () => {
+		config.served = false;
+		expect( warningText( { count: 3, capped: false } ) ).toBe(
+			'Saving will change the URLs of this page and of its 3 subpages. After you save, you’ll see the redirects to add.'
+		);
+
+		config.served = true;
+		expect( warningText( { count: 1, capped: false } ) ).toBe(
+			'Saving will change the URL of this page and of its 1 subpage. The old URLs will redirect to the new ones.'
+		);
+	} );
+} );
+
+describe( 'the announcement after a Quick Edit save', () => {
+	let finish;
+
+	beforeEach( () => {
+		speak.mockClear();
+		finish = null;
+		// Row 7 is still fading in; row 9 has finished, so core has already
+		// said its words; any other row is gone.
+		const rows = {
+			'#post-7': true,
+			'#post-9': false,
+		};
+		window.jQuery = ( selector ) =>
+			selector in rows
+				? {
+						length: 1,
+						is: ( state ) =>
+							':animated' === state && rows[ selector ],
+						promise: () => ( {
+							done: ( callback ) => {
+								finish = callback;
+							},
+						} ),
+					}
+				: { length: 0 };
+	} );
+
+	afterEach( () => {
+		delete window.jQuery;
+	} );
+
+	it( 'waits for core’s row to fade in, then says core’s words and the sentence once', () => {
+		speakAfterSave( 7, '4 old URLs now redirect to their new pages.' );
+		expect( speak ).not.toHaveBeenCalled();
+
+		finish();
+
+		expect( speak ).toHaveBeenCalledTimes( 1 );
+		expect( speak ).toHaveBeenCalledWith(
+			'Changes saved. 4 old URLs now redirect to their new pages.',
+			'polite'
+		);
+	} );
+
+	it( 'says only the sentence, at once, once core’s row has faded in', () => {
+		speakAfterSave( 9, 'Sentence.' );
+
+		expect( finish ).toBeNull();
+		expect( speak ).toHaveBeenCalledTimes( 1 );
+		expect( speak ).toHaveBeenCalledWith( 'Sentence.', 'polite' );
+	} );
+
+	it( 'says only the sentence, at once, when the row is gone', () => {
+		speakAfterSave( 8, 'Sentence.' );
+
+		expect( speak ).toHaveBeenCalledTimes( 1 );
+		expect( speak ).toHaveBeenCalledWith( 'Sentence.', 'polite' );
+	} );
+} );

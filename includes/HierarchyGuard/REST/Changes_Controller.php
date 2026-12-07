@@ -9,7 +9,10 @@ declare( strict_types=1 );
 
 namespace HierarchyGuard\REST;
 
+use HierarchyGuard\Admin\Notices;
+use HierarchyGuard\Admin\Settings_Page;
 use HierarchyGuard\Export\Csv;
+use HierarchyGuard\Read_Failed;
 use HierarchyGuard\Redirects\Pairs;
 use HierarchyGuard\Subtree;
 use HierarchyGuard\Trash\Change_Log;
@@ -17,6 +20,10 @@ use WP_Error;
 use WP_REST_Request;
 use WP_REST_Response;
 use WP_REST_Server;
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
 
 /**
  * Backs the "View redirects" link of the outcome notice, after a trash or a
@@ -40,14 +47,23 @@ final class Changes_Controller {
 	private Pairs $pairs;
 
 	/**
+	 * Notices.
+	 *
+	 * @var Notices
+	 */
+	private Notices $notices;
+
+	/**
 	 * Constructor.
 	 *
-	 * @param Change_Log $log   Change log.
-	 * @param Pairs      $pairs Pairs.
+	 * @param Change_Log $log     Change log.
+	 * @param Pairs      $pairs   Pairs.
+	 * @param Notices    $notices The notices, whose model of a change's notice the pairs carry.
 	 */
-	public function __construct( Change_Log $log, Pairs $pairs ) {
-		$this->log   = $log;
-		$this->pairs = $pairs;
+	public function __construct( Change_Log $log, Pairs $pairs, Notices $notices ) {
+		$this->log     = $log;
+		$this->pairs   = $pairs;
+		$this->notices = $notices;
 	}
 
 	/**
@@ -103,7 +119,7 @@ final class Changes_Controller {
 					'format' => [
 						'type'    => 'string',
 						'enum'    => array_keys( Csv::LAYOUTS ),
-						'default' => 'generic',
+						'default' => Csv::GENERIC,
 					],
 				],
 			]
@@ -111,7 +127,8 @@ final class Changes_Controller {
 	}
 
 	/**
-	 * GET /changes/{id}/pairs.
+	 * GET /changes/{id}/pairs: one page of pairs, and the change's notice as
+	 * Notices::change_notice() words it, which the scripts show.
 	 *
 	 * @param WP_REST_Request $request Request.
 	 * @return WP_REST_Response|WP_Error
@@ -121,7 +138,8 @@ final class Changes_Controller {
 		if ( $collected instanceof WP_Error ) {
 			return $collected;
 		}
-		return new WP_REST_Response( $this->pairs->page( $collected, (int) $request['page'], (int) $request['per_page'] ) );
+		$notice = [ 'notice' => $this->notices->change_notice( (array) $this->log->latest( get_current_user_id() ) ) ];
+		return new WP_REST_Response( $this->pairs->page( $collected, (int) $request['page'], (int) $request['per_page'] ) + $notice );
 	}
 
 	/**
@@ -152,17 +170,27 @@ final class Changes_Controller {
 	private function collected( string $change_id ) {
 		$change = $this->log->latest( get_current_user_id() );
 		if ( null === $change || $change_id !== $change['id'] ) {
-			$minutes  = (int) ( Change_Log::TTL / MINUTE_IN_SECONDS );
+			$minutes = (int) ( Change_Log::TTL / MINUTE_IN_SECONDS );
+			/* translators: "them" are the redirects the user asked for. */
 			$message  = null !== $change ? __( 'A later change replaced them.', 'hierarchy-guard' ) . ' ' : '';
 			$message .= sprintf(
 				/* translators: %s: number of minutes. */
-				_n( 'They are kept for %s minute.', 'They are kept for %s minutes.', $minutes, 'hierarchy-guard' ),
+				_n( 'Each change’s redirects are listed for %s minute.', 'Each change’s redirects are listed for %s minutes.', $minutes, 'hierarchy-guard' ),
 				number_format_i18n( $minutes )
 			);
+			if ( current_user_can( Settings_Page::CAPABILITY ) ) {
+				/* translators: "them" are the redirects the user asked for. */
+				$message .= ' ' . __( 'Find them on the Redirects tab.', 'hierarchy-guard' );
+			}
 			return self::gone( $message );
 		}
 
-		$collected = $this->pairs->collect_change( $change );
+		try {
+			$collected = $this->pairs->collect_change( $change );
+		} catch ( Read_Failed ) {
+			// A ledger read failed: the scripts say the redirects couldn't be loaded, in their own words, and the next request builds the list again.
+			return new WP_Error( 'hierarchy_guard_unreadable', '', [ 'status' => 503 ] );
+		}
 		if ( ! empty( $collected['gone'] ) ) {
 			/* translators: Follows "These redirects are no longer available."; "they" are those redirects. */
 			return self::gone( __( 'A page they belong to was deleted for good.', 'hierarchy-guard' ) );
