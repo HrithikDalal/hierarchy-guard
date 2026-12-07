@@ -616,7 +616,7 @@ final class Operations {
 
 		$job = $this->restore_trashed( $job, $calls );
 		if ( ! empty( $job['finished'] ) ) {
-			$this->finish_restore( $job );
+			$this->end_restore( (int) $job['root'], (string) $job['post_type'] );
 		}
 		return $job;
 	}
@@ -888,15 +888,18 @@ final class Operations {
 	}
 
 	/**
-	 * Ends a restore once the subpages are back: the page's own entry for the
-	 * path it is back at goes, and forget_aliases() runs. An entry for a path
-	 * it no longer has stays and leads to it.
+	 * Ends a restore: the page's own entry for the path it is back at goes,
+	 * and forget_aliases() runs. An entry for a path it no longer has stays
+	 * and leads to it. The one end of every restore, run under the page's
+	 * lock: a restore job's last step, and a page that left the Trash with
+	 * no subpages to bring back (Trash_Handler).
 	 *
-	 * @param array<string,mixed> $job Finished restore job.
+	 * @param int    $root      Restored page.
+	 * @param string $post_type Its post type.
 	 */
-	private function finish_restore( array $job ): void {
-		$this->ledger->prune( (int) $job['root'] );
-		$this->forget_aliases( (int) $job['root'], (string) $job['post_type'] );
+	public function end_restore( int $root, string $post_type ): void {
+		$this->ledger->prune( $root );
+		$this->forget_aliases( $root, $post_type );
 	}
 
 	/**
@@ -907,13 +910,12 @@ final class Operations {
 	 * the subpages' own URLs from before the trash are recorded on them
 	 * (keep_original_url()). A page above it that has lived at one of those
 	 * old URLs itself since loses its entry there too. Runs when a restore
-	 * finishes, and when a page leaves the Trash with no subpages to bring
-	 * back.
+	 * ends (end_restore()).
 	 *
 	 * @param int    $root      Restored page.
 	 * @param string $post_type Its post type.
 	 */
-	public function forget_aliases( int $root, string $post_type ): void {
+	private function forget_aliases( int $root, string $post_type ): void {
 		$aliases = get_post_meta( $root, Markers::ALIASES, true );
 		foreach ( is_array( $aliases ) ? $aliases : [] as $alias ) {
 			$this->ledger->forget_alias( $post_type, (int) ( $alias['to'] ?? 0 ), (string) ( $alias['path'] ?? '' ) );

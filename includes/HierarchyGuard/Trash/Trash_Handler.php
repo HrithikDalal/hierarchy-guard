@@ -489,22 +489,48 @@ final class Trash_Handler {
 	}
 
 	/**
-	 * Starts the restore of a page that left the trash, if the trash flow
-	 * changed anything under it; with nothing to bring back, only forgets
-	 * its trash's aliases and the entries above it for its own old URLs
-	 * (Operations::forget_aliases()).
+	 * Starts the restore of a page that left the trash. With nothing the
+	 * trash flow changed under it to bring back, counted under its lock, the
+	 * restore ends there, as a restore job ends (Operations::end_restore()).
+	 * Otherwise a restore job is dispatched; so it is when another process
+	 * holds the lock, as a step of the page's trash job does: the job waits
+	 * for that process as its offer and takes back whatever that step marks.
 	 *
 	 * @param int    $root_id Restored page.
 	 * @param string $type    Its post type.
 	 * @param bool   $inline  Whether to do the first batch in this request.
 	 */
 	private function start_restore( int $root_id, string $type, bool $inline ): void {
-		$size = Markers::count( $root_id, Subtree::count_cap() );
+		$size = $this->end_if_nothing_to_restore( $root_id, $type );
 		if ( 0 === $size ) {
-			$this->operations->forget_aliases( $root_id, $type );
 			return;
 		}
-		$this->dispatch( Operations::new_job( Operations::TYPE_RESTORE, $root_id, $type, get_current_user_id(), [ 'total' => $size ] ), $inline );
+		// The lock is free again here: dispatch() takes it itself.
+		$this->dispatch( Operations::new_job( Operations::TYPE_RESTORE, $root_id, $type, get_current_user_id(), [ 'total' => $size ?? Markers::count( $root_id, Subtree::count_cap() ) ] ), $inline );
+	}
+
+	/**
+	 * Under a restored page's lock, how many marks its restore has to take
+	 * back, ending the restore when there are none.
+	 *
+	 * @param int    $root_id Restored page.
+	 * @param string $type    Its post type.
+	 * @return int|null The marks, counted up to the cap; null when another process holds the lock.
+	 */
+	private function end_if_nothing_to_restore( int $root_id, string $type ): ?int {
+		$token = $this->queue->lock( $root_id );
+		if ( 0 === $token ) {
+			return null;
+		}
+		try {
+			$size = Markers::count( $root_id, Subtree::count_cap() );
+			if ( 0 === $size ) {
+				$this->operations->end_restore( $root_id, $type );
+			}
+			return $size;
+		} finally {
+			$this->queue->unlock( $root_id, $token );
+		}
 	}
 
 	/**

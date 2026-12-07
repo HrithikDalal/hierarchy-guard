@@ -984,6 +984,43 @@ final class TrashHandlerTest extends WP_UnitTestCase {
 		$this->assertSame( 'publish', get_post_status( $this->ids['team'] ) );
 	}
 
+	/**
+	 * Trashes About under Move up, then deletes for good the two subpages
+	 * it moved up, so no mark is left for its restore to take back.
+	 */
+	private function trash_about_and_delete_what_it_moved(): void {
+		$this->policy( Settings::POLICY_REPARENT );
+		wp_trash_post( $this->ids['about'] );
+		$this->assertTrue( $this->ledger->holds( $this->ids['about'], 'company/about' ), 'Precondition: in the Trash, About holds its own old URL.' );
+		wp_delete_post( $this->ids['team'], true );
+		wp_delete_post( $this->ids['history'], true );
+		Harness::new_request();
+	}
+
+	public function test_a_page_restored_with_nothing_to_bring_back_holds_no_entry_for_the_url_it_is_back_at(): void {
+		$this->trash_about_and_delete_what_it_moved();
+		wp_untrash_post( $this->ids['about'] );
+		wp_publish_post( $this->ids['about'] );
+
+		$this->assertSame( 'company/about', Paths::uri( get_post( $this->ids['about'] ) ), 'Precondition: back at its URL.' );
+		$this->assertNull( $this->queue->load( $this->ids['about'] ), 'Precondition: no job.' );
+		$this->assertFalse( $this->ledger->holds( $this->ids['about'], 'company/about' ), 'As a restore job ends: no entry for the URL it is back at.' );
+	}
+
+	public function test_a_page_restored_while_another_process_holds_its_lock_ends_its_restore_in_that_process(): void {
+		$this->trash_about_and_delete_what_it_moved();
+		$token = $this->queue->lock( $this->ids['about'] );
+		wp_untrash_post( $this->ids['about'] );
+
+		$this->assertTrue( $this->ledger->holds( $this->ids['about'], 'company/about' ), 'Nothing is decided without the lock.' );
+		$this->assertSame( Operations::TYPE_RESTORE, $this->queue->offered( $this->ids['about'] )['type'] ?? null, 'The restore waits for the process that holds the lock.' );
+
+		$this->queue->unlock( $this->ids['about'], $token );
+		$this->processor()->run( $this->ids['about'] );
+		$this->assertFalse( $this->ledger->holds( $this->ids['about'], 'company/about' ), 'That process ends the restore.' );
+		$this->assertSame( [], $this->queue->roots() );
+	}
+
 	public function test_a_subpage_deleted_out_of_the_trash_before_its_parent_s_restore_leaves_its_subpage_its_old_url(): void {
 		$this->policy( Settings::POLICY_TRASH_CHILDREN );
 		wp_trash_post( $this->ids['about'] );
