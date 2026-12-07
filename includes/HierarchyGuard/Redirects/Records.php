@@ -12,6 +12,7 @@ namespace HierarchyGuard\Redirects;
 use HierarchyGuard\Ledger;
 use HierarchyGuard\Paths;
 use HierarchyGuard\Post_Types;
+use HierarchyGuard\Read_Failed;
 use HierarchyGuard\Recent_Records;
 use HierarchyGuard\Root_List;
 use HierarchyGuard\Subtree;
@@ -245,10 +246,28 @@ final class Records {
 	private static function status_of( array $row, Resolver $resolver ): string {
 		$holder = $row['holder'] > 0 ? get_post( $row['holder'] ) : null;
 		$url    = null !== $row['target'] ? $row['target']['url'] : '';
-		return self::page_reason( $row, $holder, $url )
-			// A top-level root-list entry serves only the URLs one segment under it.
-			?? Server::refusal( $row['post_type'], $row['path'], $url, self::is_top_level( $row ) ? 1 : 0, $resolver )
-			?? self::STATUS_ACTIVE;
+		return self::page_reason( $row, $holder, $url ) ?? self::refusal_of( $row, $url, $resolver ) ?? self::STATUS_ACTIVE;
+	}
+
+	/**
+	 * What the server refuses for a row, Server::refusal(). A top-level
+	 * root-list entry serves only the URLs one segment under it. A lookup
+	 * that failed while checking whether the row's URL target is another old
+	 * URL reads, in this list only, as not: the server itself sends nothing
+	 * on a lookup that failed.
+	 *
+	 * @param array{holder:int,post_type:string,path:string} $row      Row.
+	 * @param string                                         $url      The URL target, or ''.
+	 * @param Resolver                                       $resolver Resolver, shared by the page of rows.
+	 * @return string|null One of Server's REFUSAL_ constants, or null.
+	 */
+	private static function refusal_of( array $row, string $url, Resolver $resolver ): ?string {
+		$under = self::is_top_level( $row ) ? 1 : 0;
+		try {
+			return Server::refusal( $row['post_type'], $row['path'], $url, $under, $resolver );
+		} catch ( Read_Failed ) {
+			return Server::refusal( $row['post_type'], $row['path'], '', $under );
+		}
 	}
 
 	/**
@@ -360,8 +379,26 @@ final class Records {
 		if ( '' === $clean ) {
 			return self::refused( self::ERROR_NOT_HTTP, __( 'Enter a URL that starts with http:// or https://, or a path on this site that starts with /.', 'hierarchy-guard' ) );
 		}
-		$page = self::page_at( $clean, $record['post_type'] );
-		return null !== $page ? $this->set_page( $record, $page, $code ) : $this->set_url( $record, $clean, $code );
+		return $this->retarget( $record, $clean, $code );
+	}
+
+	/**
+	 * Points a record at a URL entered: a page of its own type (set_page()),
+	 * or any other URL (set_url()). Each reads what it checks before it
+	 * writes, so a ledger lookup that failed saves nothing.
+	 *
+	 * @param array{id:string,holder:int,post_type:string,path:string,old:string,target:array{url:string,code:int}|null} $record Record from find().
+	 * @param string $url  An http(s) URL with a host.
+	 * @param int    $code One of Overrides::CODES.
+	 * @return true|WP_Error
+	 */
+	private function retarget( array $record, string $url, int $code ) {
+		$page = self::page_at( $url, $record['post_type'] );
+		try {
+			return null !== $page ? $this->set_page( $record, $page, $code ) : $this->set_url( $record, $url, $code );
+		} catch ( Read_Failed ) {
+			return self::not_saved();
+		}
 	}
 
 	/**
@@ -432,11 +469,12 @@ final class Records {
 			return self::refused( self::ERROR_UNPUBLISHED, __( 'That page isn’t published.', 'hierarchy-guard' ) );
 		}
 
-		$added = $this->ledger->record( (int) $page->ID, $path );
+		// Read before any write, so a read that failed has nothing to take back.
+		$before = $this->ledger->target( $record['post_type'], $path, (int) $page->ID );
+		$added  = $this->ledger->record( (int) $page->ID, $path );
 		if ( ! $this->ledger->holds( (int) $page->ID, $path ) ) {
 			return self::not_saved();
 		}
-		$before = $this->ledger->target( $record['post_type'], $path, (int) $page->ID );
 		// The new page's override first, the old record last: a refused write is taken back, unless the take-back is refused too.
 		if ( ! $this->ledger->set_target( $record['post_type'], $path, (int) $page->ID, '', $code ) || ! $this->delete( $record ) ) {
 			$this->take_back( $record, (int) $page->ID, $added, $before );

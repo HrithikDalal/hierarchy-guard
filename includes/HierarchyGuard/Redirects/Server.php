@@ -12,6 +12,7 @@ namespace HierarchyGuard\Redirects;
 use HierarchyGuard\Ledger;
 use HierarchyGuard\Paths;
 use HierarchyGuard\Post_Types;
+use HierarchyGuard\Read_Failed;
 use HierarchyGuard\Settings;
 use WP;
 use WP_Post;
@@ -91,13 +92,23 @@ final class Server {
 	/**
 	 * The redirect for the current request, or null when there is none: a
 	 * 404 the server answers, the record that answers it, then what it sends.
+	 * A ledger lookup that failed on the way, for the record or for whether a
+	 * URL target is another old URL, sends nothing: WordPress's own 404
+	 * stands for this request, and the next one looks again.
 	 *
 	 * @return array{url:string,status:int}|null
 	 */
 	public function target_for_current_request(): ?array {
 		$request = $this->request();
-		$found   = null !== $request ? $this->resolve_request( $request['path'] ) : null;
-		return null !== $found ? $this->sendable( $found, $request ) : null;
+		if ( null === $request ) {
+			return null;
+		}
+		try {
+			$found = $this->resolve_request( $request['path'] );
+			return null !== $found ? $this->sendable( $found, $request ) : null;
+		} catch ( Read_Failed ) {
+			return null;
+		}
 	}
 
 	/**

@@ -304,7 +304,7 @@ final class RecentRecordsTest extends WP_UnitTestCase {
 	/**
 	 * Runs the rebuild's WP-Cron event, as WP-Cron does.
 	 */
-	private static function run_rebuild(): void {
+	public static function run_rebuild(): void {
 		do_action( Recent_Records::REBUILD_HOOK ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.DynamicHooknameFound -- The plugin's own hook, by its constant: hierarchy_guard_rebuild_recent.
 	}
 
@@ -660,32 +660,11 @@ final class RecentRecordsTest extends WP_UnitTestCase {
 	}
 
 	/**
-	 * Runs a callback while every query a matcher picks fails, as a lock
-	 * wait timeout or a dropped connection makes it fail.
-	 *
-	 * @param callable(string):bool $fails Whether a query fails.
-	 * @param callable              $run   The callback.
-	 */
-	private static function while_failing( callable $fails, callable $run ): void {
-		global $wpdb;
-
-		$break  = static fn( string $query ): string => $fails( $query ) ? 'SELECT nope FROM nowhere' : $query;
-		$errors = $wpdb->suppress_errors( true );
-		add_filter( 'query', $break );
-		try {
-			$run();
-		} finally {
-			remove_filter( 'query', $break );
-			$wpdb->suppress_errors( $errors );
-		}
-	}
-
-	/**
 	 * Whether a query is the lookup of which entries' rows exist.
 	 *
 	 * @param string $query SQL.
 	 */
-	private static function is_existence_lookup( string $query ): bool {
+	public static function is_existence_lookup( string $query ): bool {
 		return str_starts_with( $query, 'SELECT meta_id FROM' ) && str_contains( $query, 'WHERE meta_id IN (' );
 	}
 
@@ -694,7 +673,7 @@ final class RecentRecordsTest extends WP_UnitTestCase {
 	 *
 	 * @param string $query SQL.
 	 */
-	private static function is_any_entry_check( string $query ): bool {
+	public static function is_any_entry_check( string $query ): bool {
 		return str_starts_with( $query, 'SELECT 1 FROM' ) && str_contains( $query, 'WHERE meta_key LIKE' );
 	}
 
@@ -703,7 +682,7 @@ final class RecentRecordsTest extends WP_UnitTestCase {
 		$second = $this->old_entry( $this->about, 'second' );
 		Recent_Records::schedule_rebuild();
 
-		self::while_failing( [ self::class, 'is_existence_lookup' ], [ self::class, 'run_rebuild' ] );
+		Harness::while_failing( [ self::class, 'is_existence_lookup' ], [ self::class, 'run_rebuild' ] );
 
 		$this->assertTrue( Recent_Records::building(), 'A lookup that failed does not mark the list built.' );
 		$this->assertFalse( get_option( Recent_Records::OPTION ), 'The list is left as it was: no row, not an empty list.' );
@@ -718,7 +697,7 @@ final class RecentRecordsTest extends WP_UnitTestCase {
 		Recent_Records::schedule_rebuild();
 		$this->assertCount( 1, self::rebuild_events(), 'Precondition: one run is scheduled.' );
 
-		self::while_failing( [ self::class, 'is_any_entry_check' ], [ self::class, 'run_rebuild' ] );
+		Harness::while_failing( [ self::class, 'is_any_entry_check' ], [ self::class, 'run_rebuild' ] );
 
 		$this->assertCount( 1, self::rebuild_events(), 'A check that failed is no answer that nothing is left to rebuild.' );
 	}
@@ -726,7 +705,7 @@ final class RecentRecordsTest extends WP_UnitTestCase {
 	public function test_setup_whose_check_for_any_entry_fails_still_starts_the_first_build(): void {
 		$this->old_entry( $this->about, 'old' );
 
-		self::while_failing( [ self::class, 'is_any_entry_check' ], [ Recent_Records::class, 'schedule_rebuild' ] );
+		Harness::while_failing( [ self::class, 'is_any_entry_check' ], [ Recent_Records::class, 'schedule_rebuild' ] );
 
 		$this->assertTrue( Recent_Records::building(), 'A check that failed is no answer that there is nothing to build.' );
 		$this->assertLessThanOrEqual( time(), wp_next_scheduled( Recent_Records::REBUILD_HOOK ) );
@@ -739,7 +718,7 @@ final class RecentRecordsTest extends WP_UnitTestCase {
 		$this->assertFalse( Recent_Records::building(), 'Precondition: built.' );
 		wp_clear_scheduled_hook( Recent_Records::REBUILD_HOOK );
 
-		self::while_failing( [ self::class, 'is_any_entry_check' ], [ Recent_Records::class, 'schedule_rebuild' ] );
+		Harness::while_failing( [ self::class, 'is_any_entry_check' ], [ Recent_Records::class, 'schedule_rebuild' ] );
 
 		$this->assertCount( 1, self::rebuild_events(), 'A check that failed is no answer that nothing is left to rebuild.' );
 		$this->assertGreaterThan( time() + HOUR_IN_SECONDS, wp_next_scheduled( Recent_Records::REBUILD_HOOK ), 'A day ahead: the list is built.' );
@@ -749,7 +728,7 @@ final class RecentRecordsTest extends WP_UnitTestCase {
 		[ $broken, $listed ] = $this->holder( 'broken', 'old-broken' );
 		$this->delete_broken_by_another_plugin( $broken );
 
-		self::while_failing( [ self::class, 'is_existence_lookup' ], [ Recent_Records::class, 'close_stale' ] );
+		Harness::while_failing( [ self::class, 'is_existence_lookup' ], [ Recent_Records::class, 'close_stale' ] );
 
 		$this->assertFalse( Recent_Records::deleting(), 'The delete is closed.' );
 		$this->assertSame( [ $listed ], Recent_Records::newest( [ 'page' ] )['ids'], 'Its entry, whose row may still exist, stays listed.' );
@@ -759,7 +738,7 @@ final class RecentRecordsTest extends WP_UnitTestCase {
 		[ $kept, $listed ] = $this->holder( 'kept', 'old-kept' );
 		[ $gone ]          = $this->holder( 'gone', 'old-gone' );
 
-		self::while_failing(
+		Harness::while_failing(
 			static fn( string $query ): bool => str_starts_with( $query, 'SELECT meta_id FROM' ) && str_contains( $query, 'AND meta_key LIKE' ),
 			static function () use ( $gone ): void {
 				wp_delete_post( $gone, true );

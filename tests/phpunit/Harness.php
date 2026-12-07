@@ -82,6 +82,29 @@ final class Harness {
 	}
 
 	/**
+	 * Runs code while every query a predicate picks fails, as a lock wait
+	 * timeout or a dropped connection fails it: the database reports an
+	 * error and the query returns nothing.
+	 *
+	 * @param callable $fails Whether a query fails: fn( string $query ): bool.
+	 * @param callable $run   The code to run.
+	 * @return mixed What $run returned.
+	 */
+	public static function while_failing( callable $fails, callable $run ) {
+		global $wpdb;
+
+		$break  = static fn( string $query ): string => $fails( $query ) ? 'SELECT nope FROM nowhere' : $query;
+		$errors = $wpdb->suppress_errors( true );
+		add_filter( 'query', $break );
+		try {
+			return $run();
+		} finally {
+			remove_filter( 'query', $break );
+			$wpdb->suppress_errors( $errors );
+		}
+	}
+
+	/**
 	 * Sets a private property.
 	 *
 	 * @param string      $class_name Class.
