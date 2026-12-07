@@ -817,7 +817,7 @@ export function unresolvedSentence( row, lower = false ) {
 			return sprintf(
 				/* translators: %s: an old URL. */
 				__(
-					'%s belongs to another page now, so it needs no redirect.',
+					'%s shows other content now, so it needs no redirect.',
 					'hierarchy-guard'
 				),
 				row.old
