@@ -338,7 +338,7 @@ final class Notices {
 			$message .= ' ' . $this->download_link( (string) $change['id'], $notice['view'] );
 		}
 		if ( '' !== $notice['setup'] ) {
-			$message .= sprintf( '<span aria-hidden="true"> ·</span> <a href="%1$s">%2$s</a>', esc_url( $notice['setup'] ), esc_html__( 'Set up redirects', 'hierarchy-guard' ) );
+			$message .= sprintf( '<span class="%1$s" aria-hidden="true"> ·</span> <a href="%2$s">%3$s</a>', esc_attr( Contract::CLASS_DIVIDER ), esc_url( $notice['setup'] ), esc_html__( 'Set up redirects', 'hierarchy-guard' ) );
 		}
 		return [
 			'type'    => $notice['status'],

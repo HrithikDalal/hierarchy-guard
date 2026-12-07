@@ -34,6 +34,7 @@ export function urlsNotice( doc, notice, onView ) {
 	}
 	if ( notice.setup ) {
 		const divider = doc.createElement( 'span' );
+		divider.className = contract.CLASS_DIVIDER;
 		divider.setAttribute( 'aria-hidden', 'true' );
 		divider.textContent = ' ·';
 		const setup = doc.createElement( 'a' );
@@ -46,8 +47,9 @@ export function urlsNotice( doc, notice, onView ) {
 
 /**
  * Removes the link to its change's redirects from every URLs notice on the
- * screen: the View redirects button, or the CSV download it starts as, with
- * the divider after it. What each notice says stays.
+ * screen: the View redirects button, or the CSV download it starts as, and
+ * the notice's divider, which sets it apart from Set up redirects. What
+ * each notice says stays, and a notice with no such link keeps its divider.
  *
  * @param {Document} doc The document.
  */
@@ -55,10 +57,9 @@ export function retireUrlsNotices( doc ) {
 	doc.querySelectorAll(
 		`.${ contract.CLASS_URLS } .${ contract.CLASS_VIEW_REDIRECTS }`
 	).forEach( ( link ) => {
-		const next = link.nextElementSibling;
-		if ( next && 'true' === next.getAttribute( 'aria-hidden' ) ) {
-			next.remove();
-		}
+		link.closest( `.${ contract.CLASS_URLS }` )
+			.querySelectorAll( `.${ contract.CLASS_DIVIDER }` )
+			.forEach( ( divider ) => divider.remove() );
 		link.remove();
 	} );
 }

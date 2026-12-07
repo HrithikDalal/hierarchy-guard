@@ -68,8 +68,9 @@ final class Contract {
 	/**
 	 * Classes: the Hierarchy cell and its parts in the Tree view, the Tree
 	 * view's settings, Collapse all and Back to the tree, the classic
-	 * editor's box, the filter's subtitle, the URLs notice and its View
-	 * redirects link, and the nudge.
+	 * editor's box, the filter's subtitle, the URLs notice, its View
+	 * redirects link and the divider before its Set up redirects, and the
+	 * nudge.
 	 */
 	public const CLASS_CELL           = 'hierarchy-guard-cell';
 	public const CLASS_TOGGLE         = 'hierarchy-guard-toggle';
@@ -83,6 +84,7 @@ final class Contract {
 	public const CLASS_UNDER          = 'hierarchy-guard-under';
 	public const CLASS_URLS           = 'hierarchy-guard-urls';
 	public const CLASS_VIEW_REDIRECTS = 'hierarchy-guard-view-redirects';
+	public const CLASS_DIVIDER        = 'hierarchy-guard-divider';
 	public const CLASS_NUDGE          = 'hierarchy-guard-nudge';
 
 	/**

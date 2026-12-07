@@ -34,6 +34,7 @@
 	"CLASS_UNDER": "hierarchy-guard-under",
 	"CLASS_URLS": "hierarchy-guard-urls",
 	"CLASS_VIEW_REDIRECTS": "hierarchy-guard-view-redirects",
+	"CLASS_DIVIDER": "hierarchy-guard-divider",
 	"CLASS_NUDGE": "hierarchy-guard-nudge",
 	"DATA_CHILDREN": "data-children",
 	"DATA_URLS_CHANGE": "data-urls-change",
