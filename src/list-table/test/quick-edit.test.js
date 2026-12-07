@@ -54,9 +54,14 @@ describe( 'which rows the Quick Edit warning watches', () => {
 		expect( fields.bar.className ).toBe( 'submit inline-edit-save' );
 	} );
 
-	it( 'watches no row without subpages, without URL changes, or without core’s save bar', () => {
+	it( 'watches a row without subpages whose URL a save changes, as the server shows its save in place', () => {
 		render( 'data-children="0" data-capped="0" data-urls-change="1"' );
-		expect( quickEditFields( window.document, 5 ) ).toBeNull();
+		expect( quickEditFields( window.document, 5 ).slug.value ).toBe(
+			'about'
+		);
+	} );
+
+	it( 'watches no row without URL changes or without core’s save bar', () => {
 		render( 'data-children="4" data-capped="0" data-urls-change="0"' );
 		expect( quickEditFields( window.document, 5 ) ).toBeNull();
 		render( undefined, '' );
@@ -265,6 +270,63 @@ describe( 'Quick Edit on the screen', () => {
 		expect( view ).toHaveBeenCalledWith(
 			{ change: 'c2' },
 			{ served: true, provider: null }
+		);
+	} );
+
+	/**
+	 * A row without subpages, its slug edited in Quick Edit and saved.
+	 *
+	 * @param {string} after The page's latest change once saved.
+	 */
+	const saveLeaf = async ( after ) => {
+		render( 'data-children="0" data-capped="0" data-urls-change="1"' );
+		fetchHierarchy
+			.mockResolvedValueOnce( {
+				descendants: { count: 0, capped: false },
+				latest_change: 'c1',
+			} )
+			.mockResolvedValueOnce( {
+				latest_change: after,
+				redirects: { served: false, provider: null },
+			} );
+		fetchPairs.mockResolvedValue( {
+			notice: {
+				status: 'warning',
+				sentence: '1 old URL may now show “Page not found”.',
+				view: 'View redirects',
+				setup: '',
+			},
+		} );
+		inline.edit( 5 );
+		typeSlug( 'contact-us' );
+		await settle();
+		expect( box().hidden ).toBe( true );
+
+		handlers.ajaxSuccess(
+			{},
+			{},
+			{
+				data: 'post_name=contact-us&post_parent=7&action=inline-save&post_ID=5',
+			}
+		);
+		await settle();
+	};
+
+	it( 'prints the server’s notice after a save of a page without subpages, with no warning before it', async () => {
+		await saveLeaf( 'c2' );
+
+		expect( fetchPairs ).toHaveBeenCalledWith( { change: 'c2' }, 1, 1 );
+		expect(
+			window.document.querySelector( '.hierarchy-guard-urls' ).textContent
+		).toBe( '1 old URL may now show “Page not found”. View redirects' );
+	} );
+
+	it( 'prints nothing after a save of a page without subpages that recorded no change', async () => {
+		await saveLeaf( 'c1' );
+
+		expect( fetchPairs ).not.toHaveBeenCalled();
+		expect( window.document.querySelector( '.hierarchy-guard-urls' ) ).toBe(
+			null
 		);
 	} );
 } );

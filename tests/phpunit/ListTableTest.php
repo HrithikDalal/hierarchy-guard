@@ -678,6 +678,24 @@ final class ListTableTest extends WP_UnitTestCase {
 		$this->assertSame( 1, $asked );
 	}
 
+	public function test_the_list_script_is_asked_for_a_page_without_subpages_whose_url_a_save_changes(): void {
+		$asked = 0;
+		add_action(
+			'hierarchy_guard_list_script',
+			static function () use ( &$asked ): void {
+				++$asked;
+			}
+		);
+		$draft = $this->page( 'draft', 0, 'draft' );
+		$this->set_permalink_structure( '/%postname%/' );
+
+		$this->cell( $draft );
+		$this->assertSame( 0, $asked, 'A draft without subpages: no save changes a URL.' );
+
+		$this->cell( $this->ids['leadership'] );
+		$this->assertSame( 1, $asked, 'Quick Edit tells what a save of it changed.' );
+	}
+
 	/**
 	 * A list table on the Tree view, its rows placed as core's main query
 	 * holds them: the top-level pages given, and the opened levels.
