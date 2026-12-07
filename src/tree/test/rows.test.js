@@ -269,6 +269,7 @@ describe( 'a loaded subpage’s row', () => {
 			child( 7, 'Press', {
 				status: 'draft',
 				status_label: 'Draft',
+				states: [ 'Draft' ],
 				edit_link: null,
 				view_link: null,
 				trash_link: null,
@@ -364,6 +365,18 @@ describe( 'a loaded subpage’s row', () => {
 		).toEqual( [ 'Draft, ', 'Privacy Policy Page' ] );
 		expect( row.querySelector( 'strong' ).textContent ).toBe(
 			'Privacy — Draft, Privacy Policy Page'
+		);
+	} );
+
+	it( 'lists the route’s states for a published page too', () => {
+		const row = childRow(
+			template,
+			child( 3, 'Members', { states: [ 'Password protected' ] } ),
+			context()
+		);
+
+		expect( row.querySelector( 'strong' ).textContent ).toBe(
+			'Members — Password protected'
 		);
 	} );
 

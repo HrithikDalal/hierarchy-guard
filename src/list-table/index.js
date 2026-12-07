@@ -46,7 +46,7 @@ function bindViewRedirects() {
 			button.type = 'button';
 			button.className = `button-link ${ contract.CLASS_VIEW_REDIRECTS }`;
 			button.setAttribute( 'aria-haspopup', 'dialog' );
-			button.textContent = link.dataset.label || link.textContent;
+			button.textContent = link.dataset.label;
 			const source = { change: link.dataset.change };
 			button.addEventListener( 'click', () =>
 				open( ( close ) => (

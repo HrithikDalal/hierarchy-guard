@@ -70,6 +70,7 @@ describe( 'the tree grid', () => {
 								child( 7, 'Press', {
 									status: 'draft',
 									status_label: 'Draft',
+									states: [ 'Draft' ],
 									view_link: null,
 								} ),
 							],

@@ -117,6 +117,7 @@ export function child( id, title, overrides = {} ) {
 	return {
 		id,
 		title,
+		untitled: false,
 		status,
 		status_label: 'Published',
 		urls_change: 'publish' === status,
@@ -132,6 +133,9 @@ export function child( id, title, overrides = {} ) {
 		children_count: 0,
 		children_capped: false,
 		author: 'Priya',
+		// get_post_states(): none for a published page.
+		states: [],
+		locked_by: null,
 		date: { label: 'Published', date: '2026/07/19 at 9:00 am' },
 		edit_link: `https://example.org/wp-admin/post.php?post=${ id }&action=edit`,
 		view_link: `https://example.org/page-${ id }/`,
