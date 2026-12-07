@@ -657,7 +657,7 @@ final class PairsTest extends WP_UnitTestCase {
 				'served'     => '',
 			],
 			$this->listed_and_served( $change, 'company/about' ),
-			'The new page shows there: no redirect, and the row says the URL belongs to another page.'
+			'The new page shows there: no redirect, and the row says other content shows there.'
 		);
 
 		$this->rename( $new, 'about-n' );

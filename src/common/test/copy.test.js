@@ -559,9 +559,7 @@ describe( 'warnings and outcomes', () => {
 		).toBe( '/about/ is in the trash, so it has no new URL.' );
 		expect(
 			unresolvedSentence( { old: '/about/', reason: 'in_use' } )
-		).toBe(
-			'/about/ belongs to another page now, so it needs no redirect.'
-		);
+		).toBe( '/about/ shows other content now, so it needs no redirect.' );
 		expect(
 			unresolvedSentence( { old: '/about/', reason: 'unpublished' } )
 		).toBe( '/about/ leads to a page that isn’t published.' );

@@ -41,8 +41,9 @@ final class Pairs {
 	public const CACHE_TTL = 5 * MINUTE_IN_SECONDS;
 
 	/**
-	 * Why an old URL has no new one: a live page uses it, the page it leads
-	 * to isn't published, it is in the Trash, or nothing is served there.
+	 * Why an old URL has no new one: something is shown there, the page it
+	 * leads to isn't published, it is in the Trash, or nothing is served
+	 * there.
 	 * The scripts word each one.
 	 */
 	public const REASON_IN_USE      = 'in_use';
