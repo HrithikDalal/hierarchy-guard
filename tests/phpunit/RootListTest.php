@@ -12,6 +12,7 @@ namespace HierarchyGuard\Tests;
 use HierarchyGuard\Ledger;
 use HierarchyGuard\Option_Writer;
 use HierarchyGuard\Post_Types;
+use HierarchyGuard\Read_Failed;
 use HierarchyGuard\Root_List;
 use HierarchyGuard\Settings;
 use WP_UnitTestCase;
@@ -307,6 +308,47 @@ final class RootListTest extends WP_UnitTestCase {
 
 		$this->assertFalse( get_option( Root_List::TARGETS ) );
 		$this->assertNull( $this->ledger->target( 'page', 'one', 0 ) );
+	}
+
+	public function test_a_read_of_the_root_list_that_fails_is_not_kept_as_no_row(): void {
+		$this->ledger->record_root( 'page', 'one' );
+		$this->ledger->set_target( 'page', 'one', 0, '', 302 );
+		foreach ( [ Root_List::OPTION, Root_List::TARGETS ] as $option ) {
+			// A cold cache, as another server or an eviction leaves it.
+			wp_cache_delete( $option, 'options' );
+		}
+		$read = static fn( string $query ): bool => str_contains( $query, "option_name = '" . Root_List::OPTION . "'" ) || str_contains( $query, "option_name = '" . Root_List::TARGETS . "'" );
+
+		$failed = Harness::while_failing( $read, static fn(): array => [ Root_List::paths( 'page' ), Root_List::target( 'page', 'one' ) ] );
+
+		$this->assertSame( [ [], null ], $failed, 'This request reads none.' );
+		$missing = (array) wp_cache_get( 'notoptions', 'options' );
+		$this->assertArrayNotHasKey( Root_List::OPTION, $missing, 'Not listed as having no row, which a persistent cache would keep.' );
+		$this->assertArrayNotHasKey( Root_List::TARGETS, $missing );
+		$this->assertSame( [ 'one' ], Root_List::paths( 'page' ), 'The next read, on the same cache, reads the row.' );
+		$this->assertSame(
+			[
+				'url'  => '',
+				'code' => 302,
+			],
+			Root_List::target( 'page', 'one' )
+		);
+	}
+
+	public function test_the_old_url_lookup_s_read_of_the_root_list_that_fails_is_thrown(): void {
+		$this->ledger->record_root( 'page', 'one' );
+		wp_cache_delete( Root_List::OPTION, 'options' );
+		$read = static fn( string $query ): bool => str_contains( $query, "option_name = '" . Root_List::OPTION . "'" );
+
+		$thrown = false;
+		try {
+			Harness::while_failing( $read, static fn(): array => Root_List::lookup_paths( 'page' ) );
+		} catch ( Read_Failed ) {
+			$thrown = true;
+		}
+
+		$this->assertTrue( $thrown, 'Not read as an empty list.' );
+		$this->assertSame( [ 'one' ], Root_List::lookup_paths( 'page' ) );
 	}
 
 	public function test_a_database_error_stops_the_write_at_once_with_its_message(): void {

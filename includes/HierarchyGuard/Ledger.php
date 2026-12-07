@@ -493,7 +493,7 @@ final class Ledger {
 		$found     = wp_cache_get( $cache_key, self::CACHE_GROUP );
 		if ( ! is_array( $found ) ) {
 			$found = $this->seek( $post_type, $prefixes );
-			$roots = array_flip( Root_List::paths( $post_type ) );
+			$roots = array_flip( Root_List::lookup_paths( $post_type ) );
 			foreach ( $found as $i => $id ) {
 				if ( null === $id && isset( $roots[ $prefixes[ $i ] ] ) ) {
 					$found[ $i ] = 0;
@@ -523,10 +523,11 @@ final class Ledger {
 	 * @param string   $prefix    Normalized path.
 	 * @param int|null $holder    What holders() read for it.
 	 * @return int|null Post ID, 0 for the root list, null when unknown.
+	 * @throws Read_Failed When the root list could not be read.
 	 */
 	public function answer( string $post_type, string $prefix, ?int $holder ): ?int {
 		if ( null !== $holder && $holder > 0 && in_array( get_post_status( $holder ), [ false, 'trash' ], true ) ) {
-			return Root_List::holds( $post_type, $prefix ) ? 0 : null;
+			return in_array( $prefix, Root_List::lookup_paths( $post_type ), true ) ? 0 : null;
 		}
 		return $holder;
 	}
@@ -638,7 +639,7 @@ final class Ledger {
 		global $wpdb;
 
 		if ( $holder <= 0 ) {
-			return Root_List::target( $post_type, $path );
+			return Root_List::lookup_target( $post_type, $path );
 		}
 
 		$cache_key = 'target:' . $holder . ':' . self::hash( $post_type, $path ) . ':' . wp_cache_get_last_changed( self::CACHE_GROUP );

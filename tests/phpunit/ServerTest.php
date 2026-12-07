@@ -777,6 +777,55 @@ final class ServerTest extends WP_UnitTestCase {
 		$this->assertNull( Harness::while_failing( $seek, [ $this->server, 'target_for_current_request' ] ), 'Whether /careers/ is another old URL was never read.' );
 	}
 
+	/**
+	 * Whether a query reads an option's row, as get_option() and the
+	 * plugin's own reads of it do.
+	 *
+	 * @param string $option Option name.
+	 */
+	private static function reads_option( string $option ): callable {
+		return static fn( string $query ): bool => str_contains( $query, "option_name = '" . $option . "'" );
+	}
+
+	public function test_a_request_whose_root_list_read_fails_sends_nothing_and_keeps_nothing(): void {
+		( new Ledger() )->record_root( 'page', 'old' );
+		$this->go_to( '/old/company/' );
+		// A cold cache, as another server or an eviction leaves it.
+		wp_cache_delete( Root_List::OPTION, 'options' );
+
+		$this->assertNull( Harness::while_failing( self::reads_option( Root_List::OPTION ), [ $this->server, 'target_for_current_request' ] ) );
+
+		$this->assertArrayNotHasKey( Root_List::OPTION, (array) wp_cache_get( 'notoptions', 'options' ), 'Not listed as having no row.' );
+		$this->assertSame(
+			[
+				'url'    => home_url( '/company/' ),
+				'status' => 301,
+			],
+			$this->server->target_for_current_request(),
+			'The next request, on the same cache, reads the list again.'
+		);
+	}
+
+	public function test_a_request_whose_read_of_a_root_record_s_override_fails_sends_nothing_and_keeps_nothing(): void {
+		$ledger = new Ledger();
+		$ledger->record_root( 'page', 'old' );
+		$ledger->set_target( 'page', 'old', 0, '', 302 );
+		$this->go_to( '/old/company/' );
+		wp_cache_delete( Root_List::TARGETS, 'options' );
+
+		$this->assertNull( Harness::while_failing( self::reads_option( Root_List::TARGETS ), [ $this->server, 'target_for_current_request' ] ), 'Not a 301 for the chosen 302 it never read.' );
+
+		$this->assertArrayNotHasKey( Root_List::TARGETS, (array) wp_cache_get( 'notoptions', 'options' ), 'Not listed as having no row.' );
+		$this->assertSame(
+			[
+				'url'    => home_url( '/company/' ),
+				'status' => 302,
+			],
+			$this->server->target_for_current_request(),
+			'The next request, on the same cache, reads the override again.'
+		);
+	}
+
 	public function test_a_url_target_is_sent_for_its_exact_old_url_only(): void {
 		$ledger = new Ledger();
 		$ledger->record( $this->company, 'old/sub' );

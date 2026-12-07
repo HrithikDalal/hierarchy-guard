@@ -366,15 +366,17 @@ final class PluginTest extends WP_UnitTestCase {
 				"Root_List::OPTION uses 'hierarchy_guard_root_paths'"                => 1,
 				"Root_List::TARGETS uses 'hierarchy_guard_root_targets'"             => 1,
 				'Root_List::add Option_Writer::apply Root_List::OPTION'              => 1,
-				'Root_List::any get_option Root_List::OPTION'                        => 1,
+				'Root_List::any Option_Writer::stored Root_List::OPTION'             => 1,
 				'Root_List::drop_targets Option_Writer::apply Root_List::TARGETS'    => 1,
-				'Root_List::paths get_option Root_List::OPTION'                      => 1,
+				'Root_List::lookup_paths self::looked_up Root_List::OPTION'          => 1,
+				'Root_List::lookup_target self::looked_up Root_List::TARGETS'        => 1,
+				'Root_List::paths Option_Writer::stored Root_List::OPTION'           => 1,
 				'Root_List::remove Option_Writer::apply Root_List::OPTION'           => 1,
 				'Root_List::set_target Option_Writer::apply Root_List::TARGETS'      => 1,
-				'Root_List::target get_option Root_List::TARGETS'                    => 1,
+				'Root_List::target Option_Writer::stored Root_List::TARGETS'         => 1,
 			],
 			self::option_uses(),
-			'Root_List and Recent_Records each write their options only through Option_Writer::apply(), which reads the row as stored before it writes; every other use is a read through get_option().'
+			'Root_List and Recent_Records each write their options only through Option_Writer::apply(), which reads the row as stored before it writes; every other use is a read: the root list\'s through Option_Writer::stored(), which keeps no failed read, directly or for the old-URL lookup, the newest records\' through get_option().'
 		);
 	}
 
