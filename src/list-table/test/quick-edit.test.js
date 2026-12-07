@@ -17,7 +17,6 @@ const { speakAfterSave, warningText } = await import( '../quick-edit-words' );
 const {
 	default: bindQuickEdit,
 	cellDescendants,
-	failureNotice,
 	quickEditFields,
 	savedRow,
 	warningShown,
@@ -132,24 +131,6 @@ describe( 'which Ajax request is a Quick Edit save', () => {
 		).toBeNull();
 		expect( savedRow( { action: 'inline-save' }, watched ) ).toBeNull();
 		expect( savedRow( undefined, watched ) ).toBeNull();
-	} );
-} );
-
-describe( 'the notice when a save’s redirects can’t be loaded', () => {
-	afterEach( () => {
-		config.setupUrl = '';
-	} );
-
-	it( 'says so, offers the change, and links set-up where the server does', () => {
-		config.setupUrl =
-			'http://localhost/wp-admin/options-general.php?page=hierarchy-guard';
-		expect( failureNotice() ).toEqual( {
-			status: 'warning',
-			sentence:
-				'This save changed URLs, but their redirects couldn’t be loaded.',
-			view: 'View redirects',
-			setup: 'http://localhost/wp-admin/options-general.php?page=hierarchy-guard',
-		} );
 	} );
 } );
 

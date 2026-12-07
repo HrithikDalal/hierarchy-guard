@@ -5,9 +5,8 @@
  * the caller's.
  */
 import { speak } from '@wordpress/a11y';
-import { __ } from '@wordpress/i18n';
 import { fetchHierarchy, fetchPairs } from '../common/api';
-import { newChange } from '../common/change-notice';
+import { failureNotice, newChange } from '../common/change-notice';
 import config from '../common/config';
 import contract from '../common/contract.json';
 import { speakAfterSave, warningText } from './quick-edit-words';
@@ -23,25 +22,6 @@ function siteRedirects() {
 	return {
 		served: config.served,
 		provider: config.provider,
-	};
-}
-
-/**
- * The notice after a save that changed URLs whose redirects could not be
- * loaded: the server's sentence is missing, so this one says so, and the
- * set-up link is the one the server gives the list.
- *
- * @return {{status: string, sentence: string, view: string, setup: string}} Notice.
- */
-export function failureNotice() {
-	return {
-		status: 'warning',
-		sentence: __(
-			'This save changed URLs, but their redirects couldn’t be loaded.',
-			'hierarchy-guard'
-		),
-		view: __( 'View redirects', 'hierarchy-guard' ),
-		setup: config.setupUrl,
 	};
 }
 

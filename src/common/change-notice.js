@@ -1,8 +1,54 @@
 /**
  * What the block editor and Quick Edit need after a save that changed URLs:
- * which change it was. The notice for that change's redirects is the
- * server's, from the pairs route (Notices::change_notice()).
+ * which change it was, and the notice's model. The notice for that change's
+ * redirects is the server's, from the pairs route (Notices::change_notice());
+ * when it can't be loaded, failureNotice() stands in for it, with the same
+ * fields.
  */
+import { __ } from '@wordpress/i18n';
+import config from './config';
+
+/**
+ * The notice after a save that changed URLs whose redirects could not be
+ * loaded: the server's sentence is missing, so this one says so, and the
+ * set-up link is the one the server gives every screen.
+ *
+ * @return {{status: string, sentence: string, view: string, setup: string}} Notice.
+ */
+export function failureNotice() {
+	return {
+		status: 'warning',
+		sentence: __(
+			'This save changed URLs, but their redirects couldn’t be loaded.',
+			'hierarchy-guard'
+		),
+		view: __( 'View redirects', 'hierarchy-guard' ),
+		setup: config.setupUrl,
+	};
+}
+
+/**
+ * A notice's actions, as the block editor's notices take them: "View
+ * redirects" when the change is known, then "Set up redirects" whenever
+ * the notice has it, as the server's notice offers them.
+ *
+ * @param {{view: string, setup: string}} notice The notice.
+ * @param {(() => void)|null}             view   Opens the change's redirects, or null when the change isn't known.
+ * @return {Object[]} Actions.
+ */
+export function noticeActions( notice, view ) {
+	const actions = [];
+	if ( notice.view && view ) {
+		actions.push( { label: notice.view, onClick: view } );
+	}
+	if ( notice.setup ) {
+		actions.push( {
+			label: __( 'Set up redirects', 'hierarchy-guard' ),
+			url: notice.setup,
+		} );
+	}
+	return actions;
+}
 
 /**
  * The change a save made, when the page's latest change is new to the editor.

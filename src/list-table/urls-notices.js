@@ -7,10 +7,10 @@ import { __ } from '@wordpress/i18n';
 import contract from '../common/contract.json';
 
 /**
- * A URLs notice as the list screen prints one, built from the server's
- * model of it (Notices::change_notice()): its sentence, then its "View
- * redirects" button, then "Set up redirects" set apart with a dot, as the
- * server sets its link apart.
+ * A URLs notice as the list screen prints one (Notices::urls_notice()),
+ * built from the server's model of it (Notices::change_notice()): its
+ * sentence, then its "View redirects" button when the change is known,
+ * then, whenever the model has it, "Set up redirects" set apart with a dot.
  *
  * @param {Document}                                                        doc    The document.
  * @param {{status: string, sentence: string, view: string, setup: string}} notice The notice.
@@ -21,18 +21,17 @@ export function urlsNotice( doc, notice, onView ) {
 	const box = doc.createElement( 'div' );
 	box.className = `notice notice-${ notice.status } is-dismissible ${ contract.CLASS_URLS }`;
 	const text = doc.createElement( 'p' );
-	text.textContent = notice.sentence + ' ';
+	text.textContent = notice.sentence;
 	box.appendChild( text );
-	if ( ! onView || ! notice.view ) {
-		return box;
+	if ( onView && notice.view ) {
+		const button = doc.createElement( 'button' );
+		button.type = 'button';
+		button.className = `button-link ${ contract.CLASS_VIEW_REDIRECTS }`;
+		button.setAttribute( 'aria-haspopup', 'dialog' );
+		button.textContent = notice.view;
+		button.addEventListener( 'click', onView );
+		text.append( ' ', button );
 	}
-	const button = doc.createElement( 'button' );
-	button.type = 'button';
-	button.className = `button-link ${ contract.CLASS_VIEW_REDIRECTS }`;
-	button.setAttribute( 'aria-haspopup', 'dialog' );
-	button.textContent = notice.view;
-	button.addEventListener( 'click', onView );
-	text.appendChild( button );
 	if ( notice.setup ) {
 		const divider = doc.createElement( 'span' );
 		divider.setAttribute( 'aria-hidden', 'true' );
