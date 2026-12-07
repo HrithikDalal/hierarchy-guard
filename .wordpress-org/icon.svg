@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-label="Hierarchy Guard">
+<title>Hierarchy Guard</title>
+<rect width="256" height="256" fill="#12305A"/>
+<path fill="#FFB703" d="M128 22L212 49.82V122.58C212 184.64000000000001 164.96 218.88 128 236C91.03999999999999 218.88 44 184.64000000000001 44 122.58V49.82Z"/>
+<g fill="none" stroke="#12305A" stroke-width="11" stroke-linecap="round" stroke-linejoin="round">
+<path d="M128 78V110H96V182M128 110H160V142"/>
+</g>
+<g fill="#12305A">
+<circle cx="128" cy="76" r="18"/>
+<circle cx="96" cy="142" r="14"/>
+<circle cx="160" cy="142" r="14"/>
+<circle cx="96" cy="187" r="13"/>
+</g>
+</svg>
