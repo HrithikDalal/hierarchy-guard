@@ -80,38 +80,56 @@ final class Request {
 	 * @return array{raw:array<int,mixed>,action:string,ids:int[]} The action, '' outside a bulk trash or untrash, and its IDs.
 	 */
 	private static function core_bulk(): array {
-		// phpcs:disable WordPress.Security.NonceVerification.Recommended,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized,WordPress.Security.ValidatedSanitizedInput.MissingUnslash -- Read only, to compare with the request read last; core verified the bulk-posts nonce before it calls wp_trash_post() or wp_untrash_post().
-		$raw = [
-			$GLOBALS['pagenow'] ?? '',
-			$_REQUEST[ Contract::CORE_FILTER ] ?? '',
-			$_REQUEST[ Contract::CORE_BULK_ACTION ] ?? '',
-			$_REQUEST['ids'] ?? null,
-			$_REQUEST['post'] ?? null,
-			get_current_user_id(),
-		];
-		// phpcs:enable WordPress.Security.NonceVerification.Recommended,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized,WordPress.Security.ValidatedSanitizedInput.MissingUnslash
+		$raw = self::raw_bulk();
 		if ( null === self::$core || $raw !== self::$core['raw'] ) {
 			$action     = 'edit.php' === $raw[0] && empty( $raw[1] ) && in_array( $raw[2], [ 'trash', 'untrash' ], true ) ? $raw[2] : '';
 			self::$core = [
 				'raw'    => $raw,
 				'action' => $action,
-				'ids'    => '' === $action ? [] : self::loop( $action, self::selection( $raw[3], $raw[4] ) ),
+				'ids'    => '' === $action ? [] : self::loop( $action, self::selection( $raw[3], $raw[4], $raw[5] ) ),
 			];
 		}
 		return self::$core;
 	}
 
 	/**
-	 * The selection as core's edit.php reads it: the ids list Undo sends,
-	 * split as it is, or the checked rows, each through intval(). Core
-	 * fails on a list or a string where it expects the other, and acts on
-	 * nothing then.
+	 * What core's bulk trash or untrash reads from the request, as it sent
+	 * it: the screen, the filter, the action, the selection fields core
+	 * reads, and the user.
 	 *
-	 * @param mixed $ids  The ids field.
-	 * @param mixed $post The post field.
-	 * @return array<int,int|string>
+	 * @return array<int,mixed>
 	 */
-	private static function selection( $ids, $post ): array {
+	private static function raw_bulk(): array {
+		// phpcs:disable WordPress.Security.NonceVerification.Recommended,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized,WordPress.Security.ValidatedSanitizedInput.MissingUnslash -- Read only, to compare with the request read last; core verified the bulk-posts nonce before it calls wp_trash_post() or wp_untrash_post().
+		$raw = [
+			$GLOBALS['pagenow'] ?? '',
+			$_REQUEST[ Contract::CORE_FILTER ] ?? '',
+			$_REQUEST[ Contract::CORE_BULK_ACTION ] ?? '',
+			$_REQUEST['media'] ?? null,
+			$_REQUEST['ids'] ?? null,
+			$_REQUEST['post'] ?? null,
+			get_current_user_id(),
+		];
+		// phpcs:enable WordPress.Security.NonceVerification.Recommended,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized,WordPress.Security.ValidatedSanitizedInput.MissingUnslash
+		return $raw;
+	}
+
+	/**
+	 * The selection as core's edit.php reads it: the media field first, as
+	 * it is, nothing when empty; else the ids list Undo sends, split as it
+	 * is; else the checked rows, each through intval(). Core fails on a
+	 * list or a string where it expects the other, and acts on nothing then.
+	 *
+	 * @param mixed $media The media field.
+	 * @param mixed $ids   The ids field.
+	 * @param mixed $post  The post field.
+	 * @return array<int,mixed>
+	 */
+	private static function selection( $media, $ids, $post ): array {
+		if ( null !== $media ) {
+			// Core loops over it as ( array ), each value through get_post().
+			return empty( $media ) ? [] : (array) wp_unslash( $media );
+		}
 		if ( null !== $ids ) {
 			return is_string( $ids ) ? explode( ',', wp_unslash( $ids ) ) : [];
 		}
@@ -127,7 +145,7 @@ final class Request {
 	 * is editing first, as core checks that before trashing.
 	 *
 	 * @param string                $action trash or untrash.
-	 * @param array<int,int|string> $values The selection, as core reads it.
+	 * @param array<int,mixed>      $values The selection, as core reads it.
 	 * @return int[]
 	 */
 	private static function loop( string $action, array $values ): array {

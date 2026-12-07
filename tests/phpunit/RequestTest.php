@@ -34,7 +34,7 @@ final class RequestTest extends WP_UnitTestCase {
 
 	public function tear_down(): void {
 		$this->end_core_bulk();
-		unset( $_REQUEST['ids'], $_REQUEST['post'] );
+		unset( $_REQUEST['ids'], $_REQUEST['post'], $_REQUEST['media'] );
 		parent::tear_down();
 	}
 
@@ -83,6 +83,9 @@ final class RequestTest extends WP_UnitTestCase {
 			'a trashed page someone edits'   => [ 'trash', 'post', [ '{about}', '{team}', '{history}' ], [ 'about', 'history' ], [ 'team' ] ],
 			'a restore of a page not in it'  => [ 'untrash', 'post', [ '{about}', '{history}', '{leadership}' ], [ 'about' ], [ 'about', 'leadership' ] ],
 			'a repeated restore'             => [ 'untrash', 'ids', '{about},{about},{history}', [ 'about' ], [ 'about', 'history' ] ],
+			'the media field'                => [ 'trash', 'media', [ '{about}', '{history}' ], [ 'about', 'history' ] ],
+			'the media field as a string'    => [ 'trash', 'media', '{about}', [ 'about' ] ],
+			'an empty media field'           => [ 'trash', 'media', '0', [] ],
 		];
 	}
 
@@ -90,7 +93,7 @@ final class RequestTest extends WP_UnitTestCase {
 	 * @dataProvider crafted_selections
 	 *
 	 * @param mixed    $action   The action field.
-	 * @param string   $field    post or ids.
+	 * @param string   $field    post, ids or media.
 	 * @param mixed    $value    The selection.
 	 * @param string[] $expected Slugs of the pages core's loop acts on, in order.
 	 * @param string[]      $trashed  Slugs of the pages in the Trash when the loop starts.
@@ -121,6 +124,28 @@ final class RequestTest extends WP_UnitTestCase {
 		$_REQUEST[ $field ] = is_array( $value ) ? array_map( $replace, $value ) : $replace( $value );
 
 		$this->assertSame( array_map( static fn( string $slug ): int => $ids[ $slug ], $expected ), Request::core_ids() );
+	}
+
+	public function test_core_s_media_field_comes_before_the_checked_rows_and_the_ids_list(): void {
+		$GLOBALS['pagenow'] = 'edit.php';
+		$_REQUEST['action'] = 'trash';
+		$_REQUEST['media']  = [ (string) $this->ids['about'] ];
+		$_REQUEST['ids']    = (string) $this->ids['team'];
+		$_REQUEST['post']   = [ (string) $this->ids['team'], (string) $this->ids['history'] ];
+
+		$this->assertSame( [ $this->ids['about'] ], Request::core_ids(), 'Core trashes only the page in media.' );
+
+		$_REQUEST['media'] = [ (string) $this->ids['history'] ];
+		$this->assertSame( [ $this->ids['history'] ], Request::core_ids(), 'A changed media field is read again.' );
+
+		// get_post() would read "0" as the global post; core sees an empty field first and acts on nothing.
+		$GLOBALS['post']   = get_post( $this->ids['history'] );
+		$_REQUEST['media'] = '0';
+		try {
+			$this->assertSame( [], Request::core_ids(), 'An empty media field names nothing, and the other fields are not read.' );
+		} finally {
+			unset( $GLOBALS['post'] );
+		}
 	}
 
 	public function test_an_empty_value_is_read_as_core_reads_it_through_get_post(): void {
