@@ -358,6 +358,19 @@ final class RootListTest extends WP_UnitTestCase {
 		$this->assertTrue( $thrown, 'The old-URL lookup throws it.' );
 	}
 
+	public function test_the_lost_connection_harness_puts_back_the_warnings_core_masks(): void {
+		$before = error_reporting(); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.runtime_configuration_error_reporting -- Read, to put back.
+		try {
+			// As core's check_connection() does under WP_DEBUG, with no reconnect try left to unmask them.
+			Harness::while_disconnected( static fn(): int => error_reporting( $before & ~E_WARNING ) ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.prevent_path_disclosure_error_reporting,WordPress.PHP.DiscouragedPHPFunctions.runtime_configuration_error_reporting -- What core does, for the harness to undo.
+			$after = error_reporting(); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.runtime_configuration_error_reporting -- Read, to compare.
+		} finally {
+			error_reporting( $before ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.prevent_path_disclosure_error_reporting,WordPress.PHP.DiscouragedPHPFunctions.runtime_configuration_error_reporting -- Put back, so a failure here leaks into no later test.
+		}
+
+		$this->assertSame( $before, $after, 'Warnings reach the tests after it.' );
+	}
+
 	public function test_the_old_url_lookup_s_read_of_the_root_list_that_fails_is_thrown(): void {
 		$this->ledger->record_root( 'page', 'one' );
 		wp_cache_delete( Root_List::OPTION, 'options' );

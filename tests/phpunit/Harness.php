@@ -109,7 +109,9 @@ final class Harness {
 	 * again, past the start of template_redirect, as the server runs: core's
 	 * wpdb then answers every query false without an error message, for
 	 * once template_redirect has begun it no longer stops the request. The
-	 * connection, still in its test transaction, is put back after.
+	 * connection, still in its test transaction, is put back after, and so
+	 * are the warnings core stops reporting under WP_DEBUG while it tries to
+	 * connect, which it reports again only from a try it no longer makes.
 	 *
 	 * @param callable $run The code to run.
 	 * @return mixed What $run returned.
@@ -119,6 +121,7 @@ final class Harness {
 
 		$dbh     = $wpdb->dbh;
 		$ready   = $wpdb->ready;
+		$errors  = error_reporting(); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.runtime_configuration_error_reporting -- Read, to put back.
 		$retries = $wpdb->reconnect_retries;
 		$started = $wp_actions['template_redirect'] ?? null;
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Counted as begun, as for the server's own callback, and put back below.
@@ -128,6 +131,7 @@ final class Harness {
 		try {
 			return $run();
 		} finally {
+			error_reporting( $errors ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.prevent_path_disclosure_error_reporting,WordPress.PHP.DiscouragedPHPFunctions.runtime_configuration_error_reporting -- Put back as it was.
 			$wpdb->dbh               = $dbh;
 			$wpdb->ready             = $ready;
 			$wpdb->reconnect_retries = $retries;
