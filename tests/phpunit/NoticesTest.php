@@ -1141,6 +1141,19 @@ final class NoticesTest extends WP_UnitTestCase {
 		$wpdb->update( $wpdb->posts, [ 'post_title' => 'Q&A < 5' ], [ 'ID' => $this->ids['about'] ] );
 		clean_post_cache( $this->ids['about'] );
 		$this->assertSame( [ 'Moving the subpages of “Q&amp;A &lt; 5” stopped because of an error: run <code>wp hierarchy-guard process-jobs</code> to try again, or restore the page.' ], $this->notice->progress_sentences( 'page' ), 'The title is escaped; only the command is markup.' );
+
+		Harness::new_request();
+		$id  = $this->change( 'restore', [ $this->about( [ 'job' => true ] ) ] )['id'];
+		$job = array_merge(
+			$this->waiting_job( $id, 9, [ 'restored' => 3 ] ),
+			[
+				'user'     => $this->admin,
+				'kept_ids' => [],
+			]
+		);
+		$queue->save( $job );
+		$this->log->update( $job, true, true );
+		$this->assertSame( [ 'Restoring the subpages of “Q&amp;A &lt; 5” stopped because of an error: run <code>wp hierarchy-guard process-jobs</code> to try again.' ], $this->notice->progress_sentences( 'page' ), 'The restore sentence escapes the title too.' );
 		$queue->delete( $this->ids['about'] );
 	}
 
