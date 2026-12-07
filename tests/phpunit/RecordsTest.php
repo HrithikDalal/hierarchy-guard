@@ -597,6 +597,31 @@ final class RecordsTest extends WP_UnitTestCase {
 		$this->assertSame( [ 'old-history' ], $this->ledger->paths_for( $this->ids['history'] ) );
 	}
 
+	public function test_a_refused_move_onto_a_page_that_held_the_path_keeps_that_page_s_own_override(): void {
+		$this->ledger->record( $this->ids['history'], 'old-history' );
+		$this->ledger->record( $this->ids['team'], 'old-history' );
+		$this->ledger->set_target( 'page', 'old-history', $this->ids['team'], 'https://team-own.example.org/', 302 );
+		$history = $this->ids['history'];
+		$refuse  = static fn( $check, $object_id, $meta_key ) => $history === (int) $object_id && str_starts_with( (string) $meta_key, Ledger::KEY_PREFIX ) ? false : $check;
+		add_filter( 'delete_post_metadata', $refuse, 20, 3 );
+
+		$result = $this->records->save( Records::id( $history, 'page', 'old-history' ), get_permalink( $this->ids['team'] ), 301 );
+		remove_filter( 'delete_post_metadata', $refuse, 20 );
+
+		$this->assertInstanceOf( \WP_Error::class, $result );
+		$this->assertSame( Records::ERROR_NOT_SAVED, $result->get_error_code() );
+		$this->assertSame(
+			[
+				'url'  => 'https://team-own.example.org/',
+				'code' => 302,
+			],
+			$this->ledger->target( 'page', 'old-history', $this->ids['team'] ),
+			'Team\'s own override is put back.'
+		);
+		$this->assertSame( [ 'old-history' ], $this->ledger->paths_for( $history ), 'History still holds the path.' );
+		$this->assertSame( [ 'old-history' ], $this->ledger->paths_for( $this->ids['team'] ) );
+	}
+
 	public function test_where_a_record_points_now_is_read_in_the_home_url_s_scheme(): void {
 		$this->ledger->record( $this->ids['about'], 'old-about' );
 		$this->ledger->record_root( 'page', 'archive' );
