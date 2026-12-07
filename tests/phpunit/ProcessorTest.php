@@ -596,6 +596,65 @@ final class ProcessorTest extends WP_UnitTestCase {
 		$this->assertGreaterThanOrEqual( $before, wp_next_scheduled( Queue::HOOK ) );
 	}
 
+	/**
+	 * Passes over two roots another process holds, Other and Late, and
+	 * runs a callback while About steps; Late's lock is held 120 seconds
+	 * past Other's.
+	 *
+	 * @param callable(int,int,int):void $meanwhile Gets Other, its lock's token and Late.
+	 * @return array{0:int,1:int} Other's token and Late's lock expiry.
+	 */
+	private function two_held_roots( callable $meanwhile ): array {
+		global $wpdb;
+		$other = $this->queue_behind( 'other', 1 );
+		$late  = $this->queue_behind( 'late', 1 );
+		$token = $this->queue->lock( $other );
+		$this->queue->lock( $late );
+		$wpdb->update( $wpdb->options, [ 'option_value' => (string) ( $token + 120 ) ], [ 'option_name' => Queue::lock_option( $late ) ] );
+		$about = $this->ids['about'];
+		add_action(
+			'hierarchy_guard_children_reparented',
+			static function ( array $ids, int $from ) use ( $meanwhile, $about, $other, $token, $late ): void {
+				if ( $about === $from ) {
+					$meanwhile( $other, $token, $late );
+				}
+			},
+			10,
+			2
+		);
+		add_filter( 'hierarchy_guard_batch_threshold', static fn(): int => 10 );
+		$this->queue->delete( $about );
+		$this->queue->save( Operations::new_job( Operations::TYPE_REPARENT, $about, 'page', 0, [ 'to' => $this->ids['company'] ] ) );
+		return [ $token, $token + 120 ];
+	}
+
+	public function test_a_held_root_freed_during_the_run_is_run_again_at_once_while_another_stays_held(): void {
+		$queue = $this->queue;
+		$this->two_held_roots( static fn( int $other, int $token ) => $queue->unlock( $other, $token ) );
+
+		$before = time();
+		$this->processor->handle();
+
+		$this->assertCount( 2, $this->queue->roots(), 'Precondition: both were passed over.' );
+		$this->assertLessThanOrEqual( time(), wp_next_scheduled( Queue::HOOK ), 'One of them is free, so the next run is due now, not when the other lock expires.' );
+		$this->assertGreaterThanOrEqual( $before, wp_next_scheduled( Queue::HOOK ) );
+	}
+
+	public function test_a_held_root_whose_job_finished_during_the_run_brings_no_run_forward(): void {
+		$queue            = $this->queue;
+		[ , $late_until ] = $this->two_held_roots(
+			static function ( int $other, int $token ) use ( $queue ): void {
+				$queue->delete( $other );
+				$queue->unlock( $other, $token );
+			}
+		);
+
+		$this->processor->handle();
+
+		$this->assertCount( 1, $this->queue->roots(), 'Precondition: only Late still waits.' );
+		$this->assertEqualsWithDelta( $late_until, wp_next_scheduled( Queue::HOOK ), 1, 'The next run is due when the lock still held expires.' );
+	}
+
 	public function test_a_row_that_does_not_decode_schedules_no_run_and_the_watchdog_drops_it(): void {
 		global $wpdb;
 		$this->queue->delete( $this->ids['about'] );

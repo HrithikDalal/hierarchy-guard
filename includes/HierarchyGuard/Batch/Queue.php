@@ -413,11 +413,12 @@ final class Queue {
 	}
 
 	/**
-	 * When the first of these roots' locks expires: a lock's value is its
-	 * expiry, as lock() and extend() set it.
+	 * When a run can next step one of these roots: when the first of their
+	 * locks expires, a lock's value being its expiry, as lock() and
+	 * extend() set it; now when one of them is not locked. One query.
 	 *
 	 * @param int[] $roots Root pages.
-	 * @return int A Unix time, or 0 when none of them is locked.
+	 * @return int A Unix time, or 0 when no root is given.
 	 */
 	public function lock_expiry( array $roots ): int {
 		global $wpdb;
@@ -428,7 +429,9 @@ final class Queue {
 		}
 		$placeholders = implode( ',', array_fill( 0, count( $names ), '%s' ) );
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- $placeholders holds only %s, one per lock; a lock is read fresh, as lock() reads it.
-		return (int) $wpdb->get_var( $wpdb->prepare( "SELECT MIN( CAST( option_value AS UNSIGNED ) ) FROM {$wpdb->options} WHERE option_name IN ( {$placeholders} )", $names ) );
+		$locks = $wpdb->get_row( $wpdb->prepare( "SELECT COUNT(*) AS held, MIN( CAST( option_value AS UNSIGNED ) ) AS expiry FROM {$wpdb->options} WHERE option_name IN ( {$placeholders} )", $names ), ARRAY_A );
+		// A root with no lock row is free: a run can step it now.
+		return (int) ( $locks['held'] ?? 0 ) < count( $names ) ? time() : (int) $locks['expiry'];
 	}
 
 	/**

@@ -264,8 +264,8 @@ final class Processor {
 	 * Ends a run that went through every root it could: the next run is
 	 * cleared, unless a root it could step is left. When the roots left
 	 * include some another process holds, it is due when the first of their
-	 * locks expires, or now if they are free already: that process may have
-	 * died with them.
+	 * locks expires, or now if one of them is free already: that process may
+	 * have died with them.
 	 *
 	 * @param int[] $skip Roots the run passed over.
 	 * @param int[] $busy Those of them another process held.
@@ -277,7 +277,8 @@ final class Processor {
 		if ( [] !== array_diff( $waiting, $skip ) ) {
 			$this->queue->schedule();
 		} elseif ( [] !== array_intersect( $waiting, $busy ) ) {
-			$this->queue->schedule( max( 0, $this->queue->lock_expiry( $busy ) - time() ) );
+			// Only those still waiting: one whose job finished meanwhile is free too, but has nothing to step.
+			$this->queue->schedule( max( 0, $this->queue->lock_expiry( array_intersect( $waiting, $busy ) ) - time() ) );
 		}
 	}
 
