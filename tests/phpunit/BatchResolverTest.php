@@ -60,6 +60,51 @@ final class BatchResolverTest extends WP_UnitTestCase {
 		$this->assertSame( 1, $reads );
 	}
 
+	/**
+	 * What first_around() answers for a type tried before this one, this
+	 * type's own answer, and a page tried after it.
+	 *
+	 * @param int $before What the type tried before answers.
+	 * @param int $own    This type's own answer.
+	 * @return array{0:int,1:array{0:string,1:string}|null} The answer, and the candidate that decides.
+	 */
+	private function around( int $before, int $own ): array {
+		$method = new \ReflectionMethod( Batch_Resolver::class, 'first_around' );
+		$method->setAccessible( true );
+		$by   = null;
+		$args = [
+			[ [ [ 'hg_api', 'x' ] ], true, [ [ 'page', 'docs/api/x' ] ] ],
+			[
+				'hg_api' => [ 'x' => $before ],
+				'page'   => [ 'docs/api/x' => 42 ],
+			],
+			$own,
+			&$by,
+		];
+		return [ $method->invokeArgs( null, $args ), $by ];
+	}
+
+	public function test_a_type_tried_after_this_one_answers_only_where_none_before_it_may_and_its_own_leads_nowhere(): void {
+		$this->assertSame(
+			[
+				'nothing before, own nowhere' => [ 42, [ 'page', 'docs/api/x' ] ],
+				'nothing before, own a page'  => [ 7, null ],
+				'one before may'              => [ 0, [ 'hg_api', 'x' ] ],
+				'one before leads to a post'  => [ 9, [ 'hg_api', 'x' ] ],
+				'one before leads to a URL'   => [ Batch_Resolver::URL, [ 'hg_api', 'x' ] ],
+				'nothing before, own a URL'   => [ Batch_Resolver::URL, null ],
+			],
+			[
+				'nothing before, own nowhere' => $this->around( 0, 0 ),
+				'nothing before, own a page'  => $this->around( 0, 7 ),
+				'one before may'              => $this->around( Batch_Resolver::UNKNOWN, 0 ),
+				'one before leads to a post'  => $this->around( 9, 0 ),
+				'one before leads to a URL'   => $this->around( Batch_Resolver::URL, 0 ),
+				'nothing before, own a URL'   => $this->around( 0, Batch_Resolver::URL ),
+			]
+		);
+	}
+
 	public function test_every_route_kind_has_its_own_answer_to_whether_a_request_is_a_404(): void {
 		$kinds   = array_filter( ( new \ReflectionClass( Rules::class ) )->getConstants(), static fn( string $name ): bool => str_starts_with( $name, 'KIND_' ), ARRAY_FILTER_USE_KEY );
 		$exists  = static fn( string $kind, string $slug ): bool => 'there' === $slug;
