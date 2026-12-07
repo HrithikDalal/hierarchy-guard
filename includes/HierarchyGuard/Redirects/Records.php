@@ -410,7 +410,8 @@ final class Records {
 	 * under the Trash; a draft's preview or a page in the Trash is refused.
 	 * A move another plugin refuses on the way says so and takes back what
 	 * it wrote (take_back()); when that plugin refuses the take-back too,
-	 * the page keeps the path beside the old record and answers for it.
+	 * the page keeps the path beside the old record, and the entry recorded
+	 * last answers for it.
 	 *
 	 * @param array{id:string,holder:int,post_type:string,path:string,old:string,target:array{url:string,code:int}|null} $record Record from find().
 	 * @param WP_Post $page The page.
