@@ -208,13 +208,34 @@ final class Overview {
 	 * @return string
 	 */
 	public static function title( int $post_id, bool $strip = true ): string {
-		// No "Private:" or "Protected:" prefix outside wp-admin; the status travels on its own.
+		return self::named( self::filtered_title( $post_id ), $strip );
+	}
+
+	/**
+	 * A post's title through the_title, read once, with no "Private:" or
+	 * "Protected:" prefix outside wp-admin; the status travels on its own.
+	 *
+	 * @param int $post_id Post ID.
+	 * @return string HTML.
+	 */
+	private static function filtered_title( int $post_id ): string {
 		$plain = static fn(): string => '%s';
 		add_filter( 'private_title_format', $plain );
 		add_filter( 'protected_title_format', $plain );
 		$raw = get_the_title( $post_id );
 		remove_filter( 'private_title_format', $plain );
 		remove_filter( 'protected_title_format', $plain );
+		return $raw;
+	}
+
+	/**
+	 * A filtered title as title() names it.
+	 *
+	 * @param string $raw   The title through the_title, filtered_title().
+	 * @param bool   $strip Whether markup in it is stripped.
+	 * @return string
+	 */
+	private static function named( string $raw, bool $strip ): string {
 		$title = html_entity_decode( $raw, ENT_QUOTES, 'UTF-8' );
 		$title = $strip ? wp_strip_all_tags( $title ) : $title;
 		// As _draft_or_post_title() tests the title before any markup is stripped: "0" is no title, "<b>0</b>" is one; and a name is never empty.
@@ -325,7 +346,7 @@ final class Overview {
 	/**
 	 * One page of live children the current user may read, each with its own
 	 * child count and what the list's rows show: the title as core's list
-	 * prints it, the row's classes, the post states and edit lock by the
+	 * prints it and as the server names the page elsewhere, the row's classes, the post states and edit lock by the
 	 * title, the author, the date as core's Date column words it, the View
 	 * link core prints, the trash link when the user may trash it, and its
 	 * place among all its siblings, as the Tree view numbers it without
@@ -390,9 +411,12 @@ final class Overview {
 		$status   = (string) $child->post_status;
 		$object   = get_post_status_object( $status );
 		$cap      = Subtree::count_cap();
+		$raw      = self::filtered_title( $child_id );
 		return [
 			'id'              => $child_id,
-			'title'           => self::title( $child_id, false ),
+			'title'           => self::named( $raw, false ),
+			// The name the server gives the page everywhere else, title()'s, for the row's Hierarchy cell.
+			'plain_title'     => self::named( $raw, true ),
 			// Core's row names an untitled post "no title" for assistive technology.
 			'untitled'        => empty( $child->post_title ),
 			// A live child, never in the Trash.

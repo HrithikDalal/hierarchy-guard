@@ -634,6 +634,8 @@ final class HierarchyControllerTest extends WP_UnitTestCase {
 
 		$this->assertSame( '<b>Bold</b> & Co', $children[ $this->ids['team'] ]['title'], 'Core’s list escapes the markup, so it reads as text, and decodes the entity.' );
 		$this->assertSame( html_entity_decode( _draft_or_post_title( $this->ids['team'] ), ENT_QUOTES, 'UTF-8' ), $children[ $this->ids['team'] ]['title'] );
+		$this->assertSame( 'Bold & Co', $children[ $this->ids['team'] ]['plain_title'], 'The name the server gives the page everywhere else, as its Hierarchy cell carries it.' );
+		$this->assertSame( Overview::title( $this->ids['team'] ), $children[ $this->ids['team'] ]['plain_title'] );
 	}
 
 	/**

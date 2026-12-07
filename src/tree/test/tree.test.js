@@ -797,7 +797,16 @@ describe( 'the tree grid', () => {
 			} )
 		);
 		const tree = bindTree( document, () =>
-			Promise.resolve( page( [ child( 5, '<b>Bold</b> & Co' ) ], 1 ) )
+			Promise.resolve(
+				page(
+					[
+						child( 5, '<b>Bold</b> & Co', {
+							plain_title: 'Bold & Co',
+						} ),
+					],
+					1
+				)
+			)
 		);
 
 		await tree.toggle( row( 4 ) );
@@ -813,6 +822,10 @@ describe( 'the tree grid', () => {
 				.getAttribute( 'aria-label' ),
 			'Labelled by the title the server names the page by.'
 		).toBe( 'Hide the subpages of “Bold & Co”' );
+		const name = ( id ) =>
+			row( id ).querySelector( '.hierarchy-guard-cell' ).dataset.title;
+		expect( name( 5 ) ).toBe( 'Bold & Co' );
+		expect( name( 5 ) ).toBe( name( 4 ) );
 	} );
 
 	it( 'shows a row whose subpages have all gone as having none', async () => {

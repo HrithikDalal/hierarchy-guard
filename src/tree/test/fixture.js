@@ -120,6 +120,7 @@ export function child( id, title, overrides = {} ) {
 	return {
 		id,
 		title,
+		plain_title: title,
 		untitled: false,
 		status,
 		status_label: 'Published',
