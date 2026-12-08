@@ -1,8 +1,10 @@
 name: Release
 
 # Builds hierarchy-guard.zip from .distignore and attaches it to the release.
-# Publishing a release for a new tag fires both events; the concurrency group
-# runs them one after the other, and the upload replaces the asset.
+# A tag pushed without a release gets a draft release, so publishing that
+# draft later fires the release event and the deploy job. Publishing a release
+# for a new tag fires both events; the concurrency group runs them one after
+# the other, and the upload replaces the asset.
 on:
   release:
     types: [ published ]
@@ -25,6 +27,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Check the tag matches the plugin version
         run: |
           version="${TAG#v}"
@@ -48,7 +52,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --title "$TAG" --notes "" --verify-tag
+          gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --title "$TAG" --notes "" --verify-tag --draft
           gh release upload "$TAG" "$RUNNER_TEMP/dist/hierarchy-guard.zip" --clobber
 
   # Enable after WordPress.org approval: add the SVN_USERNAME and SVN_PASSWORD
@@ -63,12 +67,12 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-    env:
-      SVN_USERNAME: ${{ secrets.SVN_USERNAME }}
-      SVN_PASSWORD: ${{ secrets.SVN_PASSWORD }}
     steps:
       - name: Check the SVN secrets
         id: secrets
+        env:
+          SVN_USERNAME: ${{ secrets.SVN_USERNAME }}
+          SVN_PASSWORD: ${{ secrets.SVN_PASSWORD }}
         run: |
           if [ -n "$SVN_USERNAME" ] && [ -n "$SVN_PASSWORD" ]; then
             echo "ready=true" >> "$GITHUB_OUTPUT"
@@ -76,6 +80,8 @@ jobs:
           fi
       - if: steps.secrets.outputs.ready == 'true'
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - if: steps.secrets.outputs.ready == 'true'
         uses: actions/setup-node@v7
         with:
@@ -89,5 +95,7 @@ jobs:
       - if: steps.secrets.outputs.ready == 'true'
         uses: 10up/action-wordpress-plugin-deploy@54bd289b8525fd23a5c365ec369185f2966529c2 # 2.3.0
         env:
+          SVN_USERNAME: ${{ secrets.SVN_USERNAME }}
+          SVN_PASSWORD: ${{ secrets.SVN_PASSWORD }}
           SLUG: hierarchy-guard
           VERSION: ${{ steps.secrets.outputs.version }}
