@@ -86,12 +86,17 @@ if ( ! function_exists( 'as_enqueue_async_action' ) ) {
 	}
 
 	/**
-	 * Drops pending actions.
+	 * Drops pending actions, and records what it was asked.
+	 *
+	 * @param string       $hook  Hook, '' for any.
+	 * @param array<mixed> $args  Arguments to match.
+	 * @param string       $group Group, '' for any.
 	 */
-	function as_unschedule_all_actions(): void {
+	function as_unschedule_all_actions( $hook = '', $args = [], $group = '' ): void {
 		if ( Action_Scheduler_Stub::$on ) {
-			Action_Scheduler_Stub::$queued = [];
-			Action_Scheduler_Stub::$due    = [];
+			Action_Scheduler_Stub::$unscheduled[] = [ (string) $hook, (array) $args, (string) $group ];
+			Action_Scheduler_Stub::$queued        = [];
+			Action_Scheduler_Stub::$due           = [];
 		}
 	}
 }

@@ -62,6 +62,7 @@ final class UninstallTest extends WP_UnitTestCase {
 
 		$this->assert_removed( $seeded );
 		$this->assertSame( [], Action_Scheduler_Stub::$queued, 'Action Scheduler actions are cancelled.' );
+		$this->assertSame( [ [ '', [], Queue::GROUP ] ], Action_Scheduler_Stub::$unscheduled, 'Every hook of the plugin\'s group, cancelled once.' );
 		$this->assertSame( 'wp496_privacy', get_user_meta( $seeded['user'], 'dismissed_wp_pointers', true ), 'Only the nudge leaves the dismissed pointers.' );
 		$this->assertSame( 'wp496_privacy', get_user_meta( $other, 'dismissed_wp_pointers', true ) );
 		Action_Scheduler_Stub::reset();
