@@ -14,26 +14,21 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 /**
- * Feeds the outcome notice and Undo. One change per request, so a bulk trash
- * of three parents is one change with three roots, and a later change
- * replaces it. A save that changed a page's URL is a change too, with the
- * page as its root. Titles, URLs and old/new pairs are never stored; they
- * are computed when shown.
+ * Feeds the outcome notice and Undo. One change per request: a bulk trash of
+ * three parents is one change with three roots, and a later change replaces
+ * it. A save that changed a page's URL is a change too, rooted at the page.
+ * Titles, URLs and old/new pairs are never stored; they are computed when
+ * shown.
  *
- * A change is written once by its request: kept in memory and written at
- * shutdown, so a request of many roots writes it once, not once per root,
- * and until then latest() answers from memory; a root recorded once
- * shutdown has begun is written at once. It is written again only when a
- * notice marks it shown, with the job records folded in. A root whose
- * subpages a background job works on gets a record of its own: the job's
- * counts, kept IDs and whether it still runs. Only a process that holds the
- * root's lock writes it: the job's runs, and the run or request that
- * replaces the job, to close it. latest() lays each record over its root,
- * so a run in another process never needs the change written and never
- * writes it, and no write of the change takes back what a run stored. On a
- * network each site keeps its own: a request that saves on two sites, as a
- * plugin that switches sites does, records a change on each, and each
- * change and job record is written on its own site.
+ * A request keeps its change in memory, where latest() reads it, and writes
+ * it once at shutdown (at once if shutdown has begun), then again only when
+ * a notice marks it shown, with the job records folded in. A root whose
+ * subpages a background job works on gets its own record (counts, kept IDs,
+ * whether it still runs), written only by a process that holds the root's
+ * lock. latest() lays each record over its root, so a run never writes the
+ * change, and no write of the change takes back what a run stored. On
+ * multisite each site keeps its own changes and job records, even for one
+ * request that saves on two sites.
  */
 final class Change_Log {
 

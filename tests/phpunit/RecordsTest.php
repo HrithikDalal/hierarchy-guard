@@ -1074,7 +1074,7 @@ final class RecordsTest extends WP_UnitTestCase {
 
 	public function test_a_row_whose_target_is_another_redirect_can_t_be_sent(): void {
 		update_option( Settings::OPTION, [ 'serve_redirects' => true ] );
-		// Written straight into the ledger, as before the Edit view refused them: a loop and a chain.
+		// Written straight into the ledger, past the Edit view's checks, as an import can: a loop and a chain.
 		foreach ( [
 			'old-a' => '/old-b/',
 			'old-b' => '/old-a/',
@@ -1173,7 +1173,7 @@ final class RecordsTest extends WP_UnitTestCase {
 		$this->assertSame( 'hierarchy_guard_own_url', $records->save( $find( $a, 'old-a' )['id'], $upper . '/old-a/', 0 )->get_error_code(), $upper . '/old-a/ is the old URL itself.' );
 		$this->assertSame( 'hierarchy_guard_redirected', $records->save( $find( $b, 'old-b' )['id'], $other . '/old-c/', 0 )->get_error_code(), $other . '/old-c/ is another recorded old URL.' );
 
-		// Written straight into the ledger, as before the Edit view refused them.
+		// Written straight into the ledger, past the Edit view's checks.
 		$ledger->set_target( 'page', 'old-a', $a, $upper . '/old-a/', 0 );
 		$ledger->set_target( 'page', 'old-b', $b, $other . '/old-c/', 0 );
 		$ledger->set_target( 'page', 'old-c', $c, $upper . '/old-b/', 0 );
@@ -1436,7 +1436,7 @@ final class RecordsTest extends WP_UnitTestCase {
 	public function test_a_url_target_at_its_own_old_url_never_reads_active(): void {
 		update_option( Settings::OPTION, [ 'serve_redirects' => true ] );
 		$this->ledger->record( $this->ids['team'], 'old-crew' );
-		// Written straight into the ledger, as before the Edit view refused it.
+		// Written straight into the ledger, past the Edit view's checks.
 		$this->ledger->set_target( 'page', 'old-crew', $this->ids['team'], home_url( '/old-crew/' ), 0 );
 
 		$this->assertNull( $this->served_at( '/old-crew/' ), 'Precondition: the server refuses the loop.' );

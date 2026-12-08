@@ -312,7 +312,7 @@ final class Trash_Handler {
 			return;
 		}
 
-		// A subpage restored on its own no longer comes back with its parent.
+		// Restored on its own, the subpage drops out of its parent's restore.
 		Markers::clear_trashed_rows( $id );
 		$this->pending[ $id ] = (string) $post->post_type;
 	}

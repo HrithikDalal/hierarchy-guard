@@ -1,21 +1,25 @@
-.git
-.github
-.gitignore
-.distignore
-.wp-env.json
-.wp-env.override.json
-.phpunit.result.cache
-composer.json
-composer.lock
-package.json
-package-lock.json
-phpcs.xml.dist
-phpunit.xml.dist
-node_modules
-tests
-docs
-src
-webpack.config.js
-vendor
-.superpowers
-vitest.config.mjs
+# Left out of the release zip and the WordPress.org SVN trunk.
+# src/, webpack.config.js, package.json and composer.json ship: they are the
+# source of build/ and the Composer manifest WordPress.org asks for.
+
+# Dot-files and dot-folders: .git, .github, .wordpress-org, .wp-env*,
+# .distignore, .gitignore, .superpowers, .claude and the like.
+.*
+
+/node_modules/
+/vendor/
+/tests/
+/docs/
+/composer.lock
+/package-lock.json
+/phpcs.xml.dist
+/phpunit.xml.dist
+/vitest.config.mjs
+/README.md
+CLAUDE.md
+AGENTS.md
+
+# JavaScript tests and their fixtures.
+/src/*/test/
+*.test.js
+*.map

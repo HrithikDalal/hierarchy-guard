@@ -51,13 +51,21 @@ final class Action_Scheduler_Stub {
 	public static array $due = [];
 
 	/**
+	 * The arguments of each as_unschedule_all_actions() call: hook, args, group.
+	 *
+	 * @var array<int,array{0:string,1:array<mixed>,2:string}>
+	 */
+	public static array $unscheduled = [];
+
+	/**
 	 * Turns the stubs off and forgets what they were asked.
 	 */
 	public static function reset(): void {
-		self::$on      = false;
-		self::$asked   = 0;
-		self::$checked = 0;
-		self::$queued  = [];
-		self::$due     = [];
+		self::$on          = false;
+		self::$asked       = 0;
+		self::$checked     = 0;
+		self::$queued      = [];
+		self::$due         = [];
+		self::$unscheduled = [];
 	}
 }
