@@ -25,6 +25,6 @@ final class RestWithoutAdminTest extends WP_UnitTestCase {
 		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_exec -- The check needs a process of its own; every argument is escaped.
 		exec( escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( $script ) . ' ' . escapeshellarg( ABSPATH ) . ' 2>&1', $output, $status );
 
-		$this->assertSame( 0, $status, implode( "\n", $output ) );
+		$this->assertSame( [ 0, [ 'hierarchy-guard-rest-check: ok' ] ], [ $status, $output ], 'WordPress exits 0 from its own early exits too, so the check’s line is asserted.' );
 	}
 }

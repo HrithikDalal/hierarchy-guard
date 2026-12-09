@@ -7,7 +7,10 @@
  * process of its own can tell whether the plugin loads them.
  *
  * Usage: php without-admin-includes.php <WordPress root>
- * Exits 0 when the route answers with each child's states, 1 otherwise.
+ * Prints "hierarchy-guard-rest-check: ok" and exits 0 when the route answers
+ * with each child's states, else prints why and exits 1. WordPress's own
+ * early exits during load (no wp-config.php, maintenance, wp_die()) exit 0
+ * too, so the line is what tells a pass.
  * Every write is rolled back.
  *
  * @package HierarchyGuard
@@ -102,4 +105,5 @@ if ( isset( $hierarchy_guard_error ) ) {
 if ( 200 !== $hierarchy_guard_response->get_status() || ! is_array( $hierarchy_guard_states ) || ! in_array( 'no screen', $hierarchy_guard_states, true ) ) {
 	hierarchy_guard_rest_check_fail( 'The route answered ' . $hierarchy_guard_response->get_status() . ' with the states ' . wp_json_encode( $hierarchy_guard_states ) . '.' );
 }
+echo "hierarchy-guard-rest-check: ok\n";
 exit( 0 );
