@@ -107,9 +107,7 @@ final class Redirects_Table extends WP_List_Table {
 	 * @return string
 	 */
 	public static function search(): string {
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- A search reads, it changes nothing.
-		$typed = isset( $_REQUEST['s'] ) && is_string( $_REQUEST['s'] ) ? wp_strip_all_tags( wp_unslash( $_REQUEST['s'] ) ) : '';
-		return trim( sanitize_text_field( rawurldecode( $typed ) ) );
+		return self::read_search()[1];
 	}
 
 	/**
@@ -120,8 +118,28 @@ final class Redirects_Table extends WP_List_Table {
 	 * @return bool
 	 */
 	public static function searching(): bool {
+		return self::read_search()[0];
+	}
+
+	/**
+	 * The search box, read once: whether it holds more than spaces, and its
+	 * text as search() gives it.
+	 *
+	 * @return array{0:bool,1:string}
+	 */
+	private static function read_search(): array {
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- A search reads, it changes nothing.
-		return isset( $_REQUEST['s'] ) && is_string( $_REQUEST['s'] ) && false !== filter_var( wp_unslash( $_REQUEST['s'] ), FILTER_VALIDATE_REGEXP, [ 'options' => [ 'regexp' => self::TYPED ] ] );
+		return isset( $_REQUEST['s'] ) && is_string( $_REQUEST['s'] ) ? (array) filter_var( wp_unslash( $_REQUEST['s'] ), FILTER_CALLBACK, [ 'options' => [ self::class, 'clean_search' ] ] ) : [ false, '' ];
+	}
+
+	/**
+	 * What read_search() gives for the box's text.
+	 *
+	 * @param string $raw The box, unslashed.
+	 * @return array{0:bool,1:string}
+	 */
+	private static function clean_search( string $raw ): array {
+		return [ 1 === preg_match( self::TYPED, $raw ), trim( sanitize_text_field( rawurldecode( wp_strip_all_tags( $raw ) ) ) ) ];
 	}
 
 	/**

@@ -115,8 +115,7 @@ final class Tree_View {
 	 * @return bool
 	 */
 	private static function searching(): bool {
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- A read-only list argument.
-		return isset( $_GET['s'] ) && is_string( $_GET['s'] ) && false !== filter_var( wp_unslash( $_GET['s'] ), FILTER_VALIDATE_REGEXP, [ 'options' => [ 'regexp' => Redirects_Table::TYPED ] ] );
+		return self::read_search()[0];
 	}
 
 	/**
@@ -128,11 +127,28 @@ final class Tree_View {
 	 * @return bool
 	 */
 	private static function markup_alone(): bool {
-		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- A read-only list argument.
-		$text = isset( $_GET['s'] ) && is_string( $_GET['s'] ) ? sanitize_text_field( wp_unslash( $_GET['s'] ) ) : '';
-		$bare = isset( $_GET['s'] ) && is_string( $_GET['s'] ) ? wp_strip_all_tags( wp_unslash( $_GET['s'] ) ) : '';
-		// phpcs:enable WordPress.Security.NonceVerification.Recommended
-		return '' === $text && '' === $bare;
+		return self::read_search()[1];
+	}
+
+	/**
+	 * The search box, read once: whether it holds more than spaces, and
+	 * whether it is markup alone (markup_alone()).
+	 *
+	 * @return array{0:bool,1:bool}
+	 */
+	private static function read_search(): array {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- A read-only list argument.
+		return isset( $_GET['s'] ) && is_string( $_GET['s'] ) ? (array) filter_var( wp_unslash( $_GET['s'] ), FILTER_CALLBACK, [ 'options' => [ self::class, 'search_facts' ] ] ) : [ false, true ];
+	}
+
+	/**
+	 * What read_search() gives for the box's text.
+	 *
+	 * @param string $raw The box, unslashed.
+	 * @return array{0:bool,1:bool}
+	 */
+	private static function search_facts( string $raw ): array {
+		return [ 1 === preg_match( Redirects_Table::TYPED, $raw ), '' === sanitize_text_field( $raw ) && '' === wp_strip_all_tags( $raw ) ];
 	}
 
 	/**

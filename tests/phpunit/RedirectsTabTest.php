@@ -932,6 +932,14 @@ final class RedirectsTabTest extends WP_UnitTestCase {
 		}
 	}
 
+	public function test_a_search_is_read_with_its_tags_stripped_before_it_is_decoded(): void {
+		$_REQUEST['s'] = 'about<5';
+		$this->assertSame( 'about', Redirects_Table::search(), 'A < that opens no tag ends the search, as wp_strip_all_tags() reads it.' );
+
+		$_REQUEST['s'] = '%3Cb%3Eabout%3C%2Fb%3E';
+		$this->assertSame( 'about', Redirects_Table::search(), 'Tags that decoding brings are stripped as well.' );
+	}
+
 	public function test_a_search_of_spaces_alone_is_no_search(): void {
 		$this->recorded( $this->ids['about'], 'old-about' );
 		$_REQUEST['s'] = " \t ";
