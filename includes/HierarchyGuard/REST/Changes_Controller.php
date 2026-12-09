@@ -128,19 +128,15 @@ final class Changes_Controller {
 	}
 
 	/**
-	 * Whether the user may read the change asked for: one who may edit
-	 * posts of a supported type (can_edit_some()), or the user whose change
-	 * it is, as one who saved a page through a grant for that page alone.
+	 * Whether the user may ask for a change: one who may edit posts of a
+	 * supported type (can_edit_some()), or one who has made a change, as one
+	 * who saved a page through a grant for that page alone. collected()
+	 * answers any change but the user's latest as gone.
 	 *
-	 * @param WP_REST_Request $request Request.
 	 * @return bool
 	 */
-	public function can_read( WP_REST_Request $request ): bool {
-		if ( $this->can_edit_some() ) {
-			return true;
-		}
-		$change = $this->log->latest( get_current_user_id() );
-		return null !== $change && (string) $request['id'] === $change['id'];
+	public function can_read(): bool {
+		return $this->can_edit_some() || null !== $this->log->latest( get_current_user_id() );
 	}
 
 	/**

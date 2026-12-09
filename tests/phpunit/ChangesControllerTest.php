@@ -294,8 +294,9 @@ final class ChangesControllerTest extends WP_UnitTestCase {
 
 		foreach ( [ 'pairs', 'csv' ] as $route ) {
 			$this->assertSame( 200, $this->get( '/changes/' . $change . '/' . $route )->get_status(), $route );
-			$this->assertSame( 403, $this->get( '/changes/' . $this->change_id . '/' . $route )->get_status(), $route . ': another user’s change is still refused.' );
+			$this->assertSame( 404, $this->get( '/changes/' . $this->change_id . '/' . $route )->get_status(), $route . ': another user’s change is still gone.' );
 		}
+		$this->assertSame( 'These redirects are no longer available. A later change replaced them. Each change’s redirects are listed for 30 minutes.', $this->get( '/changes/' . wp_generate_uuid4() . '/pairs' )->get_data()['message'], 'Any change but their latest says why it is gone.' );
 	}
 
 	public function test_the_csv_of_the_change(): void {
