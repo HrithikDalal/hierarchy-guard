@@ -517,7 +517,8 @@ final class Tree_View {
 	 */
 	public function keep_page_on_undo(): void {
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Core checks the bulk-posts nonce before it redirects.
-		if ( ! isset( $_GET['doaction'] ) || 'undo' !== $_GET['doaction'] ) {
+		$doaction = isset( $_GET['doaction'] ) && is_string( $_GET['doaction'] ) ? sanitize_key( wp_unslash( $_GET['doaction'] ) ) : '';
+		if ( 'undo' !== $doaction ) {
 			return;
 		}
 		$referer = wp_get_referer();

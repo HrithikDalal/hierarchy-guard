@@ -367,8 +367,9 @@ final class Redirect_Edit {
 		check_admin_referer( self::NONCE_SAVE . $id );
 		$url = self::posted_target();
 		// phpcs:disable WordPress.Security.NonceVerification.Missing -- The save's nonce is checked above.
-		// One of Overrides::CODES as the form posts it, or null, which keeps the record's code.
-		$code = isset( $_POST['code'] ) && in_array( $_POST['code'], array_map( 'strval', Overrides::CODES ), true ) ? Overrides::code( absint( $_POST['code'] ) ) : null;
+		// Digits alone, then one of Overrides::CODES as the form posts it, or null, which keeps the record's code.
+		$code = isset( $_POST['code'] ) ? filter_var( wp_unslash( $_POST['code'] ), FILTER_VALIDATE_REGEXP, [ 'options' => [ 'regexp' => '/\A\d+\z/' ] ] ) : false;
+		$code = is_string( $code ) ? Overrides::code( $code ) : null;
 		// Text that sanitizing emptied is refused, as it was entered: only spaces leave the field empty.
 		$emptied = '' === $url && isset( $_POST['target'] ) && is_string( $_POST['target'] ) && false !== filter_var( wp_unslash( $_POST['target'] ), FILTER_VALIDATE_REGEXP, [ 'options' => [ 'regexp' => Redirects_Table::TYPED ] ] );
 		// phpcs:enable WordPress.Security.NonceVerification.Missing

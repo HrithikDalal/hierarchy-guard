@@ -305,27 +305,22 @@ final class RequestTest extends WP_UnitTestCase {
 	public function test_a_bulk_edit_selection_is_read_once_until_it_changes(): void {
 		$this->start_core_bulk( 'edit', range( 1, 999 ) );
 		$_REQUEST['bulk_edit'] = 'Update';
-		$parses                = 0;
-		add_filter(
-			'sanitize_text_field',
-			static function ( $filtered, $str ) use ( &$parses ) {
-				if ( '999' === $str ) {
-					++$parses;
-				}
-				return $filtered;
-			},
-			10,
-			2
-		);
+		$this->assertSame( range( 1, 999 ), Request::bulk_edit_ids() );
+		$this->assertSame( implode( ',', range( 1, 999 ) ), Request::bulk_edit_key() );
+
+		// The IDs worked out from it are kept: what is kept is what comes back while the selection reads the same.
+		$bulk = new \ReflectionProperty( Request::class, 'bulk' );
+		$bulk->setAccessible( true );
+		$kept        = $bulk->getValue();
+		$kept['ids'] = [ 7 ];
+		$bulk->setValue( null, $kept );
+		$_REQUEST['post'] = array_map( static fn( int $id ): string => ' ' . $id, range( 1, 999 ) );
 
 		for ( $i = 0; $i < 1998; $i++ ) {
 			$ids = Request::bulk_edit_ids();
 		}
 
-		$this->assertSame( 1, $parses, 'A Bulk Edit of 999 pages asks twice per saved page; the selection is parsed once.' );
-		$this->assertSame( range( 1, 999 ), $ids );
-		$this->assertSame( implode( ',', range( 1, 999 ) ), Request::bulk_edit_key() );
-		$this->assertSame( 1, $parses );
+		$this->assertSame( [ 7 ], $ids, 'A Bulk Edit of 999 pages asks twice per saved page; a selection that reads the same through intval() is worked out once.' );
 
 		$_REQUEST['post'] = [ '5', '3', '5' ];
 		$this->assertSame( [ 5, 3 ], Request::bulk_edit_ids(), 'A different selection is read again.' );

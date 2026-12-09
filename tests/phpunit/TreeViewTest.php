@@ -995,6 +995,26 @@ final class TreeViewTest extends WP_UnitTestCase {
 		$this->assertSame( str_replace( 'paged=1', 'paged=3', $core ), $location, 'Core sets the page from the Undo link, which has none.' );
 	}
 
+	public function test_undo_is_read_as_sanitize_key_reads_it(): void {
+		$_GET['doaction']        = 'UNDO';
+		$_SERVER['HTTP_REFERER'] = Tree_View::place_url( 'page', $this->ids['about'] ) . '&paged=3&trashed=1&ids=9';
+		$core                    = admin_url( 'edit.php?post_type=page&hierarchy_guard_view=tree&hierarchy_guard_open=' . $this->ids['about'] . '&paged=1&untrashed=1' );
+
+		$this->tree->keep_page_on_undo();
+
+		$this->assertSame( str_replace( 'paged=1', 'paged=3', $core ), apply_filters( 'wp_redirect', $core, 302 ), 'sanitize_key() reads UNDO as undo.' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Core's own redirect filter.
+	}
+
+	public function test_an_undo_sent_as_a_list_is_left_to_core(): void {
+		$_GET['doaction']        = [ 'undo' ];
+		$_SERVER['HTTP_REFERER'] = Tree_View::place_url( 'page', $this->ids['about'] ) . '&paged=3&trashed=1&ids=9';
+		$core                    = admin_url( 'edit.php?post_type=page&hierarchy_guard_view=tree&paged=1&untrashed=1' );
+
+		$this->tree->keep_page_on_undo();
+
+		$this->assertSame( $core, apply_filters( 'wp_redirect', $core, 302 ) ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Core's own redirect filter.
+	}
+
 	public function test_undo_elsewhere_is_left_to_core(): void {
 		$_GET['doaction']        = 'undo';
 		$_SERVER['HTTP_REFERER'] = admin_url( 'edit.php?post_type=page&paged=3' );

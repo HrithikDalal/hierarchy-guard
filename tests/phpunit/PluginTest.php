@@ -520,7 +520,6 @@ final class PluginTest extends WP_UnitTestCase {
 				"Providers::all 'active'"                  => 7,
 				"Records::page_reason 'trash'"             => 1,
 				"Records::reachable 'trash'"               => 1,
-				"Request::core_bulk 'trash'"               => 1,
 				"Request::loop 'trash'"                    => 1,
 				// The route kinds none and other, a closed set of their own, which share their values with the unresolved reason and the origin.
 				"Rules::KIND_NONE 'none'"                  => 1,

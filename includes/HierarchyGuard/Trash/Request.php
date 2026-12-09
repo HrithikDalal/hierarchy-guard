@@ -25,6 +25,12 @@ if ( ! defined( 'ABSPATH' ) ) {
 final class Request {
 
 	/**
+	 * The bulk actions the plugin follows, exactly as core's edit.php
+	 * compares them.
+	 */
+	private const ACTION = '/\A(?:un)?trash\z/';
+
+	/**
 	 * A value of the media field core's get_post() may read as a post:
 	 * letters, digits, and . _ + -, which sanitize_text_field() leaves as
 	 * they are. An ID with letters after it stays as sent, since core's
@@ -119,7 +125,7 @@ final class Request {
 		$request = [
 			$GLOBALS['pagenow'] ?? '',
 			! empty( $_REQUEST[ Contract::CORE_FILTER ] ),
-			isset( $_REQUEST[ Contract::CORE_BULK_ACTION ] ) && in_array( $_REQUEST[ Contract::CORE_BULK_ACTION ], [ 'trash', 'untrash' ], true ) ? sanitize_key( wp_unslash( $_REQUEST[ Contract::CORE_BULK_ACTION ] ) ) : '',
+			self::action(),
 			self::media(),
 			self::ids(),
 			// The checked rows, each through intval(), as core reads them; core fails on a string and acts on nothing.
@@ -128,6 +134,18 @@ final class Request {
 		];
 		// phpcs:enable WordPress.Security.NonceVerification.Recommended
 		return $request;
+	}
+
+	/**
+	 * The action when it is exactly trash or untrash, else empty: core's
+	 * edit.php compares the field as sent, so TRASH acts on nothing.
+	 *
+	 * @return string
+	 */
+	private static function action(): string {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read only; core verified the bulk-posts nonce before it calls wp_trash_post() or wp_untrash_post().
+		$action = isset( $_REQUEST[ Contract::CORE_BULK_ACTION ] ) ? filter_var( wp_unslash( $_REQUEST[ Contract::CORE_BULK_ACTION ] ), FILTER_VALIDATE_REGEXP, [ 'options' => [ 'regexp' => self::ACTION ] ] ) : false;
+		return is_string( $action ) ? $action : '';
 	}
 
 	/**
@@ -216,7 +234,7 @@ final class Request {
 	/**
 	 * The Bulk Edit selection last read, with its IDs and their key.
 	 *
-	 * @var array{seen:mixed,ids:int[],key:string}|null
+	 * @var array{seen:int[],ids:int[],key:string}|null
 	 */
 	private static ?array $bulk = null;
 
@@ -242,10 +260,10 @@ final class Request {
 
 	/**
 	 * The Bulk Edit selection, parsed once per request: every save in a Bulk
-	 * Edit asks for it, and it can hold 999 IDs. It is parsed again only
-	 * when the request's selection is a different one, as in tests.
+	 * Edit asks for it, and it can hold 999 IDs. It is worked out again
+	 * only when the request's selection reads differently, as in tests.
 	 *
-	 * @return array{ids:int[],key:string,seen?:mixed} The IDs and their key; inside a Bulk Edit also seen, the selection sanitized, kept only to tell whether it changed.
+	 * @return array{ids:int[],key:string,seen?:int[]} The IDs and their key; inside a Bulk Edit also seen, the selection through intval(), kept only to tell whether it changed.
 	 */
 	private static function bulk_edit(): array {
 		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- Read only; core verified the bulk-posts nonce before bulk_edit_posts() saves anything.
@@ -255,12 +273,13 @@ final class Request {
 				'key' => '',
 			];
 		}
-		// Compared with the selection read last, so it is parsed once: seen is that one through sanitize_text_field(), which leaves a list of IDs as sent.
-		if ( null === self::$bulk || $_REQUEST['post'] !== self::$bulk['seen'] ) {
-			// Through intval(), as bulk_edit_posts() reads it: a negative ID names no page, so only IDs above 0 are kept.
-			$ids        = array_values( array_unique( array_filter( array_map( 'intval', (array) $_REQUEST['post'] ), static fn( int $id ): bool => $id > 0 ) ) );
+		// Through intval(), as bulk_edit_posts() reads it, and compared with the selection read last, so the rest is worked out once.
+		$read = array_map( 'intval', (array) $_REQUEST['post'] );
+		if ( null === self::$bulk || $read !== self::$bulk['seen'] ) {
+			// A negative ID names no page, so only IDs above 0 are kept.
+			$ids        = array_values( array_unique( array_filter( $read, static fn( int $id ): bool => $id > 0 ) ) );
 			self::$bulk = [
-				'seen' => map_deep( wp_unslash( $_REQUEST['post'] ), 'sanitize_text_field' ),
+				'seen' => $read,
 				'ids'  => $ids,
 				'key'  => implode( ',', $ids ),
 			];
