@@ -120,7 +120,8 @@ final class Option_Writer {
 	private static function fetch( string $option ): ?array {
 		global $wpdb;
 
-		return Database_Read::rows( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s LIMIT 1", $option ) );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- One row on the primary key, past the options cache on purpose; stored() caches it.
+		return Database_Read::rows( $wpdb->query( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s LIMIT 1", $option ) ) );
 	}
 
 	/**

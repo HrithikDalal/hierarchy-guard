@@ -507,7 +507,7 @@ final class Batch_Resolver {
 		}
 		$placeholders = implode( ',', array_fill( 0, count( $keys ) + count( $targets ), '%s' ) );
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- $placeholders holds only %s, two per path listed or prefix of one (its entry and its override), bounded by the count cap and one own old path per block; a range on the meta_key index.
-		$rows = Ledger::looked_up( $wpdb->prepare( "SELECT pm.meta_key, pm.post_id, pm.meta_value, p.post_status FROM {$wpdb->postmeta} pm INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id WHERE pm.meta_key IN ( {$placeholders} ) AND p.post_type = %s ORDER BY pm.meta_id DESC", ...array_merge( array_keys( $keys ), array_keys( $targets ), [ $post_type ] ) ), static fn( array $rows ): array => $rows );
+		$rows = Ledger::looked_up( $wpdb->query( $wpdb->prepare( "SELECT pm.meta_key, pm.post_id, pm.meta_value, p.post_status FROM {$wpdb->postmeta} pm INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id WHERE pm.meta_key IN ( {$placeholders} ) AND p.post_type = %s ORDER BY pm.meta_id DESC", ...array_merge( array_keys( $keys ), array_keys( $targets ), [ $post_type ] ) ) ), static fn( array $rows ): array => $rows );
 
 		$overrides = [];
 		$out       = self::fold_rows( $out, $rows, $keys, $targets, $overrides );
@@ -730,7 +730,7 @@ final class Batch_Resolver {
 		$placeholders = implode( ',', array_fill( 0, count( $names ), '%s' ) );
 		$type_list    = implode( ',', array_fill( 0, count( $types ), '%s' ) );
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- $placeholders and $type_list hold only %s, one per segment of the paths and slug a rule asks for and one per post type; core's get_page_by_path() query for every path at once, on the post_name index.
-		$rows = Ledger::looked_up( $wpdb->prepare( "SELECT ID, post_name, post_parent, post_type FROM {$wpdb->posts} WHERE post_name IN ( {$placeholders} ) AND post_type IN ( {$type_list} )", ...array_merge( $names, $types ) ), static fn( array $rows ): array => array_combine( array_map( 'intval', array_column( $rows, 'ID' ) ), array_map( static fn( array $row ): object => (object) $row, $rows ) ) );
+		$rows = Ledger::looked_up( $wpdb->query( $wpdb->prepare( "SELECT ID, post_name, post_parent, post_type FROM {$wpdb->posts} WHERE post_name IN ( {$placeholders} ) AND post_type IN ( {$type_list} )", ...array_merge( $names, $types ) ) ), static fn( array $rows ): array => array_combine( array_map( 'intval', array_column( $rows, 'ID' ) ), array_map( static fn( array $row ): object => (object) $row, $rows ) ) );
 		// Core's own query reads one slug's rows by ID on the post_name index, and its loop keeps the first or the last.
 		ksort( $rows );
 		return $rows;
