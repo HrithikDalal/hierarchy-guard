@@ -22,6 +22,8 @@ use HierarchyGuard\Root_List;
 use HierarchyGuard\Settings;
 use WPDieException;
 use WP_HTML_Decoder;
+use WP_HTML_Tag_Processor;
+use WP_List_Table;
 use WP_UnitTestCase;
 
 /**
@@ -752,6 +754,43 @@ final class RedirectsTabTest extends WP_UnitTestCase {
 		$this->assertSame( admin_url( 'options-general.php?page=hierarchy-guard&tab=redirects&s=about' ), ( new Redirect_Edit( $this->records ) )->handle(), 'Delete with nothing ticked, without JavaScript: back to the list.' );
 		$this->assertSame( [ 'old-about' ], $this->ledger->paths_for( $this->ids['about'] ) );
 		$this->assertFalse( get_transient( 'settings_errors' ) );
+	}
+
+	public function test_the_search_and_filter_buttons_are_the_size_of_core_s_list_buttons(): void {
+		$this->recorded( $this->ids['about'], 'old-about' );
+		register_post_type(
+			'hg_docs',
+			[
+				'public'       => true,
+				'hierarchical' => true,
+				'label'        => 'Docs',
+			]
+		);
+		Post_Types::reset();
+		$core = new class( [ 'screen' => 'edit-page' ] ) extends WP_List_Table {
+			/**
+			 * Has rows, so core prints its search box.
+			 *
+			 * @return bool
+			 */
+			public function has_items() {
+				return true;
+			}
+		};
+		ob_start();
+		$core->search_box( 'Search', 'core' );
+		$button = new WP_HTML_Tag_Processor( (string) ob_get_clean() );
+		$this->assertTrue( $button->next_tag( 'input' ) && $button->next_tag( 'input' ) );
+		$class = $button->get_attribute( 'class' );
+
+		$html = new WP_HTML_Tag_Processor( $this->rendered() );
+		foreach ( [ 'search-submit', 'hierarchy-guard-filter' ] as $id ) {
+			while ( $html->next_tag( 'input' ) && $id !== $html->get_attribute( 'id' ) ) {
+				continue;
+			}
+			$this->assertSame( $id, $html->get_attribute( 'id' ) );
+			$this->assertSame( $class, $html->get_attribute( 'class' ), $id . ': compact on WordPress 7.1 and later, as core’s list buttons are, and plain before.' );
+		}
 	}
 
 	public function test_the_filter_button_the_tab_prints_runs_no_bulk_delete(): void {

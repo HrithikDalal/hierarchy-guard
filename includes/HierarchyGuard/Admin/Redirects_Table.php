@@ -145,6 +145,16 @@ final class Redirects_Table extends WP_List_Table {
 	}
 
 	/**
+	 * The type of core's own list buttons: compact where core has a compact
+	 * button, as from WordPress 7.1, and plain before.
+	 *
+	 * @return string
+	 */
+	private static function list_button(): string {
+		return str_contains( get_submit_button( '', 'compact', '', false ), 'button-compact' ) ? 'compact' : '';
+	}
+
+	/**
 	 * Core's search box, holding the search as search() reads it rather
 	 * than as it was typed.
 	 *
@@ -157,7 +167,7 @@ final class Redirects_Table extends WP_List_Table {
 		}
 		$input_id .= '-search-input';
 		printf( '<p class="search-box"><label class="screen-reader-text" for="%1$s">%2$s:</label><input type="search" id="%1$s" name="s" value="%3$s" />', esc_attr( $input_id ), esc_html( $text ), esc_attr( self::search() ) );
-		submit_button( $text, '', '', false, [ 'id' => 'search-submit' ] );
+		submit_button( $text, self::list_button(), '', false, [ 'id' => 'search-submit' ] );
 		echo '</p>';
 	}
 
@@ -316,7 +326,7 @@ final class Redirects_Table extends WP_List_Table {
 			printf( '<option value="%1$s"%2$s>%3$s</option>', esc_attr( $type ), selected( $current, $type, false ), esc_html( null !== $object ? $object->labels->name : $type ) );
 		}
 		echo '</select>';
-		submit_button( __( 'Filter', 'hierarchy-guard' ), '', Contract::CORE_FILTER, false, [ 'id' => 'hierarchy-guard-filter' ] );
+		submit_button( __( 'Filter', 'hierarchy-guard' ), self::list_button(), Contract::CORE_FILTER, false, [ 'id' => 'hierarchy-guard-filter' ] );
 		echo '</div>';
 	}
 
