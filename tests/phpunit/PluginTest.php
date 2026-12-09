@@ -1018,4 +1018,18 @@ final class PluginTest extends WP_UnitTestCase {
 			}
 		}
 	}
+
+	public function test_every_phpcs_ignore_in_the_plugin_says_why_on_its_own_line(): void {
+		$root  = dirname( __DIR__, 2 );
+		$files = array_merge( [ $root . '/hierarchy-guard.php', $root . '/uninstall.php' ], array_values( self::source_files() ) );
+		$bare  = [];
+		foreach ( $files as $file ) {
+			foreach ( (array) file( $file ) as $number => $line ) {
+				if ( str_contains( (string) $line, 'phpcs:ignore' ) && ! preg_match( '/phpcs:ignore [\w.,]+ -- \S/', (string) $line ) ) {
+					$bare[] = substr( $file, strlen( $root ) + 1 ) . ':' . ( $number + 1 );
+				}
+			}
+		}
+		$this->assertSame( [], $bare );
+	}
 }
