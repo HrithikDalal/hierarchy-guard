@@ -31,19 +31,6 @@ final class Request {
 	private const ACTION = '/\A(?:un)?trash\z/';
 
 	/**
-	 * A value of the media field core's get_post() may read as a post:
-	 * letters, digits, and . _ + -, which sanitize_text_field() leaves as
-	 * they are. An ID with letters after it stays as sent, since core's
-	 * versions read it differently.
-	 */
-	private const VALUE = '/\A[\w.+-]*\z/';
-
-	/**
-	 * The ids list Undo sends: such values, separated by commas.
-	 */
-	private const VALUES = '/\A[\w.+,-]*\z/';
-
-	/**
 	 * Core's bulk trash or untrash last read, with the request it was read from.
 	 *
 	 * @var array{request:array<int,mixed>,action:string,ids:int[]}|null
@@ -150,12 +137,9 @@ final class Request {
 
 	/**
 	 * The media field as core's edit.php reads it: null when it is not
-	 * sent, nothing when it is empty, else each of its values, which core
-	 * reads through get_post(). The values end before the first that is not
-	 * a VALUE: core may read it as a post, but the plugin can't vouch for
-	 * it once sanitized, so it counts on nothing from there.
+	 * sent, nothing when it is empty, else its post IDs (ids()).
 	 *
-	 * @return array<int,mixed>|null
+	 * @return int[]|null
 	 */
 	private static function media(): ?array {
 		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- Read only, as requested() says.
@@ -165,34 +149,56 @@ final class Request {
 		if ( empty( $_REQUEST['media'] ) ) {
 			return [];
 		}
-		$values = (array) filter_var(
-			wp_unslash( $_REQUEST['media'] ),
-			FILTER_VALIDATE_REGEXP,
-			[
-				'options' => [ 'regexp' => self::VALUE ],
-				'flags'   => FILTER_FORCE_ARRAY,
-			]
-		);
+		$values = (array) filter_var( wp_unslash( $_REQUEST['media'] ), FILTER_VALIDATE_INT, FILTER_FORCE_ARRAY );
 		// phpcs:enable WordPress.Security.NonceVerification.Recommended
-		$end = array_search( false, $values, true );
-		return false === $end ? $values : array_slice( $values, 0, (int) $end );
+		return self::up_to_the_first_unsure( $values );
 	}
 
 	/**
-	 * The ids list Undo sends, split as core splits it: null when it is not
-	 * sent; nothing when it is not a list of VALUES, as for a list sent as
-	 * an array, where core fails and acts on nothing.
+	 * The ids list Undo sends, split at commas as core splits it: null when
+	 * it is not sent; nothing for a list sent as an array, where core fails
+	 * and acts on nothing; else its post IDs (up_to_the_first_unsure()).
 	 *
-	 * @return string[]|null
+	 * @return int[]|null
 	 */
 	private static function ids(): ?array {
 		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- Read only, as requested() says.
 		if ( ! isset( $_REQUEST['ids'] ) ) {
 			return null;
 		}
-		$ids = filter_var( wp_unslash( $_REQUEST['ids'] ), FILTER_VALIDATE_REGEXP, [ 'options' => [ 'regexp' => self::VALUES ] ] );
+		$ids = is_string( $_REQUEST['ids'] ) ? filter_var( wp_unslash( $_REQUEST['ids'] ), FILTER_CALLBACK, [ 'options' => [ self::class, 'split_ids' ] ] ) : [];
 		// phpcs:enable WordPress.Security.NonceVerification.Recommended
-		return is_string( $ids ) ? explode( ',', $ids ) : [];
+		return self::up_to_the_first_unsure( (array) $ids );
+	}
+
+	/**
+	 * The ids list split at commas, each value validated as an integer.
+	 *
+	 * @param string $ids The list.
+	 * @return array<int,int|false>
+	 */
+	private static function split_ids( string $ids ): array {
+		return (array) filter_var( explode( ',', $ids ), FILTER_VALIDATE_INT, FILTER_FORCE_ARRAY );
+	}
+
+	/**
+	 * Post IDs, each validated as an integer, up to the first value that is
+	 * not a positive one. Core may still act on such a value, as on "012",
+	 * but the plugin counts on nothing it can't vouch for, so it counts on
+	 * nothing from there.
+	 *
+	 * @param array<int,int|false> $values Values, through FILTER_VALIDATE_INT.
+	 * @return int[]
+	 */
+	private static function up_to_the_first_unsure( array $values ): array {
+		$ids = [];
+		foreach ( $values as $value ) {
+			if ( ! is_int( $value ) || $value <= 0 ) {
+				break;
+			}
+			$ids[] = $value;
+		}
+		return $ids;
 	}
 
 	/**
@@ -203,18 +209,16 @@ final class Request {
 	 * the time core reaches it again. A trash passes over a page someone else
 	 * is editing first, as core checks that before trashing.
 	 *
-	 * @param string                $action trash or untrash.
-	 * @param array<int,mixed>      $values The selection, as core reads it.
+	 * @param string $action trash or untrash.
+	 * @param int[]  $values The selection, as core reads it.
 	 * @return int[]
 	 */
 	private static function loop( string $action, array $values ): array {
 		$trash = 'untrash' !== $action;
-		_prime_post_caches( array_filter( array_map( 'intval', $values ), static fn( int $id ): bool => $id > 0 ), false, $trash );
+		_prime_post_caches( array_filter( $values, static fn( int $id ): bool => $id > 0 ), false, $trash );
 		$ids = [];
 		foreach ( $values as $value ) {
-			// Core's loop reaches each value through get_post(), in its capability check and its trash or restore, so
-			// what counts as a post, and which one, is core's to say: its answer for "12abc" differs by version, and it
-			// reads 0 as the global post.
+			// Core reads 0, which only a checked row can be, as the global post.
 			$post = get_post( $value );
 			if ( ! $post instanceof WP_Post || ! current_user_can( 'delete_post', $value ) ) {
 				break;

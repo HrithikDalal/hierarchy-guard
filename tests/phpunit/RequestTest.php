@@ -55,12 +55,9 @@ final class RequestTest extends WP_UnitTestCase {
 	 * Selections core's list never sends, each with the IDs core's loop acts
 	 * on: {slug} stands for that page's ID, and the selection goes in the
 	 * post field unless the ids field is named. The pages named next are in
-	 * the Trash when core's loop starts. Where core's get_post() reads a
-	 * value differently by version, the last list is what the loop acts on
-	 * when get_post() reads letters after a number as that number's post,
-	 * as WordPress before 7.1 does.
+	 * the Trash when core's loop starts.
 	 *
-	 * @return array<string,array{mixed,string,mixed,string[],string[],string[]|null}>
+	 * @return array<string,array{mixed,string,mixed,string[],string[]}>
 	 */
 	public static function crafted_selections(): array {
 		return [
@@ -68,7 +65,6 @@ final class RequestTest extends WP_UnitTestCase {
 			'a negative ID'                  => [ 'trash', 'post', [ '{about}', '-{team}', '{history}' ], [ 'about' ] ],
 			'zero'                           => [ 'trash', 'post', [ '0', '{about}' ], [] ],
 			'letters after the number'       => [ 'trash', 'post', [ '{history}abc' ], [ 'history' ] ],
-			'letters after a number in ids'  => [ 'untrash', 'ids', '{about},{team}abc,{history}', [ 'about' ], [ 'about', 'team', 'history' ], [ 'about', 'team', 'history' ] ],
 			'a page someone else is editing' => [ 'trash', 'post', [ '{about}', '{team}', '{history}' ], [ 'about', 'history' ] ],
 			'a page the user may not trash'  => [ 'trash', 'post', [ '{about}', '{company}', '{history}' ], [ 'about' ] ],
 			'an empty selection'             => [ 'trash', 'post', [], [] ],
@@ -88,6 +84,9 @@ final class RequestTest extends WP_UnitTestCase {
 			'an empty media field'           => [ 'trash', 'media', '0', [] ],
 			'markup around a checked row'    => [ 'trash', 'post', [ '<b>{about}</b>', '{history}' ], [] ],
 			'markup around a media ID'       => [ 'trash', 'media', [ '<b>{about}</b>', '{history}' ], [] ],
+			'a space before a media ID'      => [ 'trash', 'media', [ '{about}', ' {history}' ], [ 'about', 'history' ] ],
+			'a space in the ids list'        => [ 'untrash', 'ids', '{about}, {team}', [ 'about', 'team' ], [ 'about', 'team' ] ],
+			'markup in the ids list'         => [ 'untrash', 'ids', '{about},<b>{team}</b>', [ 'about' ], [ 'about', 'team' ] ],
 		];
 	}
 
@@ -98,14 +97,9 @@ final class RequestTest extends WP_UnitTestCase {
 	 * @param string   $field    post, ids or media.
 	 * @param mixed    $value    The selection.
 	 * @param string[] $expected Slugs of the pages core's loop acts on, in order.
-	 * @param string[]      $trashed  Slugs of the pages in the Trash when the loop starts.
-	 * @param string[]|null $lenient  What the loop acts on where get_post() reads "12abc" as post 12; null where it makes no difference.
+	 * @param string[] $trashed  Slugs of the pages in the Trash when the loop starts.
 	 */
-	public function test_a_crafted_selection_names_only_the_pages_core_acts_on( $action, string $field, $value, array $expected, array $trashed = [], ?array $lenient = null ): void {
-		// Core decides what counts as a post, and its answer for "12abc" changed in 7.1: ask it, rather than a version string.
-		if ( null !== $lenient && get_post( $this->ids['team'] . 'abc' ) instanceof \WP_Post ) {
-			$expected = $lenient;
-		}
+	public function test_a_crafted_selection_names_only_the_pages_core_acts_on( $action, string $field, $value, array $expected, array $trashed = [] ): void {
 		foreach ( $trashed as $slug ) {
 			$this->trash_raw( $this->ids[ $slug ] );
 		}
@@ -138,9 +132,10 @@ final class RequestTest extends WP_UnitTestCase {
 	 */
 	public static function unvouched_selections(): array {
 		return [
-			'a space before a media ID' => [ 'trash', 'media', [ '{history}', ' {about}', '{team}' ], [ 'history', 'about', 'team' ], [ 'history' ], [] ],
-			'a space in the ids list'   => [ 'untrash', 'ids', '{about}, {team}', [ 'about', 'team' ], [], [ 'about', 'team' ] ],
-			'markup in the ids list'    => [ 'untrash', 'ids', '{about},<b>{team}</b>', [ 'about' ], [], [ 'about', 'team' ] ],
+			'a leading zero in a media ID'  => [ 'trash', 'media', [ '{history}', '0{about}' ], [ 'history', 'about' ], [ 'history' ], [] ],
+			'a number with a point'         => [ 'trash', 'media', [ '{history}', '{about}.0' ], [ 'history', 'about' ], [ 'history' ], [] ],
+			// WordPress before 7.1 reads "12abc" as post 12, and core acts on the rest of the list; later versions stop there.
+			'letters after a number in ids' => [ 'untrash', 'ids', '{about},{team}abc,{history}', [ 'about' ], [ 'about' ], [ 'about', 'team', 'history' ] ],
 		];
 	}
 
@@ -173,6 +168,27 @@ final class RequestTest extends WP_UnitTestCase {
 		$this->assertSame( $slugs( $counted ), Request::core_ids() );
 	}
 
+	public function test_the_loop_asks_about_each_page_by_its_integer_id(): void {
+		$asked = [];
+		add_filter(
+			'map_meta_cap',
+			static function ( array $caps, string $cap, int $user_id, array $args ) use ( &$asked ): array {
+				if ( 'delete_post' === $cap ) {
+					$asked[] = $args[0] ?? null;
+				}
+				return $caps;
+			},
+			10,
+			4
+		);
+		$GLOBALS['pagenow'] = 'edit.php';
+		$_REQUEST['action'] = 'trash';
+		$_REQUEST['media']  = [ ' ' . $this->ids['about'], $this->ids['history'] . ' ' ];
+
+		$this->assertSame( [ $this->ids['about'], $this->ids['history'] ], Request::core_ids() );
+		$this->assertSame( [ $this->ids['about'], $this->ids['history'] ], $asked, 'Each capability check gets the ID as an integer.' );
+	}
+
 	public function test_a_media_value_the_plugin_cannot_vouch_for_never_reads_as_the_global_post(): void {
 		// Core stops at "<b>x</b>": get_post() finds no post for it. Read as empty, it would be the global post.
 		$GLOBALS['post']    = get_post( $this->ids['team'] );
@@ -182,6 +198,10 @@ final class RequestTest extends WP_UnitTestCase {
 
 		try {
 			$this->assertNull( get_post( '<b>x</b>' ) );
+			$this->assertSame( [ $this->ids['history'] ], Request::core_ids() );
+
+			// Core reads 0 as the global post; the plugin can't vouch for that, so it stops there.
+			$_REQUEST['media'] = [ (string) $this->ids['history'], '0', (string) $this->ids['about'] ];
 			$this->assertSame( [ $this->ids['history'] ], Request::core_ids() );
 		} finally {
 			unset( $GLOBALS['post'] );
