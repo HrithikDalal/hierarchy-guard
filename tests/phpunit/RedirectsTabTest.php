@@ -335,6 +335,21 @@ final class RedirectsTabTest extends WP_UnitTestCase {
 		$this->assertStringContainsString( '<span class="displaying-num">1+ item</span>', $html, 'Past the cap, the count is a lower bound.' );
 	}
 
+	public function test_a_capped_count_translated_with_a_percent_sign_prints_as_translated(): void {
+		$this->recorded( $this->ids['about'], 'old-about' );
+		$this->recorded( $this->ids['team'], 'old-team' );
+		$cap       = static fn(): int => 1;
+		$translate = static fn( $translation, $single ) => '%s item' === $single ? '%s <item> (100%%)' : $translation;
+		add_filter( 'hierarchy_guard_count_cap', $cap );
+		add_filter( 'ngettext_hierarchy-guard', $translate, 10, 2 );
+		$html = $this->rendered();
+		remove_filter( 'ngettext_hierarchy-guard', $translate, 10 );
+		remove_filter( 'hierarchy_guard_count_cap', $cap );
+
+		$this->assertSame( 2, substr_count( $html, '<span class="displaying-num">1+ &lt;item&gt; (100%)</span>' ), 'Top and bottom; escaped, and its % kept through core’s sprintf().' );
+		$this->assertStringNotContainsString( '<item>', $html );
+	}
+
 	public function test_a_redirect_plugin_without_a_name_is_named_generically_with_built_in_redirects_off_or_on(): void {
 		$this->recorded( $this->ids['about'], 'old-about' );
 		$provider = static fn(): array => [

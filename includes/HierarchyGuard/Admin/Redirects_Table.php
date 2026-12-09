@@ -262,16 +262,18 @@ final class Redirects_Table extends WP_List_Table {
 	 * @param string $which Top or bottom.
 	 */
 	protected function pagination( $which ): void {
-		ob_start();
-		parent::pagination( $which );
-		$html = (string) ob_get_clean();
-		if ( $this->capped ) {
-			$cap = Subtree::count_cap();
-			/* translators: %s: number of redirects, such as 1,000+. */
-			$count = sprintf( _n( '%s item', '%s items', $cap, 'hierarchy-guard' ), Subtree::format_count( $cap, true ) );
-			$html  = (string) preg_replace( '#<span class="displaying-num">[^<]*</span>#', '<span class="displaying-num">' . esc_html( $count ) . '</span>', $html );
+		if ( ! $this->capped ) {
+			parent::pagination( $which );
+			return;
 		}
-		echo $html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Core's own pagination markup, with an escaped count.
+		$cap = Subtree::count_cap();
+		/* translators: %s: number of redirects, such as 1,000+. */
+		$count = sprintf( _n( '%s item', '%s items', $cap, 'hierarchy-guard' ), Subtree::format_count( $cap, true ) );
+		// Core's "%s item" count, while it prints, reads as this one, escaped, its % doubled for core's sprintf().
+		$swap = static fn( $translation, $single, $plural ) => '%s item' === $single && '%s items' === $plural ? str_replace( '%', '%%', esc_html( $count ) ) : $translation;
+		add_filter( 'ngettext_default', $swap, 10, 3 );
+		parent::pagination( $which );
+		remove_filter( 'ngettext_default', $swap, 10 );
 	}
 
 	/**
@@ -454,7 +456,20 @@ final class Redirects_Table extends WP_List_Table {
 	}
 
 	/**
-	 * A record's old URL as HTML, in code so it reads left to right in a
+	 * print_old_label() as HTML, for the table's column, which core prints.
+	 *
+	 * @param array<string,mixed> $item Record.
+	 * @param string              $edit The record's Edit link, or '' for none.
+	 * @return string
+	 */
+	public static function old_label( array $item, string $edit = '' ): string {
+		ob_start();
+		self::print_old_label( $item, $edit );
+		return (string) ob_get_clean();
+	}
+
+	/**
+	 * Prints a record's old URL, in code so it reads left to right in a
 	 * right-to-left language too; as a row title, core's monospace .code
 	 * without code's grey fill, which takes the link below AA contrast on a
 	 * striped row. With "and the URLs under it" for a page
@@ -464,23 +479,24 @@ final class Redirects_Table extends WP_List_Table {
 	 *
 	 * @param array<string,mixed> $item Record.
 	 * @param string              $edit The record's Edit link, or '' for none.
-	 * @return string
 	 */
-	public static function old_label( array $item, string $edit = '' ): string {
-		$old = '<code>' . esc_html( (string) $item['old'] ) . '</code>';
-		if ( '' !== $edit ) {
-			// Named by its own text, the old URL, as core's row titles are.
-			$old = sprintf( '<a class="row-title" href="%1$s"><span class="code">%2$s</span></a>', esc_url( $edit ), esc_html( (string) $item['old'] ) );
+	public static function print_old_label( array $item, string $edit = '' ): void {
+		$old    = (string) $item['old'];
+		$format = '%s';
+		if ( null === $item['target'] || '' === (string) $item['target']['url'] ) {
+			$format = Records::is_top_level( $item )
+				/* translators: %s: an old URL, such as /about/; its subpages are top-level pages now. */
+				? __( 'The URLs under %s', 'hierarchy-guard' )
+				/* translators: %s: an old URL, such as /about/team/. */
+				: __( '%s and the URLs under it', 'hierarchy-guard' );
 		}
-		if ( null !== $item['target'] && '' !== (string) $item['target']['url'] ) {
-			return $old;
-		}
-		if ( Records::is_top_level( $item ) ) {
-			/* translators: %s: an old URL, such as /about/; its subpages are top-level pages now. */
-			return sprintf( esc_html__( 'The URLs under %s', 'hierarchy-guard' ), $old );
-		}
-		/* translators: %s: an old URL, such as /about/team/. */
-		return sprintf( esc_html__( '%s and the URLs under it', 'hierarchy-guard' ), $old );
+		printf(
+			esc_html( $format ),
+			'' !== $edit
+				// Named by its own text, the old URL, as core's row titles are.
+				? sprintf( '<a class="row-title" href="%1$s"><span class="code">%2$s</span></a>', esc_url( $edit ), esc_html( $old ) )
+				: '<code>' . esc_html( $old ) . '</code>'
+		);
 	}
 
 	/**

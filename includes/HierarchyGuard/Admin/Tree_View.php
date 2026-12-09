@@ -461,10 +461,13 @@ final class Tree_View {
 		do_action( self::SCRIPT ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.DynamicHooknameFound -- The plugin's own hook, by its constant: hierarchy_guard_tree_script.
 
 		printf( '<input type="hidden" name="%1$s" value="%2$s">', esc_attr( self::QUERY_VAR ), esc_attr( self::VIEW ) );
-		echo match ( $mode ) { // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Each arm escapes its parts.
-			self::MODE_SEARCH => sprintf( '<span class="%1$s"><a href="%2$s">%3$s</a></span>', esc_attr( Contract::CLASS_BACK ), esc_url( self::url( $type ) ), esc_html__( 'Back to the tree', 'hierarchy-guard' ) ),
-			self::MODE_TREE   => sprintf( '<span class="%1$s" hidden%2$s></span>', esc_attr( Contract::CLASS_TREE ), Contract::attributes( self::tree_data( $type ) ) ), // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped by Contract::attributes().
-		};
+		if ( self::MODE_SEARCH === $mode ) {
+			printf( '<span class="%1$s"><a href="%2$s">%3$s</a></span>', esc_attr( Contract::CLASS_BACK ), esc_url( self::url( $type ) ), esc_html__( 'Back to the tree', 'hierarchy-guard' ) );
+			return;
+		}
+		printf( '<span class="%s" hidden', esc_attr( Contract::CLASS_TREE ) );
+		Contract::print_attributes( self::tree_data( $type ) );
+		echo '></span>';
 	}
 
 	/**
