@@ -40,10 +40,10 @@ final class Redirects_Table extends WP_List_Table {
 	public const TYPE_ARG = 'hierarchy_guard_type';
 
 	/**
-	 * A search box holding more than spaces: a character other than those
-	 * trim() drops.
+	 * A field holding more than spaces: a character other than those trim()
+	 * drops.
 	 */
-	private const TYPED = '/[^ \t\n\r\0\x0B]/';
+	public const TYPED = '/[^ \t\n\r\0\x0B]/';
 
 	/**
 	 * Records.

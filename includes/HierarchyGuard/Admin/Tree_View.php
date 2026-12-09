@@ -105,19 +105,34 @@ final class Tree_View {
 		if ( self::VIEW !== $view || List_Table::under() > 0 || ! in_array( $status, [ '', 'all' ], true ) ) {
 			return self::MODE_NONE;
 		}
-		return '' !== self::searched() ? self::MODE_SEARCH : self::MODE_TREE;
+		return self::searching() ? self::MODE_SEARCH : self::MODE_TREE;
 	}
 
 	/**
-	 * The search as it was typed, unslashed and trimmed, not sanitized: ''
-	 * for no search. A search of tags only is still a search, which finds
-	 * nothing. It is only compared here.
+	 * Whether the list searches: the box holds more than spaces. A search
+	 * of tags only is still a search, which finds nothing.
 	 *
-	 * @return string
+	 * @return bool
 	 */
-	private static function searched(): string {
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- A read-only list argument, only checked for being empty or markup alone.
-		return isset( $_GET['s'] ) && is_string( $_GET['s'] ) ? trim( wp_unslash( $_GET['s'] ) ) : '';
+	private static function searching(): bool {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- A read-only list argument.
+		return isset( $_GET['s'] ) && is_string( $_GET['s'] ) && false !== filter_var( wp_unslash( $_GET['s'] ), FILTER_VALIDATE_REGEXP, [ 'options' => [ 'regexp' => Redirects_Table::TYPED ] ] );
+	}
+
+	/**
+	 * Whether the search is markup alone, which leaves nothing to search
+	 * for: both sanitize_text_field() and wp_strip_all_tags() empty it.
+	 * sanitize_text_field() alone also empties "%20", which the list
+	 * searches as text; wp_strip_all_tags() alone also empties "<5".
+	 *
+	 * @return bool
+	 */
+	private static function markup_alone(): bool {
+		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- A read-only list argument.
+		$text = isset( $_GET['s'] ) && is_string( $_GET['s'] ) ? sanitize_text_field( wp_unslash( $_GET['s'] ) ) : '';
+		$bare = isset( $_GET['s'] ) && is_string( $_GET['s'] ) ? wp_strip_all_tags( wp_unslash( $_GET['s'] ) ) : '';
+		// phpcs:enable WordPress.Security.NonceVerification.Recommended
+		return '' === $text && '' === $bare;
 	}
 
 	/**
@@ -225,7 +240,7 @@ final class Tree_View {
 	 * @return array<string,mixed>
 	 */
 	private static function search_vars( array $vars ): array {
-		if ( '' === wp_strip_all_tags( wp_pre_kses_less_than( self::searched() ) ) ) {
+		if ( self::markup_alone() ) {
 			$vars['post__in'] = [ 0 ];
 		}
 		return $vars;
@@ -349,10 +364,12 @@ final class Tree_View {
 	 * @return array<string,int|string|null>
 	 */
 	private static function carried(): array {
-		$orderby = sanitize_text_field( self::argument( 'orderby' ) );
-		$order   = sanitize_key( self::argument( 'order' ) );
-		$month   = absint( self::argument( 'm' ) );
-		$paged   = absint( self::argument( 'paged' ) );
+		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- Read-only list arguments.
+		$orderby = isset( $_GET['orderby'] ) ? sanitize_text_field( wp_unslash( $_GET['orderby'] ) ) : '';
+		$order   = isset( $_GET['order'] ) ? sanitize_key( wp_unslash( $_GET['order'] ) ) : '';
+		// phpcs:enable WordPress.Security.NonceVerification.Recommended
+		$month = self::number( 'm' );
+		$paged = self::number( 'paged' );
 		return [
 			// add_query_arg() doesn't encode: a sort with & or # would add arguments or a fragment.
 			'orderby' => '' !== $orderby ? rawurlencode( $orderby ) : null,
@@ -363,15 +380,15 @@ final class Tree_View {
 	}
 
 	/**
-	 * A list argument of the request, unslashed: '' when it is missing or not
-	 * a string. Each caller sanitizes it for its own use.
+	 * A list argument of the request as a number, through absint(): 0 when
+	 * it is missing or not a string.
 	 *
 	 * @param string $key Argument.
-	 * @return string
+	 * @return int
 	 */
-	private static function argument( string $key ): string {
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- A read-only list argument, sanitized by each caller.
-		return isset( $_GET[ $key ] ) && is_string( $_GET[ $key ] ) ? wp_unslash( $_GET[ $key ] ) : '';
+	private static function number( string $key ): int {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- A read-only list argument.
+		return isset( $_GET[ $key ] ) && is_string( $_GET[ $key ] ) ? absint( wp_unslash( $_GET[ $key ] ) ) : 0;
 	}
 
 	/**

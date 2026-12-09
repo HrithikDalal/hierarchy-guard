@@ -55,12 +55,6 @@ final class Redirect_Edit {
 	private const NOTICE_NOT_DELETED = 'hierarchy_guard_not_deleted';
 
 	/**
-	 * A field with anything entered: a character other than those trim()
-	 * drops, as Overrides::entered() trims.
-	 */
-	private const ENTERED = '/[^ \t\n\r\0\x0B]/';
-
-	/**
 	 * Records.
 	 *
 	 * @var Records
@@ -376,7 +370,7 @@ final class Redirect_Edit {
 		// One of Overrides::CODES as the form posts it, or null, which keeps the record's code.
 		$code = isset( $_POST['code'] ) && in_array( $_POST['code'], array_map( 'strval', Overrides::CODES ), true ) ? Overrides::code( absint( $_POST['code'] ) ) : null;
 		// Text that sanitizing emptied is refused, as it was entered: only spaces leave the field empty.
-		$emptied = '' === $url && isset( $_POST['target'] ) && is_string( $_POST['target'] ) && false !== filter_var( wp_unslash( $_POST['target'] ), FILTER_VALIDATE_REGEXP, [ 'options' => [ 'regexp' => self::ENTERED ] ] );
+		$emptied = '' === $url && isset( $_POST['target'] ) && is_string( $_POST['target'] ) && false !== filter_var( wp_unslash( $_POST['target'] ), FILTER_VALIDATE_REGEXP, [ 'options' => [ 'regexp' => Redirects_Table::TYPED ] ] );
 		// phpcs:enable WordPress.Security.NonceVerification.Missing
 
 		$result = $this->records->save( $id, $url, $code, $emptied );
