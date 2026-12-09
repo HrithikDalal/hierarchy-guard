@@ -615,11 +615,10 @@ final class Batch_Resolver {
 
 	/**
 	 * get_page_by_path() for many paths in one query, two ways: as the main
-	 * query looks a request up, for the type and attachments with the first
-	 * post of the type winning; and as the resolver looks a candidate up, for
-	 * the type alone, where core keeps the last match. The rows are taken in
-	 * the order core's query reads them on the post_name index, by ID within
-	 * a slug. Where that order decides, between two posts at one full path,
+	 * query looks a request up, for the type and attachments, where a post of
+	 * the type wins over an attachment; and as the resolver looks a candidate
+	 * up, for the type alone. Between two posts at one full path core's row
+	 * order decides, and WordPress versions order the rows differently, so
 	 * core's own get_page_by_path() is asked, at most $budget times; past
 	 * that the path counts as UNKNOWN, as a request and as a candidate.
 	 * Each request path is routed by the rewrite rules (Rules::route()), and
@@ -870,7 +869,7 @@ final class Batch_Resolver {
 	 * @param array<int,object>               $rows        Rows by ID.
 	 * @param array<string,array<int,object>> $named       The same rows by slug, by ID within a slug.
 	 * @param string                          $post_type   Post type name.
-	 * @param bool                            $attachments Whether attachments take part, with the first post of the type winning; otherwise the last match does.
+	 * @param bool                            $attachments Whether attachments take part, a post of the type winning over them; otherwise the type alone does.
 	 * @return array{0:array<string,int>,1:string[]} Post ID by path, and the paths where the row order decides between full matches.
 	 */
 	private static function match( array $paths, array $rows, array $named, string $post_type, bool $attachments ): array {
@@ -942,9 +941,10 @@ final class Batch_Resolver {
 	}
 
 	/**
-	 * Which of the posts at a full path core's loop keeps: as a request the
-	 * first post of the type, or else the last attachment; as a candidate the
-	 * last match. Either way two of those leave it to the order.
+	 * Which of the posts at a full path core's loop keeps: as a request a
+	 * post of the type over any attachment; as a candidate any match. Where
+	 * two of those are left, core's row order decides, which differs between
+	 * WordPress versions.
 	 *
 	 * @param array<string,int[]> $matches     Post IDs by type, from full_matches().
 	 * @param string              $post_type   Post type name.
