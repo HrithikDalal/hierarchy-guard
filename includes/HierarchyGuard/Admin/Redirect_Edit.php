@@ -504,6 +504,7 @@ final class Redirect_Edit {
 	 */
 	private function notice( string $message, string $type, string $code = self::NOTICE_DONE ): string {
 		add_settings_error( Settings::GROUP, $code, $message, $type );
+		// Core's own transient, set as wp-admin/options.php sets it, for settings_errors() to show on the next load.
 		set_transient( 'settings_errors', get_settings_errors(), 30 );
 		return $this->tab_url( true );
 	}

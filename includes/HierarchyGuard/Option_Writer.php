@@ -162,8 +162,7 @@ final class Option_Writer {
 	private static function stop_on_error( string $option ): void {
 		global $wpdb;
 
-		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Developer-facing; the background run passes it to wp_trigger_error(), which escapes it.
-		throw new RuntimeException( $option . ' could not be written: ' . (string) $wpdb->last_error );
+		throw new RuntimeException( esc_html( $option . ' could not be written: ' . (string) $wpdb->last_error ) );
 	}
 
 	/**
