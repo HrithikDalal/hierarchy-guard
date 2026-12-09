@@ -861,18 +861,52 @@ final class RedirectsTabTest extends WP_UnitTestCase {
 		$this->assertStringContainsString( 'No redirects have been recorded yet.', $this->rendered() );
 	}
 
-	public function test_a_search_that_sanitizing_empties_finds_nothing_and_says_what_was_searched(): void {
+	public function test_a_search_that_sanitizing_empties_finds_nothing_and_shows_nothing_of_it(): void {
 		$this->recorded( $this->ids['about'], 'old-about' );
 
-		foreach ( [ '<script>alert(1)</script>', '%e9' ] as $search ) {
+		foreach ( [ '<script>alert(1)</script>', '<b></b>', '%e9' ] as $search ) {
 			$_REQUEST['s'] = $search;
 			$html          = $this->rendered();
 
 			$this->assertStringContainsString( 'No redirects match your search.', $html, $search );
 			$this->assertStringNotContainsString( '/old-about/', $html, $search . ': not the whole list.' );
-			$this->assertStringContainsString( '<span class="subtitle">Search results for: <strong><span dir="ltr">' . esc_html( $search ) . '</span></strong></span>', $html, $search );
+			$this->assertStringNotContainsString( 'Search results for', $html, $search . ': nothing is left to show.' );
+			$this->assertStringContainsString( 'name="s" value=""', $html, $search );
+			$this->assertSame( [], Redirects_Table::list_args(), $search . ': no link carries it.' );
 			$this->assertStringNotContainsString( '<script>', $html );
+			$this->assertStringNotContainsString( '<b></b>', $html );
 		}
+	}
+
+	public function test_a_search_of_spaces_alone_is_no_search(): void {
+		$this->recorded( $this->ids['about'], 'old-about' );
+		$_REQUEST['s'] = " \t ";
+
+		$html = $this->rendered();
+
+		$this->assertStringContainsString( '/old-about/', $html );
+		$this->assertStringNotContainsString( 'No redirects match your search.', $html );
+	}
+
+	public function test_the_search_box_and_the_links_carry_the_search_as_sanitized(): void {
+		$this->recorded( $this->ids['about'], Paths::normalize( 'café/équipe' ) );
+		$this->recorded( $this->ids['team'], 'other' );
+		$_REQUEST['s'] = ' <b>' . home_url( '/caf%C3%A9/' ) . '</b>%C3%A9quipe/ ';
+		$search        = home_url( '/café/' ) . 'équipe/';
+		$id            = Records::id( $this->ids['about'], 'page', Paths::normalize( 'café/équipe' ) );
+
+		$html = $this->rendered();
+
+		$this->assertStringContainsString( 'name="s" value="' . esc_attr( $search ) . '"', $html );
+		$this->assertSame( [ 's' => rawurlencode( $search ) ], Redirects_Table::list_args() );
+		$this->assertStringNotContainsString( '<b>', $html );
+		$this->assertStringContainsString( '<span class="code">/café/équipe/</span>', $html );
+		$this->assertStringNotContainsString( '/other/', $html );
+
+		$this->assertStringContainsString( '&amp;s=' . rawurlencode( $search ) . '&amp;', Redirect_Edit::edit_url( $id ), 'The link carries the search as sanitized.' );
+		$this->follow( Redirect_Edit::edit_url( $id ) );
+		$this->assertSame( $search, Redirects_Table::search(), 'And reads it back the same.' );
+		$this->assertSame( [ 's' => rawurlencode( $search ) ], Redirects_Table::list_args() );
 	}
 
 	public function test_under_the_table_the_tab_says_what_status_checks(): void {

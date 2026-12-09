@@ -40,6 +40,12 @@ final class Redirects_Table extends WP_List_Table {
 	public const TYPE_ARG = 'hierarchy_guard_type';
 
 	/**
+	 * A search box holding more than spaces: a character other than those
+	 * trim() drops.
+	 */
+	private const TYPED = '/[^ \t\n\r\0\x0B]/';
+
+	/**
 	 * Records.
 	 *
 	 * @var Records
@@ -92,31 +98,36 @@ final class Redirects_Table extends WP_List_Table {
 	}
 
 	/**
-	 * The search text, from the request.
+	 * The search text, from the request: its tags stripped and the spaces
+	 * around it trimmed where it is read, then decoded, as a pasted URL is
+	 * percent-encoded, and sanitized. It is decoded first because
+	 * sanitize_text_field() strips percent-encoded octets. '' for no search,
+	 * and for one that sanitizing empties.
 	 *
 	 * @return string
 	 */
 	public static function search(): string {
-		// Decoded first: sanitize_text_field() strips percent-encoded octets, as a pasted URL has them.
-		return trim( sanitize_text_field( rawurldecode( self::searched() ) ) );
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- A search reads, it changes nothing.
+		$typed = isset( $_REQUEST['s'] ) && is_string( $_REQUEST['s'] ) ? wp_strip_all_tags( wp_unslash( $_REQUEST['s'] ) ) : '';
+		return trim( sanitize_text_field( rawurldecode( $typed ) ) );
 	}
 
 	/**
-	 * The search as it was typed, unslashed and trimmed, not sanitized: ''
-	 * for no search. A search that search() empties, as one of tags only,
-	 * is still a search, which finds nothing. Escape it to print it.
+	 * Whether the request searches: the box holds more than spaces. A
+	 * search that search() empties, as one of tags only, is still a search,
+	 * which finds nothing.
 	 *
-	 * @return string
+	 * @return bool
 	 */
-	public static function searched(): string {
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- A search reads, it changes nothing; search() sanitizes it, and it is escaped wherever it prints.
-		return isset( $_REQUEST['s'] ) && is_string( $_REQUEST['s'] ) ? trim( wp_unslash( $_REQUEST['s'] ) ) : '';
+	public static function searching(): bool {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- A search reads, it changes nothing.
+		return isset( $_REQUEST['s'] ) && is_string( $_REQUEST['s'] ) && false !== filter_var( wp_unslash( $_REQUEST['s'] ), FILTER_VALIDATE_REGEXP, [ 'options' => [ 'regexp' => self::TYPED ] ] );
 	}
 
 	/**
 	 * The list's search, filter and page from the request, as query
-	 * arguments, the search percent-encoded: what a link from the list
-	 * carries, so the list comes back as it was.
+	 * arguments, the search as search() reads it, percent-encoded: what a
+	 * link from the list carries, so the list comes back as it was.
 	 *
 	 * @param int|null $page The page shown, or null for the request's.
 	 * @return array<string,string>
@@ -126,11 +137,28 @@ final class Redirects_Table extends WP_List_Table {
 		$page = $page ?? ( isset( $_REQUEST['paged'] ) && is_string( $_REQUEST['paged'] ) ? absint( wp_unslash( $_REQUEST['paged'] ) ) : 0 );
 		return array_filter(
 			[
-				's'            => rawurlencode( self::searched() ),
+				's'            => rawurlencode( self::search() ),
 				self::TYPE_ARG => self::post_type(),
 				'paged'        => $page > 1 ? (string) $page : '',
 			]
 		);
+	}
+
+	/**
+	 * Core's search box, holding the search as search() reads it rather
+	 * than as it was typed.
+	 *
+	 * @param string $text     The button's text.
+	 * @param string $input_id The field's ID, before its -search-input suffix.
+	 */
+	public function search_box( $text, $input_id ): void {
+		if ( ! self::searching() && ! $this->has_items() ) {
+			return;
+		}
+		$input_id .= '-search-input';
+		printf( '<p class="search-box"><label class="screen-reader-text" for="%1$s">%2$s:</label><input type="search" id="%1$s" name="s" value="%3$s" />', esc_attr( $input_id ), esc_html( $text ), esc_attr( self::search() ) );
+		submit_button( $text, '', '', false, [ 'id' => 'search-submit' ] );
+		echo '</p>';
 	}
 
 	/**
@@ -184,7 +212,7 @@ final class Redirects_Table extends WP_List_Table {
 	public function prepare_items(): void {
 		$this->_column_headers = [ $this->get_columns(), [], [], 'old' ];
 
-		if ( '' !== self::searched() && '' === self::search() ) {
+		if ( self::searching() && '' === self::search() ) {
 			// Nothing is left to search for once sanitized: no record matches it.
 			$page = [
 				'rows'   => [],
@@ -254,7 +282,7 @@ final class Redirects_Table extends WP_List_Table {
 			esc_html_e( 'No redirects found.', 'hierarchy-guard' );
 			return;
 		}
-		if ( '' !== self::searched() ) {
+		if ( self::searching() ) {
 			esc_html_e( 'No redirects match your search.', 'hierarchy-guard' );
 			return;
 		}
