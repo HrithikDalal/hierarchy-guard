@@ -25,9 +25,22 @@ if ( ! defined( 'ABSPATH' ) ) {
 final class Request {
 
 	/**
+	 * A value of the media field core's get_post() may read as a post:
+	 * letters, digits, and . _ + -, which sanitize_text_field() leaves as
+	 * they are. An ID with letters after it stays as sent, since core's
+	 * versions read it differently.
+	 */
+	private const VALUE = '/\A[\w.+-]*\z/';
+
+	/**
+	 * The ids list Undo sends: such values, separated by commas.
+	 */
+	private const VALUES = '/\A[\w.+,-]*\z/';
+
+	/**
 	 * Core's bulk trash or untrash last read, with the request it was read from.
 	 *
-	 * @var array{raw:array<int,mixed>,action:string,ids:int[]}|null
+	 * @var array{request:array<int,mixed>,action:string,ids:int[]}|null
 	 */
 	private static ?array $core = null;
 
@@ -77,63 +90,91 @@ final class Request {
 	 * page it trashes or restores asks for it, and it can hold 999 IDs. It is
 	 * read again only when the request or its user changes, as in tests.
 	 *
-	 * @return array{raw:array<int,mixed>,action:string,ids:int[]} The action, '' outside a bulk trash or untrash, and its IDs.
+	 * @return array{request:array<int,mixed>,action:string,ids:int[]} The action, '' outside a bulk trash or untrash, and its IDs.
 	 */
 	private static function core_bulk(): array {
-		$raw = self::raw_bulk();
-		if ( null === self::$core || $raw !== self::$core['raw'] ) {
-			$action     = 'edit.php' === $raw[0] && empty( $raw[1] ) && in_array( $raw[2], [ 'trash', 'untrash' ], true ) ? $raw[2] : '';
+		$request = self::requested();
+		if ( null === self::$core || $request !== self::$core['request'] ) {
+			$action     = 'edit.php' === $request[0] && ! $request[1] ? $request[2] : '';
 			self::$core = [
-				'raw'    => $raw,
-				'action' => $action,
-				'ids'    => '' === $action ? [] : self::loop( $action, self::selection( $raw[3], $raw[4], $raw[5] ) ),
+				'request' => $request,
+				'action'  => $action,
+				'ids'     => '' === $action ? [] : self::loop( $action, $request[3] ?? $request[4] ?? $request[5] ),
 			];
 		}
 		return self::$core;
 	}
 
 	/**
-	 * What core's bulk trash or untrash reads from the request, as it sent
-	 * it: the screen, the filter, the action, the selection fields core
-	 * reads, and the user.
+	 * What core's bulk trash or untrash reads from the request, each field
+	 * sanitized where it is read: the screen, whether Filter was pressed,
+	 * the action when it is trash or untrash, the selection from the
+	 * media field, the ids list Undo sends, and the checked rows, and the
+	 * user.
 	 *
 	 * @return array<int,mixed>
 	 */
-	private static function raw_bulk(): array {
-		// phpcs:disable WordPress.Security.NonceVerification.Recommended,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized,WordPress.Security.ValidatedSanitizedInput.MissingUnslash -- Read only, to compare with the request read last; core verified the bulk-posts nonce before it calls wp_trash_post() or wp_untrash_post().
-		$raw = [
+	private static function requested(): array {
+		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- Read only; core verified the bulk-posts nonce before it calls wp_trash_post() or wp_untrash_post().
+		$request = [
 			$GLOBALS['pagenow'] ?? '',
-			$_REQUEST[ Contract::CORE_FILTER ] ?? '',
-			$_REQUEST[ Contract::CORE_BULK_ACTION ] ?? '',
-			$_REQUEST['media'] ?? null,
-			$_REQUEST['ids'] ?? null,
-			$_REQUEST['post'] ?? null,
+			! empty( $_REQUEST[ Contract::CORE_FILTER ] ),
+			isset( $_REQUEST[ Contract::CORE_BULK_ACTION ] ) && in_array( $_REQUEST[ Contract::CORE_BULK_ACTION ], [ 'trash', 'untrash' ], true ) ? sanitize_key( wp_unslash( $_REQUEST[ Contract::CORE_BULK_ACTION ] ) ) : '',
+			self::media(),
+			self::ids(),
+			// The checked rows, each through intval(), as core reads them; core fails on a string and acts on nothing.
+			isset( $_REQUEST['post'] ) && is_array( $_REQUEST['post'] ) ? array_map( 'intval', $_REQUEST['post'] ) : [],
 			get_current_user_id(),
 		];
-		// phpcs:enable WordPress.Security.NonceVerification.Recommended,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized,WordPress.Security.ValidatedSanitizedInput.MissingUnslash
-		return $raw;
+		// phpcs:enable WordPress.Security.NonceVerification.Recommended
+		return $request;
 	}
 
 	/**
-	 * The selection as core's edit.php reads it: the media field first, as
-	 * it is, nothing when empty; else the ids list Undo sends, split as it
-	 * is; else the checked rows, each through intval(). Core fails on a
-	 * list or a string where it expects the other, and acts on nothing then.
+	 * The media field as core's edit.php reads it: null when it is not
+	 * sent, nothing when it is empty, else each of its values, which core
+	 * reads through get_post(). The values end before the first that is not
+	 * a VALUE: core may read it as a post, but the plugin can't vouch for
+	 * it once sanitized, so it counts on nothing from there.
 	 *
-	 * @param mixed $media The media field.
-	 * @param mixed $ids   The ids field.
-	 * @param mixed $post  The post field.
-	 * @return array<int,mixed>
+	 * @return array<int,mixed>|null
 	 */
-	private static function selection( $media, $ids, $post ): array {
-		if ( null !== $media ) {
-			// Core loops over it as ( array ), each value through get_post().
-			return empty( $media ) ? [] : (array) wp_unslash( $media );
+	private static function media(): ?array {
+		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- Read only, as requested() says.
+		if ( ! isset( $_REQUEST['media'] ) ) {
+			return null;
 		}
-		if ( null !== $ids ) {
-			return is_string( $ids ) ? explode( ',', wp_unslash( $ids ) ) : [];
+		if ( empty( $_REQUEST['media'] ) ) {
+			return [];
 		}
-		return is_array( $post ) && [] !== $post ? array_map( 'intval', $post ) : [];
+		$values = (array) filter_var(
+			wp_unslash( $_REQUEST['media'] ),
+			FILTER_VALIDATE_REGEXP,
+			[
+				'options' => [ 'regexp' => self::VALUE ],
+				'flags'   => FILTER_FORCE_ARRAY,
+			]
+		);
+		// phpcs:enable WordPress.Security.NonceVerification.Recommended
+		$end = array_search( false, $values, true );
+		return false === $end ? $values : array_slice( $values, 0, (int) $end );
+	}
+
+	/**
+	 * The ids list Undo sends, split as core splits it: null when it is not
+	 * sent; nothing when it is not a list of VALUES, as for a list sent as
+	 * an array, where core fails and acts on nothing.
+	 *
+	 * @return string[]|null
+	 */
+	private static function ids(): ?array {
+		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- Read only, as requested() says.
+		if ( ! isset( $_REQUEST['ids'] ) ) {
+			return null;
+		}
+		$ids = filter_var( wp_unslash( $_REQUEST['ids'] ), FILTER_VALIDATE_REGEXP, [ 'options' => [ 'regexp' => self::VALUES ] ] );
+		// phpcs:enable WordPress.Security.NonceVerification.Recommended
+		return is_string( $ids ) ? explode( ',', $ids ) : [];
 	}
 
 	/**
@@ -175,7 +216,7 @@ final class Request {
 	/**
 	 * The Bulk Edit selection last read, with its IDs and their key.
 	 *
-	 * @var array{raw:array<int|string,mixed>,ids:int[],key:string}|null
+	 * @var array{seen:mixed,ids:int[],key:string}|null
 	 */
 	private static ?array $bulk = null;
 
@@ -204,7 +245,7 @@ final class Request {
 	 * Edit asks for it, and it can hold 999 IDs. It is parsed again only
 	 * when the request's selection is a different one, as in tests.
 	 *
-	 * @return array{ids:int[],key:string,raw?:array<int|string,mixed>} The IDs and their key; inside a Bulk Edit also raw, the selection as the request sent it, kept only to tell whether it changed.
+	 * @return array{ids:int[],key:string,seen?:mixed} The IDs and their key; inside a Bulk Edit also seen, the selection sanitized, kept only to tell whether it changed.
 	 */
 	private static function bulk_edit(): array {
 		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- Read only; core verified the bulk-posts nonce before bulk_edit_posts() saves anything.
@@ -214,15 +255,14 @@ final class Request {
 				'key' => '',
 			];
 		}
-		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized,WordPress.Security.ValidatedSanitizedInput.MissingUnslash -- Only compared with the selection read last, to tell whether it changed; it is sanitized below.
-		$raw = (array) $_REQUEST['post'];
-		if ( null === self::$bulk || $raw !== self::$bulk['raw'] ) {
-			// Through intval(), as bulk_edit_posts() reads it, after sanitizing: a negative ID names no page, so only IDs above 0 are kept.
-			$ids        = array_values( array_unique( array_filter( array_map( 'intval', array_map( 'sanitize_text_field', (array) wp_unslash( $raw ) ) ), static fn( int $id ): bool => $id > 0 ) ) );
+		// Compared with the selection read last, so it is parsed once: seen is that one through sanitize_text_field(), which leaves a list of IDs as sent.
+		if ( null === self::$bulk || $_REQUEST['post'] !== self::$bulk['seen'] ) {
+			// Through intval(), as bulk_edit_posts() reads it: a negative ID names no page, so only IDs above 0 are kept.
+			$ids        = array_values( array_unique( array_filter( array_map( 'intval', (array) $_REQUEST['post'] ), static fn( int $id ): bool => $id > 0 ) ) );
 			self::$bulk = [
-				'raw' => $raw,
-				'ids' => $ids,
-				'key' => implode( ',', $ids ),
+				'seen' => map_deep( wp_unslash( $_REQUEST['post'] ), 'sanitize_text_field' ),
+				'ids'  => $ids,
+				'key'  => implode( ',', $ids ),
 			];
 		}
 		// phpcs:enable WordPress.Security.NonceVerification.Recommended

@@ -86,6 +86,8 @@ final class RequestTest extends WP_UnitTestCase {
 			'the media field'                => [ 'trash', 'media', [ '{about}', '{history}' ], [ 'about', 'history' ] ],
 			'the media field as a string'    => [ 'trash', 'media', '{about}', [ 'about' ] ],
 			'an empty media field'           => [ 'trash', 'media', '0', [] ],
+			'markup around a checked row'    => [ 'trash', 'post', [ '<b>{about}</b>', '{history}' ], [] ],
+			'markup around a media ID'       => [ 'trash', 'media', [ '<b>{about}</b>', '{history}' ], [] ],
 		];
 	}
 
@@ -124,6 +126,66 @@ final class RequestTest extends WP_UnitTestCase {
 		$_REQUEST[ $field ] = is_array( $value ) ? array_map( $replace, $value ) : $replace( $value );
 
 		$this->assertSame( array_map( static fn( string $slug ): int => $ids[ $slug ], $expected ), Request::core_ids() );
+	}
+
+	/**
+	 * Selections with a value the plugin can't vouch for once it sanitizes
+	 * it, though core may act on it: the pages core's loop acts on, the
+	 * pages the plugin counts on, which stop before that value, and the
+	 * pages in the Trash when the loop starts.
+	 *
+	 * @return array<string,array{string,string,mixed,string[],string[],string[]}>
+	 */
+	public static function unvouched_selections(): array {
+		return [
+			'a space before a media ID' => [ 'trash', 'media', [ '{history}', ' {about}', '{team}' ], [ 'history', 'about', 'team' ], [ 'history' ], [] ],
+			'a space in the ids list'   => [ 'untrash', 'ids', '{about}, {team}', [ 'about', 'team' ], [], [ 'about', 'team' ] ],
+			'markup in the ids list'    => [ 'untrash', 'ids', '{about},<b>{team}</b>', [ 'about' ], [], [ 'about', 'team' ] ],
+		];
+	}
+
+	/**
+	 * @dataProvider unvouched_selections
+	 *
+	 * @param string   $action  The action field.
+	 * @param string   $field   ids or media.
+	 * @param mixed    $value   The selection.
+	 * @param string[] $core    Slugs of the pages core's loop acts on.
+	 * @param string[] $counted Slugs of the pages the plugin counts on.
+	 * @param string[] $trashed Slugs of the pages in the Trash when the loop starts.
+	 */
+	public function test_a_value_the_plugin_cannot_vouch_for_ends_what_it_counts_on( string $action, string $field, $value, array $core, array $counted, array $trashed ): void {
+		foreach ( $trashed as $slug ) {
+			$this->trash_raw( $this->ids[ $slug ] );
+		}
+		$ids     = $this->ids;
+		$replace = static fn( string $item ): string => (string) preg_replace_callback( '/\{(\w+)\}/', static fn( array $m ): string => (string) $ids[ $m[1] ], $item );
+		$value   = is_array( $value ) ? array_map( $replace, $value ) : $replace( $value );
+		$values  = is_array( $value ) ? $value : explode( ',', $value );
+		$read    = array_map( static fn( string $item ): int => (int) ( get_post( $item )->ID ?? 0 ), $values );
+
+		$GLOBALS['pagenow'] = 'edit.php';
+		$_REQUEST['action'] = $action;
+		$_REQUEST[ $field ] = $value;
+
+		$slugs = static fn( array $names ): array => array_map( static fn( string $slug ): int => $ids[ $slug ], $names );
+		$this->assertSame( $slugs( $core ), array_slice( $read, 0, count( $core ) ), 'Core’s get_post() reads these values as those pages.' );
+		$this->assertSame( $slugs( $counted ), Request::core_ids() );
+	}
+
+	public function test_a_media_value_the_plugin_cannot_vouch_for_never_reads_as_the_global_post(): void {
+		// Core stops at "<b>x</b>": get_post() finds no post for it. Read as empty, it would be the global post.
+		$GLOBALS['post']    = get_post( $this->ids['team'] );
+		$GLOBALS['pagenow'] = 'edit.php';
+		$_REQUEST['action'] = 'trash';
+		$_REQUEST['media']  = [ (string) $this->ids['history'], '<b>x</b>', (string) $this->ids['about'] ];
+
+		try {
+			$this->assertNull( get_post( '<b>x</b>' ) );
+			$this->assertSame( [ $this->ids['history'] ], Request::core_ids() );
+		} finally {
+			unset( $GLOBALS['post'] );
+		}
 	}
 
 	public function test_core_s_media_field_comes_before_the_checked_rows_and_the_ids_list(): void {
@@ -235,9 +297,9 @@ final class RequestTest extends WP_UnitTestCase {
 	public function test_a_bulk_edit_reads_its_selection_as_core_does(): void {
 		$this->start_core_bulk( 'edit', [] );
 		$_REQUEST['bulk_edit'] = 'Update';
-		$_REQUEST['post']      = [ '-' . $this->ids['history'], (string) $this->ids['about'], '0', 'abc' ];
+		$_REQUEST['post']      = [ '-' . $this->ids['history'], (string) $this->ids['about'], '0', 'abc', '<b>' . $this->ids['team'] . '</b>' ];
 
-		$this->assertSame( [ $this->ids['about'] ], Request::bulk_edit_ids(), 'Core reads -history as -history, which names no page.' );
+		$this->assertSame( [ $this->ids['about'] ], Request::bulk_edit_ids(), 'Core reads -history as -history, which names no page, and <b>team</b> as 0.' );
 	}
 
 	public function test_a_bulk_edit_selection_is_read_once_until_it_changes(): void {
