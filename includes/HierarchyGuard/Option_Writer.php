@@ -10,6 +10,7 @@ declare( strict_types=1 );
 namespace HierarchyGuard;
 
 use RuntimeException;
+use Throwable;
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -150,6 +151,17 @@ final class Option_Writer {
 			self::stop_on_error( $option );
 		}
 		return 1 === $done;
+	}
+
+	/**
+	 * An error's message as text, for a terminal or a log: a failed write's
+	 * message is escaped where it is thrown (stop_on_error()).
+	 *
+	 * @param Throwable $error The error.
+	 * @return string
+	 */
+	public static function text( Throwable $error ): string {
+		return wp_specialchars_decode( $error->getMessage(), ENT_QUOTES );
 	}
 
 	/**

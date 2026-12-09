@@ -10,6 +10,7 @@ declare( strict_types=1 );
 namespace HierarchyGuard\Batch;
 
 use HierarchyGuard\Ledger;
+use HierarchyGuard\Option_Writer;
 use HierarchyGuard\Subtree;
 use HierarchyGuard\Trash\Change_Log;
 use HierarchyGuard\Trash\Operations;
@@ -243,7 +244,7 @@ final class Processor {
 					/* translators: 1: post ID, 2: the error's message. */
 					__( 'The background job for post %1$d failed: %2$s', 'hierarchy-guard' ),
 					$root_id,
-					$e->getMessage()
+					Option_Writer::text( $e )
 				)
 			);
 		}
