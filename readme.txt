@@ -67,7 +67,7 @@ The Redirects tab in Settings › Hierarchy Guard lists every redirect the plugi
 
 = Source code =
 
-The source code is at https://github.com/HrithikDalal/hierarchy-guard. The files in build/ are compiled from src/ with @wordpress/scripts.
+The source code is at https://github.com/HrithikDalal/hierarchy-guard. The files in build/ are compiled from src/ with @wordpress/scripts: run `npm install`, then `npm run build`.
 
 == Installation ==
 
