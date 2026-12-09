@@ -10,6 +10,7 @@ declare( strict_types=1 );
 namespace HierarchyGuard\Tests;
 
 use HierarchyGuard\Trash\Request;
+use WP_Post;
 use WP_UnitTestCase;
 
 /**
@@ -126,30 +127,37 @@ final class RequestTest extends WP_UnitTestCase {
 	 * Selections with a value the plugin can't vouch for once it sanitizes
 	 * it, though core may act on it: the pages core's loop acts on, the
 	 * pages the plugin counts on, which stop before that value, and the
-	 * pages in the Trash when the loop starts.
+	 * pages in the Trash when the loop starts. Where core's get_post()
+	 * reads letters after a number as that number's post, the last column
+	 * is what the loop acts on instead.
 	 *
-	 * @return array<string,array{string,string,mixed,string[],string[],string[]}>
+	 * @return array<string,array{0:string,1:string,2:mixed,3:string[],4:string[],5:string[],6?:string[]}>
 	 */
 	public static function unvouched_selections(): array {
 		return [
 			'a leading zero in a media ID'  => [ 'trash', 'media', [ '{history}', '0{about}' ], [ 'history', 'about' ], [ 'history' ], [] ],
 			'a number with a point'         => [ 'trash', 'media', [ '{history}', '{about}.0' ], [ 'history', 'about' ], [ 'history' ], [] ],
 			// WordPress before 7.1 reads "12abc" as post 12, and core acts on the rest of the list; later versions stop there.
-			'letters after a number in ids' => [ 'untrash', 'ids', '{about},{team}abc,{history}', [ 'about' ], [ 'about' ], [ 'about', 'team', 'history' ] ],
+			'letters after a number in ids' => [ 'untrash', 'ids', '{about},{team}abc,{history}', [ 'about' ], [ 'about' ], [ 'about', 'team', 'history' ], [ 'about', 'team', 'history' ] ],
 		];
 	}
 
 	/**
 	 * @dataProvider unvouched_selections
 	 *
-	 * @param string   $action  The action field.
-	 * @param string   $field   ids or media.
-	 * @param mixed    $value   The selection.
-	 * @param string[] $core    Slugs of the pages core's loop acts on.
-	 * @param string[] $counted Slugs of the pages the plugin counts on.
-	 * @param string[] $trashed Slugs of the pages in the Trash when the loop starts.
+	 * @param string        $action  The action field.
+	 * @param string        $field   ids or media.
+	 * @param mixed         $value   The selection.
+	 * @param string[]      $core    Slugs of the pages core's loop acts on.
+	 * @param string[]      $counted Slugs of the pages the plugin counts on.
+	 * @param string[]      $trashed Slugs of the pages in the Trash when the loop starts.
+	 * @param string[]|null $lenient Slugs of the pages core's loop acts on where get_post() reads "12abc" as post 12; null where it makes no difference.
 	 */
-	public function test_a_value_the_plugin_cannot_vouch_for_ends_what_it_counts_on( string $action, string $field, $value, array $core, array $counted, array $trashed ): void {
+	public function test_a_value_the_plugin_cannot_vouch_for_ends_what_it_counts_on( string $action, string $field, $value, array $core, array $counted, array $trashed, ?array $lenient = null ): void {
+		// Core decides what counts as a post, and its answer for "12abc" changed in 7.1: ask it, rather than a version string.
+		if ( null !== $lenient && get_post( $this->ids['team'] . 'abc' ) instanceof WP_Post ) {
+			$core = $lenient;
+		}
 		foreach ( $trashed as $slug ) {
 			$this->trash_raw( $this->ids[ $slug ] );
 		}
@@ -164,7 +172,8 @@ final class RequestTest extends WP_UnitTestCase {
 		$_REQUEST[ $field ] = $value;
 
 		$slugs = static fn( array $names ): array => array_map( static fn( string $slug ): int => $ids[ $slug ], $names );
-		$this->assertSame( $slugs( $core ), array_slice( $read, 0, count( $core ) ), 'Core’s get_post() reads these values as those pages.' );
+		$stop  = array_search( 0, $read, true );
+		$this->assertSame( $slugs( $core ), false === $stop ? $read : array_slice( $read, 0, $stop ), 'Core’s get_post() reads these values as those pages, and its loop stops at the first it finds no post for.' );
 		$this->assertSame( $slugs( $counted ), Request::core_ids() );
 	}
 
