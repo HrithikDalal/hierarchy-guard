@@ -17,6 +17,7 @@ use HierarchyGuard\Post_Types;
 use HierarchyGuard\Settings;
 use HierarchyGuard\Trash\Change_Log;
 use WP_HTML_Decoder;
+use WP_HTML_Tag_Processor;
 use WP_UnitTestCase;
 
 /**
@@ -387,7 +388,11 @@ final class NoticesTest extends WP_UnitTestCase {
 		$this->assertStringContainsString( 'is-dismissible', $html );
 		$this->assertStringContainsString( '4 old URLs may now show “Page not found”.', $html );
 		$this->assertStringContainsString( 'changes/' . $change['id'] . '/csv', $html, 'Without JavaScript the link downloads the CSV.' );
-		$this->assertStringContainsString( 'download>Download redirects (CSV)</a>', $html );
+		// Core prints the notice's attributes in its own order, which WordPress 7.2 changes.
+		$link = new WP_HTML_Tag_Processor( $html );
+		$this->assertTrue( $link->next_tag( [ 'class_name' => 'hierarchy-guard-view-redirects' ] ) );
+		$this->assertTrue( $link->get_attribute( 'download' ) );
+		$this->assertStringContainsString( '>Download redirects (CSV)</a>', $html );
 		$this->assertSame( 0, did_action( 'hierarchy_guard_list_script' ) - $before, 'The edit screen needs no list script.' );
 		$this->assertTrue( $this->log->latest( $this->admin )['shown'] );
 
