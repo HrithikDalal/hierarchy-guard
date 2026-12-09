@@ -55,6 +55,12 @@ final class Redirect_Edit {
 	private const NOTICE_NOT_DELETED = 'hierarchy_guard_not_deleted';
 
 	/**
+	 * A field with anything entered: a character other than those trim()
+	 * drops, as Overrides::entered() trims.
+	 */
+	private const ENTERED = '/[^ \t\n\r\0\x0B]/';
+
+	/**
 	 * Records.
 	 *
 	 * @var Records
@@ -365,14 +371,15 @@ final class Redirect_Edit {
 	 */
 	private function save( string $id ): ?string {
 		check_admin_referer( self::NONCE_SAVE . $id );
+		$url = self::posted_target();
 		// phpcs:disable WordPress.Security.NonceVerification.Missing -- The save's nonce is checked above.
-		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- A URL or a path, as typed; Records::save() reads it through Overrides::entered() and Overrides::url(), and sanitize_text_field() would strip its percent-encoding.
-		$url = isset( $_POST['target'] ) && is_string( $_POST['target'] ) ? wp_unslash( $_POST['target'] ) : '';
-		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Overrides::code() keeps one of its codes, or null for none, which keeps the record's code.
-		$code = Overrides::code( isset( $_POST['code'] ) ? wp_unslash( $_POST['code'] ) : null );
+		// One of Overrides::CODES as the form posts it, or null, which keeps the record's code.
+		$code = isset( $_POST['code'] ) && in_array( $_POST['code'], array_map( 'strval', Overrides::CODES ), true ) ? Overrides::code( absint( $_POST['code'] ) ) : null;
+		// Text that sanitizing emptied is refused, as it was entered: only spaces leave the field empty.
+		$emptied = '' === $url && isset( $_POST['target'] ) && is_string( $_POST['target'] ) && false !== filter_var( wp_unslash( $_POST['target'] ), FILTER_VALIDATE_REGEXP, [ 'options' => [ 'regexp' => self::ENTERED ] ] );
 		// phpcs:enable WordPress.Security.NonceVerification.Missing
 
-		$result = $this->records->save( $id, $url, $code );
+		$result = $this->records->save( $id, $url, $code, $emptied );
 		if ( null === $result ) {
 			return $this->gone();
 		}
@@ -388,6 +395,23 @@ final class Redirect_Edit {
 			return null;
 		}
 		return $this->notice( esc_html__( 'Redirect updated.', 'hierarchy-guard' ), 'success' );
+	}
+
+	/**
+	 * The target posted, cleaned: its tags stripped and the spaces around it
+	 * trimmed; then a URL or a path through esc_url_raw(), which keeps its
+	 * percent-encoding, as Overrides::url() reads it; anything else, which
+	 * the save refuses, through sanitize_text_field() without its control
+	 * characters. esc_url_raw() would add a scheme to `example.org/x` and
+	 * empty a URL of another scheme, which the save refuses.
+	 *
+	 * @return string
+	 */
+	private static function posted_target(): string {
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- save() checks the nonce first.
+		$typed = isset( $_POST['target'] ) && is_string( $_POST['target'] ) ? wp_strip_all_tags( wp_unslash( $_POST['target'] ) ) : '';
+		$url   = esc_url_raw( $typed, [ 'http', 'https' ] );
+		return str_starts_with( $url, '/' ) || ( Overrides::is_http( $url ) && Overrides::is_http( $typed ) ) ? $url : sanitize_text_field( wp_kses_no_null( $typed ) );
 	}
 
 	/**
