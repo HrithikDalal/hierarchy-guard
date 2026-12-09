@@ -409,8 +409,9 @@ final class HierarchyControllerTest extends WP_UnitTestCase {
 		$this->assertSame( 1, $reads );
 	}
 
-	public function test_a_post_state_callback_that_asks_for_the_screen_does_not_break_the_route(): void {
+	public function test_a_post_state_callback_that_asks_for_the_screen_gets_no_screen_in_the_route(): void {
 		// A plugin's display_post_states callback, hooked everywhere, that reads the admin screen as core's list does.
+		// This bootstrap loads wp-admin's includes, so whether the route loads them itself is RestWithoutAdminTest's to check.
 		add_filter(
 			'display_post_states',
 			static function ( array $states ): array {
