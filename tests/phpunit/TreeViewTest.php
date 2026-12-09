@@ -995,14 +995,35 @@ final class TreeViewTest extends WP_UnitTestCase {
 		$this->assertSame( str_replace( 'paged=1', 'paged=3', $core ), $location, 'Core sets the page from the Undo link, which has none.' );
 	}
 
-	public function test_undo_is_read_as_sanitize_key_reads_it(): void {
-		$_GET['doaction']        = 'UNDO';
+	/**
+	 * Undo as core's edit.php compares it, exactly, and whether the tree
+	 * keeps its page for it.
+	 *
+	 * @return array<string,array{string,bool}>
+	 */
+	public static function undo_values(): array {
+		return [
+			'undo'          => [ 'undo', true ],
+			'in capitals'   => [ 'UNDO', false ],
+			'with a space'  => [ 'undo ', false ],
+			'with a suffix' => [ 'undo2', false ],
+		];
+	}
+
+	/**
+	 * @dataProvider undo_values
+	 *
+	 * @param string $sent  The doaction field.
+	 * @param bool   $kept  Whether the tree keeps its page.
+	 */
+	public function test_undo_is_undo_only_as_core_reads_it( string $sent, bool $kept ): void {
+		$_GET['doaction']        = $sent;
 		$_SERVER['HTTP_REFERER'] = Tree_View::place_url( 'page', $this->ids['about'] ) . '&paged=3&trashed=1&ids=9';
 		$core                    = admin_url( 'edit.php?post_type=page&hierarchy_guard_view=tree&hierarchy_guard_open=' . $this->ids['about'] . '&paged=1&untrashed=1' );
 
 		$this->tree->keep_page_on_undo();
 
-		$this->assertSame( str_replace( 'paged=1', 'paged=3', $core ), apply_filters( 'wp_redirect', $core, 302 ), 'sanitize_key() reads UNDO as undo.' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Core's own redirect filter.
+		$this->assertSame( $kept ? str_replace( 'paged=1', 'paged=3', $core ) : $core, apply_filters( 'wp_redirect', $core, 302 ) ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Core's own redirect filter.
 	}
 
 	public function test_an_undo_sent_as_a_list_is_left_to_core(): void {

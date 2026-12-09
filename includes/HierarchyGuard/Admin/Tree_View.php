@@ -535,9 +535,10 @@ final class Tree_View {
 	 * For the tree, the page number comes back from that referring page.
 	 */
 	public function keep_page_on_undo(): void {
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Core checks the bulk-posts nonce before it redirects.
-		$doaction = isset( $_GET['doaction'] ) && is_string( $_GET['doaction'] ) ? sanitize_key( wp_unslash( $_GET['doaction'] ) ) : '';
-		if ( 'undo' !== $doaction ) {
+		// Exactly undo, as core's edit.php compares it: UNDO is no Undo there. Core checks the bulk-posts nonce before it redirects.
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		$undo = isset( $_GET['doaction'] ) && is_string( $_GET['doaction'] ) && false !== filter_var( wp_unslash( $_GET['doaction'] ), FILTER_VALIDATE_REGEXP, [ 'options' => [ 'regexp' => '/\Aundo\z/' ] ] );
+		if ( ! $undo ) {
 			return;
 		}
 		$referer = wp_get_referer();
