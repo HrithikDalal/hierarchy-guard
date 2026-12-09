@@ -439,14 +439,16 @@ final class Redirect_Edit {
 	/**
 	 * The target field, read once: its text with its tags stripped and the
 	 * spaces around it trimmed; whether more than spaces was typed; and,
-	 * when a < in it opens no tag, the text as sanitize_text_field() keeps
-	 * it, with that < encoded, else ''.
+	 * when a < in it opens no tag or stripping takes more than whole tags
+	 * (a quote, <? or <!-- runs it to the end), the text as
+	 * sanitize_text_field() keeps it, else ''.
 	 *
 	 * @param string $raw The field, unslashed.
 	 * @return array{0:string,1:bool,2:string}
 	 */
 	private static function read_target( string $raw ): array {
-		$stray = wp_pre_kses_less_than( $raw ) !== $raw ? sanitize_text_field( wp_kses_no_null( $raw ) ) : '';
+		$cut   = wp_strip_all_tags( $raw ) !== trim( (string) preg_replace( '/<[^<>]*>/', '', (string) preg_replace( '@<(script|style)[^>]*?>.*?</\\1>@si', '', $raw ) ) );
+		$stray = $cut || wp_pre_kses_less_than( $raw ) !== $raw ? sanitize_text_field( wp_kses_no_null( $raw ) ) : '';
 		return [ wp_strip_all_tags( $raw ), 1 === preg_match( Redirects_Table::TYPED, $raw ), $stray ];
 	}
 

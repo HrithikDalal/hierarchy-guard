@@ -851,6 +851,10 @@ final class RedirectEditTest extends WP_UnitTestCase {
 			'a < before a space is refused'  => [ '/careers/a < b/', null, '/careers/a &lt; b/' ],
 			'a stray < after a tag'          => [ '/careers/<b>web</b>?q=1<2', null, '/careers/web?q=1&lt;2' ],
 			'an encoded < is kept as typed'  => [ 'https://example.org/search?q=a%3Cb', 'https://example.org/search?q=a%3Cb', null ],
+			'a tag with a double quote'      => [ '/a<b"c>d/e', null, '/a' ],
+			'a tag with a single quote'      => [ "/a<b'c>d/e", null, '/a' ],
+			'a processing instruction'       => [ '/a<?b>c/e', null, '/a' ],
+			'a comment that never closes'    => [ '/a<!--b>c/e', null, '/a' ],
 			'an entity < is kept as typed'   => [ 'https://example.org/search?q=a&lt;b', 'https://example.org/search?q=a&lt;b', null ],
 		];
 	}
