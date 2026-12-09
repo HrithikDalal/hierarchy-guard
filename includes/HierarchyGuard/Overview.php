@@ -422,10 +422,11 @@ final class Overview {
 	 */
 	private static function states( array $children ): array {
 		// A display_post_states callback may ask for the screen, as on core's list. A REST request loads no screen
-		// code and has no screen, so such a callback gets null, as this call does.
+		// code, so it is loaded here.
 		if ( ! function_exists( 'get_current_screen' ) ) {
 			require_once ABSPATH . 'wp-admin/includes/screen.php';
-			get_current_screen();
+			// Null: a REST request has no screen, so a callback that asks for it gets null too.
+			$screen = get_current_screen();
 		}
 		// Core's get_post_states() lives with its list screens.
 		require_once ABSPATH . 'wp-admin/includes/template.php';
