@@ -832,8 +832,8 @@ final class RedirectEditTest extends WP_UnitTestCase {
 	}
 
 	/**
-	 * Targets with tags or control characters, and what is stored, or shown
-	 * again when the save is refused.
+	 * Targets with tags, control characters or a < that opens no tag, and
+	 * what is stored, or shown again when the save is refused.
 	 *
 	 * @return array<string,array{string,string|null,string|null}>
 	 */
@@ -847,6 +847,9 @@ final class RedirectEditTest extends WP_UnitTestCase {
 			'tags alone are refused'         => [ '<b></b>', null, '' ],
 			'a script alone is refused'      => [ '<script>alert(1)</script>', null, '' ],
 			'control characters are refused' => [ "\x01\x02", null, '' ],
+			'a stray < in a URL is refused'  => [ 'https://example.org/search?q=a<b', null, 'https://example.org/search?q=a&lt;b' ],
+			'a < before a space is refused'  => [ '/careers/a < b/', null, '/careers/a &lt; b/' ],
+			'a stray < after a tag'          => [ '/careers/<b>web</b>?q=1<2', null, '/careers/web?q=1&lt;2' ],
 		];
 	}
 

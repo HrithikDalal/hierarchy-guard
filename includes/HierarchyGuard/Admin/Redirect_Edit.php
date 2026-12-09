@@ -386,16 +386,14 @@ final class Redirect_Edit {
 	 */
 	private function save( string $id ): ?string {
 		check_admin_referer( self::NONCE_SAVE . $id );
-		$url = self::posted_target();
+		[ $url, $refuse, $shown ] = self::posted_target();
 		// phpcs:disable WordPress.Security.NonceVerification.Missing -- The save's nonce is checked above.
 		// Digits alone, then one of Overrides::CODES as the form posts it, or null, which keeps the record's code.
 		$code = isset( $_POST['code'] ) ? filter_var( wp_unslash( $_POST['code'] ), FILTER_VALIDATE_REGEXP, [ 'options' => [ 'regexp' => '/\A\d+\z/' ] ] ) : false;
 		$code = is_string( $code ) ? Overrides::code( $code ) : null;
-		// Text that sanitizing emptied is refused, as it was entered: only spaces leave the field empty.
-		$emptied = '' === $url && isset( $_POST['target'] ) && is_string( $_POST['target'] ) && false !== filter_var( wp_unslash( $_POST['target'] ), FILTER_VALIDATE_REGEXP, [ 'options' => [ 'regexp' => Redirects_Table::TYPED ] ] );
 		// phpcs:enable WordPress.Security.NonceVerification.Missing
 
-		$result = $this->records->save( $id, $url, $code, $emptied );
+		$result = $this->records->save( $id, $url, $code, $refuse );
 		if ( null === $result ) {
 			return $this->gone();
 		}
@@ -403,7 +401,7 @@ final class Redirect_Edit {
 			add_settings_error( Settings::GROUP, $result->get_error_code(), esc_html( $result->get_error_message() ), 'error' );
 			$this->refused = [
 				'id'      => $id,
-				'url'     => $url,
+				'url'     => $shown,
 				'code'    => $code,
 				'message' => (string) $result->get_error_message(),
 				'invalid' => [ 'invalid' => true ] === $result->get_error_data(),
@@ -414,20 +412,42 @@ final class Redirect_Edit {
 	}
 
 	/**
-	 * The target posted, cleaned: its tags stripped and the spaces around it
-	 * trimmed; then a URL or a path through esc_url_raw(), which keeps its
-	 * percent-encoding, as Overrides::url() reads it; anything else, which
-	 * the save refuses, through sanitize_text_field() without its control
-	 * characters. esc_url_raw() would add a scheme to `example.org/x` and
-	 * empty a URL of another scheme, which the save refuses.
+	 * The target posted, read once (read_target()) and cleaned: a URL or a
+	 * path through esc_url_raw(), which keeps its percent-encoding, as
+	 * Overrides::url() reads it; anything else, which the save refuses,
+	 * through sanitize_text_field() without its control characters.
+	 * esc_url_raw() would add a scheme to `example.org/x` and empty a URL of
+	 * another scheme, which the save refuses. Text that cleaning emptied is
+	 * refused rather than read as an empty field, and so is text with a <
+	 * that opens no tag, since stripping tags would cut it short there.
 	 *
-	 * @return string
+	 * @return array{0:string,1:bool,2:string} The target to save, whether to refuse it, and what the field shows if refused.
 	 */
-	private static function posted_target(): string {
+	private static function posted_target(): array {
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- save() checks the nonce first.
-		$typed = isset( $_POST['target'] ) && is_string( $_POST['target'] ) ? wp_strip_all_tags( wp_unslash( $_POST['target'] ) ) : '';
+		$posted = isset( $_POST['target'] ) && is_string( $_POST['target'] ) ? filter_var( wp_unslash( $_POST['target'] ), FILTER_CALLBACK, [ 'options' => [ self::class, 'read_target' ] ] ) : [ '', false, '' ];
+
+		[ $typed, $entered, $stray ] = $posted;
+		if ( '' !== $stray ) {
+			return [ '', true, $stray ];
+		}
 		$url   = esc_url_raw( $typed, [ 'http', 'https' ] );
-		return str_starts_with( $url, '/' ) || ( Overrides::is_http( $url ) && Overrides::is_http( $typed ) ) ? $url : sanitize_text_field( wp_kses_no_null( $typed ) );
+		$clean = str_starts_with( $url, '/' ) || ( Overrides::is_http( $url ) && Overrides::is_http( $typed ) ) ? $url : sanitize_text_field( wp_kses_no_null( $typed ) );
+		return [ $clean, '' === $clean && $entered, $clean ];
+	}
+
+	/**
+	 * The target field, read once: its text with its tags stripped and the
+	 * spaces around it trimmed; whether more than spaces was typed; and,
+	 * when a < in it opens no tag, the text as sanitize_text_field() keeps
+	 * it, with that < encoded, else ''.
+	 *
+	 * @param string $raw The field, unslashed.
+	 * @return array{0:string,1:bool,2:string}
+	 */
+	private static function read_target( string $raw ): array {
+		$stray = wp_pre_kses_less_than( $raw ) !== $raw ? sanitize_text_field( wp_kses_no_null( $raw ) ) : '';
+		return [ wp_strip_all_tags( $raw ), 1 === preg_match( Redirects_Table::TYPED, $raw ), $stray ];
 	}
 
 	/**
